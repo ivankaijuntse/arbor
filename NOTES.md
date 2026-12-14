@@ -118,7 +118,8 @@ purpose (the owner asked for no arrows or curves).
     dragged. **Dock to the right** restores full height.
   - On phones it is a bottom sheet.
 - **Help card:** at the bottom left, with “Controls” to bring it back.
-- **Browser icon:** the inline SVG tree in `<head>` uses Arbor's green and ivory palette.
+- **Browser icon:** the inline SVG in `<head>` uses the dark canvas colour (`#1c1916`)
+  for the tree and the light canvas colour (`#f5f0e6`) for its background and branches.
 - **Example space:** an epistemology tree ("Safety condition" stems from both Reliabilism and
   Virtue epistemology).
 - **Autocorrect:** Arbor relies on the **device's own autocorrect** (`autocorrect="on"`,
