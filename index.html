@@ -21,6 +21,44 @@
     --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
     --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     --shadow: 0 1px 2px rgba(60, 40, 20, .08), 0 6px 24px rgba(60, 40, 20, .10);
+    --card: rgba(255, 253, 248, .94);
+    --field: #fff;
+    --grid-dot: #d3c8b3;
+    --bubble-shadow: rgba(60, 40, 20, .18);
+    --drop-fill: #fbeee8;
+    --solid-hover: #000;
+    --preview-bg: #fbf3e4;
+    --preview-border: #e3cfa9;
+    --backdrop: rgba(43, 38, 33, .28);
+    --drop-hint: rgba(245, 240, 230, .82);
+    color-scheme: light;
+  }
+  /* Dark theme: the same warm palette, by lamplight. */
+  :root[data-theme="dark"] {
+    --paper: #1c1916;
+    --paper-2: #2b2723;
+    --ink: #ebe3d5;
+    --ink-soft: #a39888;
+    --line: #807466;
+    --bubble: #27231f;
+    --accent: #e3825f;
+    --accent-soft: rgba(227, 130, 95, .2);
+    --root: #86c09b;
+    --root-fill: #1f2b23;
+    --rule: #3b352f;
+    --danger: #f0776a;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 24px rgba(0, 0, 0, .35);
+    --card: rgba(37, 33, 29, .94);
+    --field: #191613;
+    --grid-dot: #39332c;
+    --bubble-shadow: rgba(0, 0, 0, .5);
+    --drop-fill: #3d2519;
+    --solid-hover: #fff;
+    --preview-bg: #2f2819;
+    --preview-border: #5c4a2a;
+    --backdrop: rgba(0, 0, 0, .5);
+    --drop-hint: rgba(28, 25, 22, .85);
+    color-scheme: dark;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink); font-family: var(--sans); }
@@ -30,7 +68,7 @@
   #canvas {
     position: fixed; inset: 0; width: 100%; height: 100%; display: block;
     cursor: crosshair; touch-action: none; user-select: none;
-    background-image: radial-gradient(circle, #d3c8b3 1px, transparent 1.3px);
+    background-image: radial-gradient(circle, var(--grid-dot) 1px, transparent 1.3px);
   }
   #canvas.panning { cursor: grabbing; }
   .node { cursor: pointer; }
@@ -38,7 +76,7 @@
   .node .halo { fill: none; stroke: none; }
   .node .body {
     fill: var(--bubble); stroke: var(--ink); stroke-width: 1.4;
-    filter: drop-shadow(0 1px 1.5px rgba(60, 40, 20, .18));
+    filter: drop-shadow(0 1px 1.5px var(--bubble-shadow));
     transition: stroke .15s, fill .15s;
   }
   .node:hover .body { stroke: var(--accent); }
@@ -46,7 +84,7 @@
   .node.floating .body { stroke-dasharray: 5 4; stroke: var(--ink-soft); }
   .node.selected .halo { fill: var(--accent-soft); }
   .node.selected .body { stroke: var(--accent); stroke-width: 2.6; stroke-dasharray: none; }
-  .node.drop-ok .body { stroke: var(--accent); stroke-width: 3; fill: #fbeee8; }
+  .node.drop-ok .body { stroke: var(--accent); stroke-width: 3; fill: var(--drop-fill); }
   .node.drop-bad .body { stroke: var(--danger); stroke-width: 3; stroke-dasharray: 3 3; }
   .node text { font-family: var(--serif); font-size: 15px; fill: var(--ink); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
   .node text.untitled { fill: var(--ink-soft); font-style: italic; }
@@ -57,7 +95,7 @@
   #temp line { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 5; }
 
   /* ---------- Chrome ---------- */
-  .card { background: rgba(255, 253, 248, .94); border: 1px solid var(--rule); border-radius: 12px; box-shadow: var(--shadow); backdrop-filter: blur(6px); }
+  .card { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; box-shadow: var(--shadow); backdrop-filter: blur(6px); }
   #topbar { position: fixed; top: 14px; left: 14px; display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 14px; z-index: 5; }
   .brand { font-family: var(--serif); font-size: 19px; letter-spacing: .02em; margin-right: 8px; display: flex; align-items: center; gap: 7px; }
   .brand svg { width: 18px; height: 18px; }
@@ -67,18 +105,25 @@
     width: 220px; color: var(--ink);
   }
   #spaceName:hover { border-color: var(--rule); }
-  #spaceName:focus { outline: none; border-color: var(--accent); background: #fff; }
+  #spaceName:focus { outline: none; border-color: var(--accent); background: var(--field); }
   .btn { border: 1px solid transparent; background: transparent; padding: 6px 10px; border-radius: 8px; cursor: pointer; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   .btn:hover:not(:disabled) { background: var(--paper-2); }
   .btn:disabled { opacity: .45; cursor: not-allowed; }
   .btn.icon { padding: 6px 8px; min-width: 32px; justify-content: center; }
   .btn.danger { color: var(--danger); }
   .btn.solid { background: var(--ink); color: var(--paper); }
-  .btn.solid:hover { background: #000; }
+  .btn.solid:hover { background: var(--solid-hover); }
   .btn svg { width: 15px; height: 15px; }
 
   #viewbar { position: fixed; right: 14px; bottom: 14px; display: flex; align-items: center; gap: 2px; padding: 4px; z-index: 5; transition: right .25s ease; }
   body.panel-open #viewbar { right: 414px; }
+  /* On/off switch (auto tidy) */
+  .switch .track { width: 28px; height: 16px; border-radius: 8px; background: var(--rule); position: relative; transition: background .15s; flex: none; }
+  .switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--bubble); box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: left .15s; }
+  .switch[aria-checked="true"] .track { background: var(--root); }
+  .switch[aria-checked="true"] .track::after { left: 14px; }
+  #themeBtn .sun, :root[data-theme="dark"] #themeBtn .moon { display: none; }   /* shows the theme a click switches to */
+  :root[data-theme="dark"] #themeBtn .sun { display: block; }
   #zoomLabel { font-size: 12px; color: var(--ink-soft); min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
 
   #help { position: fixed; left: 14px; bottom: 14px; padding: 12px 14px; font-size: 12.5px; line-height: 1.7; color: var(--ink-soft); z-index: 5; max-width: 330px; }
@@ -111,9 +156,9 @@
     font: 400 24px/1.25 var(--serif); color: var(--ink); resize: none; overflow: hidden;
   }
   #noteTitle:hover { border-color: var(--rule); }
-  #noteTitle:focus { outline: none; border-color: var(--rule); background: #fff; }
+  #noteTitle:focus { outline: none; border-color: var(--rule); background: var(--field); }
   #noteText {
-    flex: 1; margin: 8px 12px; padding: 10px 8px; border: 1px solid var(--rule); border-radius: 8px; background: #fff;
+    flex: 1; margin: 8px 12px; padding: 10px 8px; border: 1px solid var(--rule); border-radius: 8px; background: var(--field);
     font: 16px/1.6 var(--serif); color: var(--ink); resize: none; min-height: 120px;
   }
   #noteText:focus { outline: none; border-color: var(--accent); }
@@ -145,7 +190,7 @@
   #previewBar {
     position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 7;
     display: none; align-items: center; gap: 10px; padding: 6px 6px 6px 16px; font-size: 13.5px;
-    background: #fbf3e4; border-color: #e3cfa9;
+    background: var(--preview-bg); border-color: var(--preview-border);
   }
   body.previewing #previewBar { display: flex; }
   body.previewing #toast { top: 66px; }
@@ -156,14 +201,14 @@
   #previewBar b { font-family: var(--serif); font-size: 15px; font-weight: 600; }
   #previewBar .muted { color: var(--ink-soft); }
   body.previewing .edit-only { display: none !important; }
-  #shareBackdrop { position: fixed; inset: 0; z-index: 25; background: rgba(43, 38, 33, .28); display: none; place-items: center; padding: 16px; }
+  #shareBackdrop { position: fixed; inset: 0; z-index: 25; background: var(--backdrop); display: none; place-items: center; padding: 16px; }
   #shareBackdrop.open { display: grid; }
   #shareDialog { width: min(520px, 100%); padding: 18px 20px 20px; position: relative; }
   #shareDialog h3 { font: 400 22px var(--serif); margin: 0 30px 6px 0; }
   #shareDialog p { margin: 0 0 12px; font-size: 13.5px; line-height: 1.55; color: var(--ink-soft); }
   #shareDialog .close { position: absolute; top: 10px; right: 10px; }
   .link-row { display: flex; gap: 8px; }
-  #shareLink { flex: 1; min-width: 0; font: 13px ui-monospace, Consolas, monospace; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 8px; background: #fff; color: var(--ink); }
+  #shareLink { flex: 1; min-width: 0; font: 13px ui-monospace, Consolas, monospace; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 8px; background: var(--field); color: var(--ink); }
   #shareLink:focus { outline: none; border-color: var(--accent); }
   #shareMeta { font-size: 12px; color: var(--ink-soft); margin-top: 8px; }
   #shareMeta.warn { color: var(--danger); }
@@ -174,7 +219,7 @@
   .file-row .btn { border: 1px solid var(--rule); background: var(--bubble); }
   #dropHint {
     position: fixed; inset: 10px; z-index: 40; display: none; place-items: center; pointer-events: none;
-    border: 2px dashed var(--accent); border-radius: 16px; background: rgba(245, 240, 230, .82);
+    border: 2px dashed var(--accent); border-radius: 16px; background: var(--drop-hint);
     font: 22px var(--serif); color: var(--ink);
   }
   body.file-over #dropHint { display: grid; }
@@ -183,11 +228,20 @@
     #panel { left: 10px; right: 10px; width: auto; top: auto; height: 62%; }
     body.panel-open #viewbar { right: 14px; }
     #spaceName { width: 130px; }
-    #help { display: none !important; }
+    .brand { font-size: 0; margin-right: 2px; }   /* just the tree icon */
+    .switch-label, #zoomLabel { display: none; }
+    #help, #helpToggle { display: none !important; }
     #previewBar { top: auto; bottom: 66px; max-width: calc(100% - 20px); }
     body.previewing #toast { top: 18px; }
   }
 </style>
+<script>
+  // Set the theme before anything is drawn: the saved choice, or else the system's.
+  try {
+    const t = (JSON.parse(localStorage.getItem('arbor.store.v1')) || {}).theme;
+    document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  } catch (e) { document.documentElement.dataset.theme = 'light'; }
+</script>
 </head>
 <body>
 
@@ -232,6 +286,13 @@
   <span id="zoomLabel">100%</span>
   <button class="btn icon" id="zoomIn" title="Zoom in" aria-label="Zoom in">+</button>
   <button class="btn" id="fitBtn" title="Fit everything in view (F)">Fit</button>
+  <div class="divider edit-only"></div>
+  <button class="btn switch edit-only" id="autoTidyBtn" role="switch" aria-checked="false" title="Auto tidy: re-tidy this space after every change" aria-label="Auto tidy"><span class="switch-label">Auto tidy</span> <span class="track"></span></button>
+  <div class="divider"></div>
+  <button class="btn icon" id="themeBtn" title="Switch to dark mode" aria-label="Switch to dark mode">
+    <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
+    <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg>
+  </button>
 </div>
 
 <div id="help" class="card edit-only">
@@ -513,12 +574,14 @@ function loadStore() {
       const order = (raw.order || []).filter(id => spaces[id]);
       for (const id of Object.keys(spaces)) if (!order.includes(id)) order.push(id);
       if (order.length) {
-        return { spaces, order, currentId: spaces[raw.currentId] ? raw.currentId : order[0], views: raw.views || {}, helpHidden: !!raw.helpHidden };
+        return { spaces, order, currentId: spaces[raw.currentId] ? raw.currentId : order[0], views: raw.views || {}, helpHidden: !!raw.helpHidden,
+                 theme: raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : null,   // null: follow the system
+                 autoTidy: raw.autoTidy && typeof raw.autoTidy === 'object' ? raw.autoTidy : {} };   // spaceId -> true
       }
     }
   } catch (e) { console.warn('Could not read saved spaces', e); }
   const s = newSpace('First inquiry');
-  return { spaces: { [s.id]: s }, order: [s.id], currentId: s.id, views: {}, helpHidden: false };
+  return { spaces: { [s.id]: s }, order: [s.id], currentId: s.id, views: {}, helpHidden: false, theme: null, autoTidy: {} };
 }
 let saveTimer = null;
 function save() {
@@ -966,7 +1029,22 @@ function tidyPositions(id) {
   } finally {
     fanSkip = null;
   }
-}function tidy(id) {
+}/** Tidy every tree in the space, the main one first. */
+function tidyAll() {
+  const main = mainRootId();
+  const tops = Object.values(space.nodes).filter(n => !n.parents.length && n.children.length).map(n => n.id);
+  tops.sort((a, b) => (b === main) - (a === main));
+  for (const t of tops) tidyPositions(t);
+}
+/* ---------- Auto tidy ----------
+   A per-space switch. While it is on, every change to the shape of the
+   space (adding, linking, unlinking, detaching or deleting notes, moving
+   a bubble, finishing a title) is followed by a tidy, as part of the same
+   undo step. */
+const autoTidyOn = () => !preview && !!store.autoTidy[space.id];
+function autoTidy() { if (autoTidyOn()) tidyAll(); }
+function updateAutoTidySwitch() { $('#autoTidyBtn').setAttribute('aria-checked', String(autoTidyOn())); }
+function tidy(id) {
   if (!editable() || !N(id) || !N(id).children.length) return;
   checkpoint();
   tidyPositions(id);
@@ -1160,6 +1238,7 @@ function createNote(x, y, parentId = null) {
     disp.set(n.id, { x, y });
   }
   freshId = n.id;
+  autoTidy();
   commit();
   select(n.id, true);
 }
@@ -1180,6 +1259,7 @@ function discardFreshIfBlank() {
   disp.delete(id);
   if (space.rootId === id) space.rootId = Object.keys(space.nodes)[0] || null;
   if (selectedId === id) { selectedId = null; document.body.classList.remove('panel-open'); }
+  autoTidy();
   commit();
 }
 
@@ -1196,6 +1276,7 @@ function connect(parentId, childId) {
   c.parents.push(parentId);
   N(parentId).children.push(childId);
   if (freshId === childId || freshId === parentId) freshId = null;
+  autoTidy();
   commit();
   if (c.parents.length > 1) toast('“' + label(childId) + '” now stems from ' + c.parents.length + ' notes.');
 }
@@ -1205,6 +1286,7 @@ function unlink(parentId, childId) {
   if (!editable() || !N(parentId) || !N(childId) || !N(childId).parents.includes(parentId)) return;
   checkpoint();
   cutLink(parentId, childId);
+  autoTidy();
   commit();
 }
 
@@ -1215,6 +1297,7 @@ function detach(id) {
   if (!n.parents.length) return;
   checkpoint();
   for (const p of [...n.parents]) cutLink(p, id);
+  autoTidy();
   commit();
 }
 
@@ -1243,6 +1326,7 @@ function deleteNote(id) {
   if (!space.rootId || !N(space.rootId)) space.rootId = Object.keys(space.nodes)[0] || null;
   if (freshId === id) freshId = null;
   if (selectedId === id) closePanel(true);
+  autoTidy();
   commit();
 }
 
@@ -1349,6 +1433,9 @@ titleEl.addEventListener('input', () => {
   n.title = titleEl.value.replace(/\n/g, ' ');
   autosize(titleEl);
   commit();
+});
+titleEl.addEventListener('change', () => {   // a finished title can change the bubble's size
+  if (autoTidyOn() && N(selectedId)) { autoTidy(); commit(); }
 });
 titleEl.addEventListener('keydown', e => {
   if (e.key === 'Enter') { e.preventDefault(); textEl.focus(); }
@@ -1515,6 +1602,7 @@ function endGesture(e, cancelled) {
     if (t) connect(t, g.id);   // the dragged note becomes a branch (child) of the one it's dropped on
   } else if (g.mode === 'move') {
     els.get(g.id)?.g.classList.remove('dragging');
+    autoTidy();   // a dragged bubble settles into its new place among its siblings
     commit();
   } else {
     save();
@@ -1650,6 +1738,7 @@ function deleteSpace() {
   delete store.spaces[id];
   store.order = store.order.filter(x => x !== id);
   delete store.views[id];
+  delete store.autoTidy[id];
   if (!store.order.length) { const s = newSpace('First inquiry'); store.spaces[s.id] = s; store.order.push(s.id); }
   store.currentId = store.order[0];
   space = store.spaces[store.currentId];
@@ -1668,6 +1757,7 @@ function loadSpaceView() {
   syncPositions();
   const v = store.views[space.id];
   if (v) { view.x = v.x; view.y = v.y; view.k = v.k; draw(); } else fit();
+  updateAutoTidySwitch();
   saveNow();
 }
 
@@ -1856,6 +1946,41 @@ function setHelp(hidden) {
   $('#helpToggle').style.display = hidden ? 'inline-flex' : 'none';
   save();
 }
+$('#autoTidyBtn').onclick = () => {
+  if (!editable()) return;
+  if (store.autoTidy[space.id]) {
+    delete store.autoTidy[space.id];
+    toast('Auto tidy is off. Notes stay where you put them.');
+  } else {
+    store.autoTidy[space.id] = true;
+    discardFreshIfBlank();
+    checkpoint();
+    tidyAll();
+    commit();
+    toast('Auto tidy is on for this space: it re-tidies after every change.');
+  }
+  updateAutoTidySwitch();
+  saveNow();
+};
+
+/* ---------- Theme ----------
+   Follows the system's light or dark setting until the button is used;
+   after that the choice is remembered. */
+const systemDark = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const theme = store.theme || (systemDark.matches ? 'dark' : 'light');
+  document.documentElement.dataset.theme = theme;
+  const label = 'Switch to ' + (theme === 'dark' ? 'light' : 'dark') + ' mode';
+  $('#themeBtn').title = label;
+  $('#themeBtn').setAttribute('aria-label', label);
+}
+systemDark.addEventListener('change', applyTheme);
+$('#themeBtn').onclick = () => {
+  store.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  applyTheme();
+  saveNow();
+};
+
 $('#helpClose').onclick = () => setHelp(true);
 $('#helpToggle').onclick = () => setHelp(false);
 
@@ -1871,6 +1996,7 @@ function toast(msg) {
 addEventListener('beforeunload', saveNow);
 
 /* ---------- Boot ---------- */
+applyTheme();
 setHelp(store.helpHidden);
 if (location.hash.startsWith(SpaceCodec.LINK_PREFIX)) {
   openSharedLink(location.hash).then(ok => { if (!ok) loadSpaceView(); });
