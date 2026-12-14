@@ -110,7 +110,9 @@ purpose (the owner asked for no arrows or curves).
   early in `<head>` so the page doesn't flash light first.
 - **Note panel:** docked on the right by default.
   - Drag its top bar to float it anywhere. The spot is remembered.
-  - The button next to × (or double-clicking the bar) moves it to the middle or docks it again.
+  - **Float on the right** next to × (or double-clicking the bar) shrinks the panel
+    against the right edge, leaving the canvas still. It follows the edge on resize until
+    dragged. **Dock to the right** restores full height.
   - On phones it is a bottom sheet.
 - **Help card:** at the bottom left, with "? Controls" to bring it back.
 - **Example space:** an epistemology tree ("Safety condition" stems from both Reliabilism and
@@ -151,7 +153,7 @@ space = { id, name, created, updated, rootId, oppositions: [[id, id], ...],
           nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created } } }
 store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}},
           helpHidden, theme: 'dark'|'light'|null, spaceThemes: {spaceId: 'dark'|'light'},
-          autoTidy: {spaceId: true}, panelPos: {x,y}|null,
+          autoTidy: {spaceId: true}, panelPos: 'right'|{x,y}|null,
           backup: { folder, files: {spaceId: fileName}, last, since } }
 ```
 

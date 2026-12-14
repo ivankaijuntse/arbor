@@ -166,17 +166,17 @@
     display: flex; flex-direction: column; transform: translateX(calc(100% + 30px)); transition: transform .25s ease;
   }
   body.panel-open #panel { transform: none; }
-  /* Floating: dragged off the right edge (left/top set by placePanel) */
+  /* Leave room below the floating panel for the view controls on shorter screens. */
   body.panel-floating #panel {
-    right: auto; bottom: auto; height: min(600px, calc(100vh - 28px)); transform: none;
+    right: auto; bottom: auto; height: min(600px, calc(100vh - 84px)); overflow-y: auto; transform: none;
     opacity: 0; visibility: hidden; transition: opacity .15s ease, visibility .15s;
   }
   body.panel-floating.panel-open #panel { opacity: 1; visibility: visible; }
   .panel-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 10px 0 18px; cursor: grab; user-select: none; touch-action: none; }
   body.panel-dragging, body.panel-dragging .panel-head { cursor: grabbing; }
   .head-btns { display: flex; gap: 2px; }
-  #panelDock .to-right, body.panel-floating #panelDock .to-middle { display: none; }   /* shows where a click moves it */
-  body.panel-floating #panelDock .to-right { display: block; }
+  #panelDock .to-dock, body.panel-floating #panelDock .to-float { display: none; }
+  body.panel-floating #panelDock .to-dock { display: block; }
   .eyebrow { font-size: 11px; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-soft); }
   .lineage { padding: 6px 18px 0; font-size: 12.5px; color: var(--ink-soft); line-height: 1.6; }
   .lineage a { color: var(--ink-soft); text-decoration: none; border-bottom: 1px dotted var(--line); cursor: pointer; }
@@ -381,9 +381,9 @@
   <div class="panel-head">
     <span class="eyebrow" id="noteKind">Note</span>
     <span class="head-btns">
-      <button class="btn icon" id="panelDock" title="Move to the middle" aria-label="Move to the middle">
-        <svg class="to-middle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="8.5" y="8.5" width="7" height="7" rx="1" fill="currentColor"/></svg>
-        <svg class="to-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="14" y="4" width="7" height="16" rx="1" fill="currentColor"/></svg>
+      <button class="btn icon" id="panelDock" title="Float on the right" aria-label="Float on the right">
+        <svg class="to-float" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="11" y="8" width="7" height="8" rx="1" fill="currentColor"/></svg>
+        <svg class="to-dock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="14" y="4" width="7" height="16" rx="1" fill="currentColor"/></svg>
       </button>
       <button class="btn icon" id="panelClose" title="Close (Esc)" aria-label="Close">×</button>
     </span>
@@ -778,7 +778,8 @@ function loadStore() {
                  theme: raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : null,   // null: follow the system
                  autoTidy: raw.autoTidy && typeof raw.autoTidy === 'object' ? raw.autoTidy : {},   // spaceId -> true
                  backup: raw.backup && typeof raw.backup === 'object' ? raw.backup : {},   // see Automatic backup
-                 panelPos: raw.panelPos && isFinite(raw.panelPos.x) && isFinite(raw.panelPos.y) ? { x: +raw.panelPos.x, y: +raw.panelPos.y } : null };   // null: docked right
+                 panelPos: raw.panelPos === 'right' ? 'right' :
+                   raw.panelPos && isFinite(raw.panelPos.x) && isFinite(raw.panelPos.y) ? { x: +raw.panelPos.x, y: +raw.panelPos.y } : null };
       }
     }
   } catch (e) { console.warn('Could not read saved spaces', e); }
@@ -1896,31 +1897,31 @@ $('#tidyBtn').onclick = () => selectedId && tidy(selectedId);
 $('#deleteBtn').onclick = () => selectedId && deleteNote(selectedId);
 
 /* ---------- Moving the note panel ----------
-   Drag the panel by its top bar to float it anywhere; the dock button
-   moves it to the middle of the screen or back to the right edge (so does
-   double-clicking the top bar). store.panelPos keeps its top-left corner,
-   null when docked. On phones it is always a sheet at the bottom. */
+   panelPos is null when docked, 'right' to follow the right edge, or
+   {x,y} after a drag. Moving the panel leaves the canvas where it is. */
 const panelEl = $('#panel'), panelHead = $('#panel .panel-head');
 const panelFloats = () => !!store.panelPos && innerWidth > 760;
 function placePanel() {
   const on = panelFloats();
   document.body.classList.toggle('panel-floating', on);
-  const dockLabel = on ? 'Dock to the right' : 'Move to the middle';
+  const dockLabel = on ? 'Dock to the right' : 'Float on the right';
   $('#panelDock').title = dockLabel;
   $('#panelDock').setAttribute('aria-label', dockLabel);
   if (!on) { panelEl.style.left = panelEl.style.top = ''; return; }
   const w = panelEl.offsetWidth, h = panelEl.offsetHeight;   // keep it all on screen
-  const x = Math.min(Math.max(8, store.panelPos.x), Math.max(8, innerWidth - w - 8));
-  const y = Math.min(Math.max(8, store.panelPos.y), Math.max(8, innerHeight - h - 8));
+  const pos = store.panelPos === 'right'
+    ? { x: innerWidth - w - 14, y: Math.min((innerHeight - h) / 2, innerHeight - h - 70) }
+    : store.panelPos;
+  const x = Math.min(Math.max(8, pos.x), Math.max(8, innerWidth - w - 8));
+  const y = Math.min(Math.max(8, pos.y), Math.max(8, innerHeight - h - 8));
   panelEl.style.left = x + 'px';
   panelEl.style.top = y + 'px';
 }
 function togglePanelDock() {
-  if (panelFloats()) store.panelPos = null;
-  else store.panelPos = { x: (innerWidth - panelEl.offsetWidth) / 2, y: (innerHeight - Math.min(600, innerHeight - 28)) / 2 };
+  if (innerWidth <= 760) return;
+  store.panelPos = panelFloats() ? null : 'right';
   placePanel();
-  saveNow();
-  if (selectedId) ensureVisible(selectedId);
+  if (!preview) saveNow();
 }
 $('#panelDock').onclick = togglePanelDock;
 panelHead.addEventListener('dblclick', e => { if (!e.target.closest('button')) togglePanelDock(); });
@@ -1945,8 +1946,7 @@ panelHead.addEventListener('pointerdown', e => {
     document.body.classList.remove('panel-dragging');
     if (!moved) { store.panelPos = wasPos; return; }
     store.panelPos = { x: parseFloat(panelEl.style.left), y: parseFloat(panelEl.style.top) };
-    saveNow();
-    if (selectedId) ensureVisible(selectedId);   // don't leave the open note hidden under the panel
+    if (!preview) saveNow();
   };
   panelHead.addEventListener('pointermove', move);
   panelHead.addEventListener('pointerup', up);
