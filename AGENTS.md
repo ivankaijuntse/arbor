@@ -19,6 +19,8 @@ https://ivankaijuntse.github.io/arbor/ a minute later.
 - **Old data must keep working**: spaces saved in browsers (`localStorage['arbor.store.v1']`),
   share links (`#s=…`, link versions 1–3) and `.arbor.json` files (versions 1–2). If you change
   a format, bump its version and keep reading the old ones.
+- Keep backups working: backup files (`arbor-backup` v1, see NOTES.md "Backup") must stay
+  restorable, and the backup folder handle lives in IndexedDB (`arbor`/`kv`/`backupDir`).
 - Don't reverse decisions recorded in NOTES.md without the owner asking. For example:
   - lines stay plain;
   - the dragged note becomes the child;
