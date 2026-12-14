@@ -73,23 +73,29 @@ The app opens with an example epistemology tree you can explore or delete.
 
 ## Sharing
 
-Click **Share** in the top bar:
+**Anyone with the link or file can read and copy the entire space.** Arbor does
+not encrypt snapshots. Forwarded copies cannot be revoked. Use a trusted channel.
+
+Click **Share** in the top bar.
 
 - **Copy link:** the whole space is packed into the link itself, so it isn't stored on any
   server. Whoever opens it sees a read-only preview and can save their own copy.
-- **Download file:** saves the space as `<name>.arbor.json`. Files have no size limit, unlike
-  links. Open a file by dropping it onto Arbor, or with **Open a file…** in the spaces menu.
+- **Download file** saves the space as `<name>.arbor.json`. Drop it onto Arbor or use
+  **Open a file…** in the spaces menu. Files and backups over 8 MiB ask for confirmation.
 
 Both options include the light or dark theme you see and the space's **Auto tidy** setting.
 The preview keeps your layout. **Save a copy** carries both settings into the new space.
 Changing the theme there leaves the recipient's other spaces alone.
 
 Arbor compresses links in your browser. Their length still depends on how much you write.
-For a long space, use **Download file** if a messaging app cuts off the link.
+Links support up to 8 MiB of expanded data, 5,000 notes and 20,000 connections.
+Use **Download file** for larger spaces or when a messaging app cuts off a link.
 
 ## Your data
 
-Notes are saved in your browser's local storage on this device only.
+Notes are saved in your browser's local storage on this device. Anyone using your
+browser profile can read them. Use a private backup folder. Backup files are readable
+by anyone with access to them, including through a synced folder.
 
 - Clearing your browser's site data deletes them.
 - They don't sync between devices or browsers.
