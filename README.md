@@ -120,4 +120,8 @@ Then open http://localhost:8765/.
 |---|---|
 | `index.html` | The whole app: HTML, CSS and JavaScript |
 | `NOTES.md` | Detailed notes for developers: code layout, data formats, past decisions |
-| `AGENTS.md`, `CLAUDE.md` | Instructions for AI coding assistants (Codex, Claude Code) |
+| [AGENTS.md](AGENTS.md) | Shared editing, testing and delivery instructions for Codex and Claude Code |
+| [CLAUDE.md](CLAUDE.md) | Claude Code entry point that imports the shared instructions |
+
+Before contributing, read [NOTES.md](NOTES.md) for the code map and decisions.
+Record each project action there and update any affected guides in the same PR.
