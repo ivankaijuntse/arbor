@@ -11,6 +11,7 @@
     --ink: #2b2621;
     --ink-soft: #776d61;
     --line: #9a8e7e;
+    --opposition: #b93240;
     --bubble: #fffdf8;
     --accent: #9c3d22;
     --accent-soft: rgba(156, 61, 34, .16);
@@ -40,6 +41,7 @@
     --ink: #ebe3d5;
     --ink-soft: #a39888;
     --line: #807466;
+    --opposition: #ff838d;
     --bubble: #27231f;
     --accent: #e3825f;
     --accent-soft: rgba(227, 130, 95, .2);
@@ -95,6 +97,18 @@
   .edge line.vis { stroke: var(--line); stroke-width: 1.6; stroke-linecap: round; }
   .edge line.hit { stroke: transparent; stroke-width: 14; cursor: context-menu; }
   .edge:hover line.vis { stroke: var(--accent); stroke-width: 2.2; }
+  .edge.opposition line.vis { stroke: var(--opposition); stroke-width: 2.3; stroke-dasharray: 7 6; }
+  .edge.opposition:hover line.vis { stroke-width: 3; }
+  body.opposing .node { cursor: crosshair; }
+  body.opposing .node:hover .body, .node.oppose-source .body { stroke: var(--opposition); stroke-width: 3; }
+  .node.oppose-source .halo { fill: var(--accent-soft); }
+  #opposePrompt {
+    display: none; position: fixed; z-index: 6; bottom: 72px; left: 50%; transform: translateX(-50%);
+    padding: 5px 6px 5px 14px; font-size: 13px; width: max-content; max-width: calc(100% - 24px);
+    align-items: center; gap: 8px;
+  }
+  body.opposing #opposePrompt { display: flex; }
+  body.opposing #help, body.opposing #helpToggle, body.opposing #savedPill { display: none !important; }
   #temp line { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 5; }
 
   /* ---------- Chrome ---------- */
@@ -181,7 +195,14 @@
   .branches li::before { content: "↳"; color: var(--line); }
   .branches li:hover { color: var(--accent); }
   .branches li.untitled { font-style: italic; color: var(--ink-soft); }
-  .panel-foot { display: flex; gap: 4px; padding: 10px 12px 12px; border-top: 1px solid var(--paper-2); margin-top: 10px; align-items: center; }
+  .branches ul + .eyebrow { margin-top: 10px; }
+  .branches .opposed li { align-items: center; cursor: default; }
+  .branches .opposed li::before, #opposeBtn::before, #opposePrompt::before {
+    content: ""; width: 17px; flex: none; border-top: 2px dashed var(--opposition);
+  }
+  .opposed .open-note { text-align: left; font: inherit; white-space: normal; overflow-wrap: anywhere; flex: 1; padding: 4px; }
+  .panel-foot { display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 12px 12px; border-top: 1px solid var(--paper-2); margin-top: 10px; align-items: center; }
+  .panel-foot .btn { padding-inline: 6px; }
   .panel-foot .spacer { flex: 1; }
   .meta { font-size: 11.5px; color: var(--ink-soft); padding: 0 18px; }
 
@@ -253,7 +274,9 @@
   body.file-over #dropHint { display: grid; }
 
   @media (max-width: 760px) {
-    #panel { left: 10px; right: 10px; width: auto; top: auto; height: 62%; }
+    #panel { left: 10px; right: 10px; width: auto; top: auto; height: 62%; overflow-y: auto; }
+    .panel-foot { gap: 1px; padding-inline: 6px; }
+    .branches { flex-shrink: 0; }
     .panel-head { cursor: default; }
     #panelDock { display: none; }
     body.panel-open #viewbar { right: 14px; }
@@ -332,6 +355,7 @@
   <b>Click</b> a bubble — open its text<br>
   <b>Right-drag</b> a bubble onto another — make it a branch of that one <span style="opacity:.75">(or <kbd>Alt</kbd>+drag; do it again to give a note several parents)</span><br>
   <b>Right-click</b> a bubble or line — more actions<br>
+  <b>Oppose</b> in a note, then click another bubble — dashed red tie<br>
   <b>Drag</b> a bubble — move it with its branches <span style="opacity:.75">(<kbd>Shift</kbd>: just the bubble)</span><br>
   <b>Tidy</b> a bubble — fan out its branches <span style="opacity:.75">(panel, right-click or <kbd>T</kbd>)</span><br>
   <b>Shift+drag</b> space — select several <span style="opacity:.75">(<kbd>Shift</kbd>+click: one more)</span><br>
@@ -340,6 +364,11 @@
   <b>Drag</b> space — pan · <b>Scroll</b> — zoom
 </div>
 <button class="btn card edit-only" id="helpToggle" title="Show controls">? Controls</button>
+
+<div class="card edit-only" id="opposePrompt" role="status">
+  Choose the opposing note
+  <button class="btn" id="cancelOppose">Cancel</button>
+</div>
 
 <aside id="panel" class="card" aria-label="Note">
   <div class="panel-head">
@@ -358,6 +387,7 @@
   <div class="branches" id="branches"></div>
   <div class="panel-foot">
     <button class="btn edit-only" id="addBranch" title="Create a new note stemming from this one">＋ Branch</button>
+    <button class="btn edit-only" id="opposeBtn" title="Show mutual opposition with another note">Oppose…</button>
     <button class="btn edit-only" id="tidyBtn" title="Arrange this note's branches, and theirs, in an even fan (T)">Tidy</button>
     <button class="btn edit-only" id="detachBtn" title="Cut this note (and its branches) from its parent">Detach</button>
     <span class="spacer"></span>
@@ -419,6 +449,7 @@
    space = {
      id, name, created, updated,
      rootId,                       // the starting note
+     oppositions: [[id, id], ...],
      nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created } }
    }
    A note may stem from several notes (parents), so the notes form a
@@ -434,7 +465,7 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID()
 
 const SpaceCodec = {
   FORMAT: 'arbor-space',
-  VERSION: 2,   // 2: notes have "parents" lists. Version 1 files (one "parent") still open.
+  VERSION: 3,   // 3: mutual opposition pairs. Versions 1 and 2 still open.
   /** Space -> portable plain object (what a space file carries). */
   encode(space) {
     return { format: this.FORMAT, version: this.VERSION, space: JSON.parse(JSON.stringify(space)) };
@@ -472,8 +503,8 @@ const SpaceCodec = {
      or "j" + base64url(JSON) where compression is unavailable. The JSON
      is compact: notes are listed so that every parent comes before its
      children.
-       { f: "arbor", v: 3, n: name, r: rootIndex,
-         d: [[title, text, parents, x, y], ...]
+       { f: "arbor", v: 4, n: name, r: rootIndex,
+         d: [[title, text, parents, x, y], ...], o: [[index, index], ...]
        }
      parents is -1 (none), one index, or an array of indexes.
      v2 links allowed only one parent; v1 links (made while layout was
@@ -495,11 +526,12 @@ const SpaceCodec = {
       const n = N[id], ps = n.parents.map(p => index.get(p));
       return [n.title, n.text, ps.length === 0 ? -1 : ps.length === 1 ? ps[0] : ps, Math.round(n.x), Math.round(n.y)];
     });
-    return { f: 'arbor', v: 3, n: space.name, r: index.has(space.rootId) ? index.get(space.rootId) : 0, d };
+    const o = space.oppositions.map(([a, b]) => [index.get(a), index.get(b)]);
+    return { f: 'arbor', v: 4, n: space.name, r: index.has(space.rootId) ? index.get(space.rootId) : 0, d, o };
   },
   unpack(o) {
     if (!o || o.f !== 'arbor' || !Array.isArray(o.d)) throw new Error('This link does not contain an Arbor space.');
-    if (o.v > 3) throw new Error('This link was made with a newer version of Arbor.');
+    if (o.v > 4) throw new Error('This link was made with a newer version of Arbor.');
     const ids = o.d.map(() => uid()), nodes = {}, now = Date.now();
     o.d.forEach((e, i) => {
       nodes[ids[i]] = { id: ids[i], title: String(e[0] || ''), text: String(e[1] || ''), parents: [], children: [],
@@ -513,7 +545,13 @@ const SpaceCodec = {
         }
       }
     });
-    const space = normalizeSpace({ id: uid(), name: String(o.n || 'Shared space'), rootId: ids[o.r] || ids[0] || null, nodes });
+    const oppositions = [];
+    for (const pair of Array.isArray(o.o) ? o.o : []) {
+      if (Array.isArray(pair) && pair.length === 2 && pair.every(Number.isInteger)) {
+        oppositions.push([ids[pair[0]], ids[pair[1]]]);
+      }
+    }
+    const space = normalizeSpace({ id: uid(), name: String(o.n || 'Shared space'), rootId: ids[o.r] || ids[0] || null, nodes, oppositions });
     if (!(o.v >= 2)) Object.defineProperty(space, 'needsTidy', { value: true });   // not saved or shared
     return space;
   },
@@ -575,7 +613,7 @@ function normalizeSpace(s) {
   const out = {
     id: s.id || uid(), name: String(s.name || 'Untitled space'),
     created: s.created || Date.now(), updated: s.updated || Date.now(),
-    rootId: s.rootId || null, nodes: {},
+    rootId: s.rootId || null, nodes: {}, oppositions: [],
   };
   for (const [id, n] of Object.entries(s.nodes || {})) {
     const parents = Array.isArray(n.parents) ? n.parents : (n.parent ? [n.parent] : []);   // older spaces: one "parent"
@@ -586,6 +624,16 @@ function normalizeSpace(s) {
     };
   }
   const N = out.nodes;
+  // Opposition is mutual. Store each valid pair once, outside the branch graph.
+  const seen = new Set();
+  for (const pair of Array.isArray(s.oppositions) ? s.oppositions : []) {
+    if (!Array.isArray(pair) || pair.length !== 2) continue;
+    const [a, b] = pair;
+    if (a === b || !pair.every(id => typeof id === 'string' && Object.hasOwn(N, id))) continue;
+    const key = JSON.stringify([a, b].sort());
+    if (!seen.has(key)) out.oppositions.push([a, b]);
+    seen.add(key);
+  }
   // Links must point at notes that exist, and children lists must mirror parents lists.
   for (const n of Object.values(N)) n.parents = n.parents.filter(p => N[p] && p !== n.id);
   for (const n of Object.values(N)) n.children = [...new Set(n.children)].filter(c => N[c] && N[c].parents.includes(n.id));
@@ -608,7 +656,7 @@ function normalizeSpace(s) {
 }
 
 function newSpace(name) {
-  return { id: uid(), name, created: Date.now(), updated: Date.now(), rootId: null, nodes: {} };
+  return { id: uid(), name, created: Date.now(), updated: Date.now(), rootId: null, nodes: {}, oppositions: [] };
 }
 
 /* ---------- Local persistence ---------- */
@@ -664,18 +712,19 @@ let space = store.spaces[store.currentId];
 let preview = false;           // true while viewing a shared link (read-only, not stored)
 const view = { x: innerWidth / 2, y: innerHeight / 2, k: 1 };
 let selectedId = null;
+let opposeSource = null;       // waiting for the second bubble
 let freshId = null;            // a just-created note; removed if left blank
 let targets = new Map();       // id -> laid-out position {x, y}
 const disp = new Map();        // id -> displayed (animated) position
 const els = new Map();         // id -> node DOM refs
-const edgeEls = new Map();     // "parentId>childId" -> edge DOM refs
+const edgeEls = new Map();     // [kind, endpoint, endpoint] as JSON -> edge DOM refs
 let undoStack = [], redoStack = [];
 
 /* =====================================================================
    Graph helpers
    ===================================================================== */
 const N = id => space.nodes[id];
-const edgeKey = (p, c) => p + '>' + c;
+const opposedTo = id => space.oppositions.filter(pair => pair.includes(id)).map(([a, b]) => a === id ? b : a);
 /** The top of id's first-parent chain. */
 function topAncestor(id) { let n = N(id); while (n.parents.length) n = N(n.parents[0]); return n.id; }
 /** Is a an ancestor of b (or b itself), through any parent? */
@@ -1149,7 +1198,20 @@ function el(tag, attrs, parent) {
 
 function syncDom() {
   for (const [id, e] of els) if (!N(id)) { e.g.remove(); els.delete(id); }
-  for (const [k, e] of edgeEls) if (!N(e.c) || !N(e.c).parents.includes(e.p)) { e.g.remove(); edgeEls.delete(k); }
+  const stale = new Set(edgeEls.keys());
+  function edge(p, c, opposition = false) {
+    const key = JSON.stringify([opposition, p, c]);
+    stale.delete(key);
+    let e = edgeEls.get(key);
+    if (!e) {
+      const g = el('g', { class: opposition ? 'edge opposition' : 'edge', 'data-p': p, 'data-c': c }, edgesG);
+      if (opposition) el('title', {}, g).textContent = 'Mutual opposition';
+      e = { p, c, g, vis: el('line', { class: 'vis' }, g), hit: el('line', { class: 'hit' }, g) };
+      edgeEls.set(key, e);
+    }
+    // Give a branch and a tie between the same notes separate hit targets.
+    e.offset = opposition && (N(p).parents.includes(c) || N(c).parents.includes(p)) ? 12 : 0;
+  }
   const main = mainRootId();
   const attached = new Set(main ? subtreeIds(main) : []);
   for (const n of Object.values(space.nodes)) {
@@ -1179,13 +1241,10 @@ function syncDom() {
     e.g.classList.toggle('selected', n.id === selectedId);
     e.g.classList.toggle('picked', picked.has(n.id));
 
-    for (const p of n.parents) {
-      const k = edgeKey(p, n.id);
-      if (edgeEls.has(k)) continue;
-      const g = el('g', { class: 'edge', 'data-p': p, 'data-c': n.id }, edgesG);
-      edgeEls.set(k, { p, c: n.id, g, vis: el('line', { class: 'vis' }, g), hit: el('line', { class: 'hit' }, g) });
-    }
+    for (const p of n.parents) edge(p, n.id);
   }
+  for (const [a, b] of space.oppositions) edge(a, b, true);
+  for (const key of stale) { edgeEls.get(key).g.remove(); edgeEls.delete(key); }
   $('#empty').style.display = Object.keys(space.nodes).length ? 'none' : '';
   $('#shareBtn').disabled = !Object.keys(space.nodes).length;
   updateUndoButtons();
@@ -1207,10 +1266,12 @@ function draw() {
     const a = disp.get(e.p), b = disp.get(e.c);
     if (!a || !b) continue;
     const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
-    const ra = radius(e.p), rb = radius(e.c);
+    // Clip an offset line at the two circles, just like the centre line.
+    const h = e.offset, ox = -dy / len * h, oy = dx / len * h;
+    const ra = Math.sqrt(radius(e.p) ** 2 - h ** 2), rb = Math.sqrt(radius(e.c) ** 2 - h ** 2);
     const vis = len > ra + rb;
-    const x1 = a.x + dx / len * ra, y1 = a.y + dy / len * ra;
-    const x2 = b.x - dx / len * rb, y2 = b.y - dy / len * rb;
+    const x1 = a.x + ox + dx / len * ra, y1 = a.y + oy + dy / len * ra;
+    const x2 = b.x + ox - dx / len * rb, y2 = b.y + oy - dy / len * rb;
     for (const line of [e.vis, e.hit]) {
       line.setAttribute('x1', x1); line.setAttribute('y1', y1);
       line.setAttribute('x2', x2); line.setAttribute('y2', y2);
@@ -1233,6 +1294,7 @@ function checkpoint() {
   updateUndoButtons();
 }
 function restore(json) {
+  chooseOpposition(null);
   const s = normalizeSpace(JSON.parse(json));
   store.spaces[s.id] = s;
   space = s;
@@ -1307,7 +1369,7 @@ function discardFreshIfBlank() {
   if (!freshId) return;
   const id = freshId; freshId = null;
   const n = N(id);
-  if (!n || n.title.trim() || n.text.trim() || n.children.length) return;
+  if (!n || n.title.trim() || n.text.trim() || n.children.length || opposedTo(id).length) return;
   for (const p of [...n.parents]) cutLink(p, id);
   delete space.nodes[id];
   disp.delete(id);
@@ -1335,6 +1397,18 @@ function connect(parentId, childId) {
   if (c.parents.length > 1) toast('“' + label(childId) + '” now stems from ' + c.parents.length + ' notes.');
 }
 
+/** Opposition never changes ancestry, subtree movement or layout. */
+function setOpposition(a, b, on) {
+  if (!editable() || !N(a) || !N(b) || a === b) return;
+  const i = space.oppositions.findIndex(pair => pair.includes(a) && pair.includes(b));
+  if (on && i >= 0) { toast('These notes already oppose each other.'); return; }
+  if (!on && i < 0) return;
+  checkpoint();
+  if (on) space.oppositions.push([a, b]);
+  else space.oppositions.splice(i, 1);
+  commit();
+}
+
 /** Remove one line: childId no longer stems from parentId. */
 function unlink(parentId, childId) {
   if (!editable() || !N(parentId) || !N(childId) || !N(childId).parents.includes(parentId)) return;
@@ -1357,6 +1431,7 @@ function detach(id) {
 
 /** Remove a note (no undo or saving); its branches move up to stem from each of its parents. */
 function removeNote(id) {
+  space.oppositions = space.oppositions.filter(pair => !pair.includes(id));
   const n = N(id);
   if (!n) return;
   for (const c of n.children) {
@@ -1516,6 +1591,7 @@ function fillPanel() {
 function refreshPanel() {
   const n = selectedId && N(selectedId);
   if (!n) return;
+  const opponents = opposedTo(n.id);
   const main = mainRootId();
   // lineage
   const lin = $('#lineage');
@@ -1540,10 +1616,11 @@ function refreshPanel() {
     const s = document.createElement('span');
     s.className = 'note';
     s.textContent = n.id === main ? 'The starting note of this space.'
+      : opponents.length ? 'This note has no parent.'
       : 'Not connected yet — right-drag this bubble onto another to make it a branch of that one.';
     lin.append(s);
   }
-  $('#noteKind').textContent = n.id === main ? 'Starting note' : (n.parents.length > 1 ? 'Note · ' + n.parents.length + ' parents' : n.parents.length ? 'Note' : 'Unconnected note');
+  $('#noteKind').textContent = n.id === main ? 'Starting note' : (n.parents.length > 1 ? 'Note · ' + n.parents.length + ' parents' : n.parents.length || opponents.length ? 'Note' : 'Unconnected note');
   // branches
   const br = $('#branches');
   br.textContent = '';
@@ -1561,6 +1638,31 @@ function refreshPanel() {
     }
     br.append(h, ul);
   }
+  if (opponents.length) {
+    const h = document.createElement('div'), ul = document.createElement('ul');
+    h.className = 'eyebrow';
+    h.textContent = 'Opposes';
+    ul.className = 'opposed';
+    for (const id of opponents) {
+      const li = document.createElement('li'), open = document.createElement('button');
+      open.className = 'btn open-note';
+      open.textContent = label(id);
+      open.onclick = () => select(id);
+      li.append(open);
+      if (!preview) {
+        const remove = document.createElement('button');
+        remove.className = 'btn icon edit-only';
+        remove.textContent = '×';
+        remove.title = 'Remove opposition with ' + label(id);
+        remove.setAttribute('aria-label', remove.title);
+        remove.onclick = () => setOpposition(n.id, id, false);
+        li.append(remove);
+      }
+      ul.append(li);
+    }
+    br.prepend(h, ul);
+  }
+  $('#opposeBtn').disabled = Object.keys(space.nodes).length < 2;
   $('#detachBtn').disabled = !n.parents.length;
   $('#detachBtn').title = n.parents.length > 1 ? 'Cut this note (and its branches) from all of its parents'
                                                : 'Cut this note (and its branches) from its parent';
@@ -1597,6 +1699,8 @@ $('#pickCopy').onclick = () => { const k = picked.size; copyNotes([...picked]); 
 $('#pickDelete').onclick = () => deleteNotes([...picked]);
 $('#pickClear').onclick = () => setPicked([]);
 $('#addBranch').onclick = () => selectedId && createNote(0, 0, selectedId);
+$('#opposeBtn').onclick = () => chooseOpposition(selectedId);
+$('#cancelOppose').onclick = () => chooseOpposition(null);
 $('#detachBtn').onclick = () => selectedId && detach(selectedId);
 $('#tidyBtn').onclick = () => selectedId && tidy(selectedId);
 $('#deleteBtn').onclick = () => selectedId && deleteNote(selectedId);
@@ -1738,6 +1842,18 @@ $('#redoBtn').onclick = redo;
    ===================================================================== */
 let gesture = null, tempLine = null, dropTarget = null;
 
+function chooseOpposition(id) {
+  if (opposeSource) els.get(opposeSource)?.g.classList.remove('oppose-source');
+  if (id) {
+    if (!editable() || !N(id)) return;
+    if (picked.size) setPicked([]);
+    closePanel(true);   // expose every possible target, including on phones
+    els.get(id).g.classList.add('oppose-source');
+  }
+  opposeSource = id;
+  document.body.classList.toggle('opposing', !!id);
+}
+
 svg.addEventListener('contextmenu', e => e.preventDefault());
 
 svg.addEventListener('pointerdown', e => {
@@ -1750,7 +1866,8 @@ svg.addEventListener('pointerdown', e => {
   try { svg.setPointerCapture(e.pointerId); } catch (_) { /* synthetic or stale pointer */ }
   gesture = {
     button, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, shift: e.shiftKey,
-    id: nodeEl ? nodeEl.dataset.id : null, edge: edgeEl ? { p: edgeEl.dataset.p, c: edgeEl.dataset.c } : null,
+    id: nodeEl ? nodeEl.dataset.id : null,
+    edge: edgeEl ? { p: edgeEl.dataset.p, c: edgeEl.dataset.c, opposition: edgeEl.classList.contains('opposition') } : null,
   };
   e.preventDefault();
 });
@@ -1761,7 +1878,8 @@ svg.addEventListener('pointermove', e => {
   if (!g.moved && Math.hypot(e.clientX - g.sx, e.clientY - g.sy) > 4) {
     g.moved = true;
     // In a read-only preview every drag pans.
-    if (g.button === 2 && g.id && !preview) { g.mode = 'connect'; startConnect(g.id); }
+    if (opposeSource) { g.mode = 'pan'; svg.classList.add('panning'); }
+    else if (g.button === 2 && g.id && !preview) { g.mode = 'connect'; startConnect(g.id); }
     else if (g.button === 0 && !g.id && g.shift) {
       g.mode = 'box';
       g.base = new Set(picked);
@@ -1828,6 +1946,12 @@ function endGesture(e, cancelled) {
   if (g.box) { g.box.remove(); g.box = null; }
   if (cancelled) { clearConnect(); return; }
   if (!g.moved) {
+    if (opposeSource) {
+      const source = opposeSource;
+      chooseOpposition(null);
+      if (g.button === 0 && g.id) setOpposition(source, g.id, true);
+      return;
+    }
     if (g.button === 0 && g.id && g.shift) togglePicked(g.id);
     else if (g.button === 0 && g.id) { if (picked.size) setPicked([]); select(g.id); }
     else if (g.button === 0 && !g.edge) {
@@ -1836,7 +1960,7 @@ function endGesture(e, cancelled) {
       else { const w = toWorld(e.clientX, e.clientY); createNote(w.x, w.y); }
     }
     else if (g.button === 2 && g.id) nodeMenu(g.id, e.clientX, e.clientY);
-    else if (g.button === 2 && g.edge && !preview) edgeMenu(g.edge.p, g.edge.c, e.clientX, e.clientY);
+    else if (g.button === 2 && g.edge && !preview) edgeMenu(g.edge, e.clientX, e.clientY);
     else if (g.button === 2) canvasMenu(e.clientX, e.clientY);
     return;
   }
@@ -1927,6 +2051,7 @@ function nodeMenu(id, x, y) {
   showMenu([
     { text: 'Open', run: () => select(id) },
     { text: 'New branch from here', run: () => createNote(0, 0, id) },
+    { text: 'Oppose another note…', disabled: Object.keys(space.nodes).length < 2, run: () => chooseOpposition(id) },
     '-',
     { text: 'Tidy branches', hint: 'T', disabled: !n.children.length, run: () => tidy(id) },
     { text: n.parents.length > 1 ? 'Detach from all parents' : 'Detach from parent', disabled: !n.parents.length, run: () => detach(id) },
@@ -1935,7 +2060,14 @@ function nodeMenu(id, x, y) {
     { text: 'Delete note', hint: 'Del', danger: true, run: () => deleteNote(id) },
   ], x, y);
 }
-function edgeMenu(parentId, childId, x, y) {
+function edgeMenu({ p: parentId, c: childId, opposition }, x, y) {
+  if (opposition) {
+    showMenu([
+      { label: label(parentId) + ' opposes ' + label(childId) },
+      { text: 'Remove opposition', danger: true, run: () => setOpposition(parentId, childId, false) },
+    ], x, y);
+    return;
+  }
   showMenu([
     { label: label(parentId) + ' → ' + label(childId) },
     { text: 'Remove connection', danger: true, run: () => unlink(parentId, childId) },
@@ -2006,6 +2138,7 @@ function deleteSpace() {
   saveNow();
 }
 function loadSpaceView() {
+  chooseOpposition(null);
   for (const e of els.values()) e.g.remove();
   for (const e of edgeEls.values()) e.g.remove();
   els.clear(); edgeEls.clear(); disp.clear();
@@ -2191,6 +2324,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && shareBackdrop.classList.contains('open')) { closeShare(); return; }
   if (e.key === 'Escape') {
     if (menu.classList.contains('open')) hideMenu();
+    else if (opposeSource) chooseOpposition(null);
     else if (picked.size) setPicked([]);
     else if (selectedId) closePanel();
     return;
@@ -2353,7 +2487,7 @@ function stopBackup() {
 }
 function downloadAllSpaces() {
   saveNow();
-  const obj = { format: BACKUP_FORMAT, version: 1, created: Date.now(), spaces: store.order.map(id => SpaceCodec.encode(store.spaces[id]).space) };
+  const obj = { format: BACKUP_FORMAT, version: 2, created: Date.now(), spaces: store.order.map(id => SpaceCodec.encode(store.spaces[id]).space) };
   const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;
@@ -2371,14 +2505,15 @@ function downloadAllSpaces() {
 /** A backup file: add its spaces, skipping ones that are already here unchanged. */
 function restoreBackup(obj) {
   if (!Array.isArray(obj.spaces)) { toast('This backup file is damaged.'); return; }
-  if (obj.version > 1) { toast('This backup was made with a newer version of Arbor.'); return; }
+  if (obj.version > 2) { toast('This backup was made with a newer version of Arbor.'); return; }
   let added = 0, same = 0;
   for (const raw of obj.spaces) {
     let s;
     try { s = normalizeSpace(JSON.parse(JSON.stringify(raw))); } catch (e) { continue; }
     if (!s || !s.nodes) continue;
     const mine = store.spaces[s.id];
-    if (mine && JSON.stringify(mine.nodes) === JSON.stringify(s.nodes) && mine.name === s.name) { same++; continue; }
+    if (mine && mine.name === s.name && JSON.stringify(mine.nodes) === JSON.stringify(s.nodes)
+        && JSON.stringify(mine.oppositions) === JSON.stringify(s.oppositions)) { same++; continue; }
     if (mine || !s.id) { s.id = uid(); s.name = (s.name || 'Untitled space') + ' (from backup)'; }
     store.spaces[s.id] = s;
     store.order.push(s.id);
