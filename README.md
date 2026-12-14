@@ -79,6 +79,13 @@ Click **Share** in the top bar:
 - **Download file:** saves the space as `<name>.arbor.json`. Files have no size limit, unlike
   links. Open a file by dropping it onto Arbor, or with **Open a file…** in the spaces menu.
 
+Both options include the light or dark theme you see and the space's **Auto tidy** setting.
+The preview keeps your layout. **Save a copy** carries both settings into the new space.
+Changing the theme there leaves the recipient's other spaces alone.
+
+Arbor compresses links in your browser. Their length still depends on how much you write.
+For a long space, use **Download file** if a messaging app cuts off the link.
+
 ## Your data
 
 Notes are saved in your browser's local storage on this device only.

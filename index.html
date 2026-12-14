@@ -257,7 +257,7 @@
   body.previewing .edit-only { display: none !important; }
   #shareBackdrop { position: fixed; inset: 0; z-index: 25; background: var(--backdrop); display: none; place-items: center; padding: 16px; }
   #shareBackdrop.open { display: grid; }
-  #shareDialog { width: min(520px, 100%); padding: 18px 20px 20px; position: relative; }
+  #shareDialog { width: min(520px, 100%); max-height: calc(100vh - 32px); overflow: auto; padding: 18px 20px 20px; position: relative; }
   #shareDialog h3 { font: 400 22px var(--serif); margin: 0 30px 6px 0; }
   #shareDialog p { margin: 0 0 12px; font-size: 13.5px; line-height: 1.55; color: var(--ink-soft); }
   #shareDialog .close { position: absolute; top: 10px; right: 10px; }
@@ -297,7 +297,8 @@
 <script>
   // Set the theme before anything is drawn: the saved choice, or else the system's.
   try {
-    const t = (JSON.parse(localStorage.getItem('arbor.store.v1')) || {}).theme;
+    const saved = JSON.parse(localStorage.getItem('arbor.store.v1')) || {};
+    const t = saved.spaceThemes?.[saved.currentId] || saved.theme;
     document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   } catch (e) { document.documentElement.dataset.theme = 'light'; }
 </script>
@@ -420,7 +421,8 @@
   <div id="shareDialog" class="card" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
     <button class="btn icon close" id="shareClose" aria-label="Close">×</button>
     <h3 id="shareTitle">Share this space</h3>
-    <p>Whoever opens what you share sees a read-only copy of this space as it is right now, and can save their own copy to edit. Changes you make later won't reach them, so share again if you update the space.</p>
+    <p>Both options share a read-only snapshot. Recipients can save a copy to edit. Later changes stay on your device.</p>
+    <p id="shareSettings"></p>
     <div class="share-section">As a link</div>
     <div class="link-row">
       <input id="shareLink" readonly aria-label="Share link">
@@ -469,18 +471,40 @@
 const uid = () => (crypto.randomUUID ? crypto.randomUUID()
   : 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
 
+// Shared snapshots carry the visible theme, even when it follows the system.
+// Only previews hold settings directly. Saved copies use their own local IDs.
+function shareSettings(s) {
+  const theme = s.settings?.theme || store.spaceThemes[s.id] || store.theme || (systemDark.matches ? 'dark' : 'light');
+  const autoTidy = s.settings?.autoTidy ?? !!store.autoTidy[s.id];
+  return { theme, autoTidy };
+}
+function withSettings(s, settings) {
+  if (settings && ['dark', 'light'].includes(settings.theme) && typeof settings.autoTidy === 'boolean') {
+    s.settings = { theme: settings.theme, autoTidy: settings.autoTidy };
+  }
+  return s;
+}
+function importSettings(id, settings) {
+  if (!settings) return;
+  store.spaceThemes[id] = settings.theme;
+  if (settings.autoTidy) store.autoTidy[id] = true;
+  else delete store.autoTidy[id];
+}
+
 const SpaceCodec = {
   FORMAT: 'arbor-space',
-  VERSION: 3,   // 3: mutual opposition pairs. Versions 1 and 2 still open.
+  VERSION: 4,   // 4: theme and Auto tidy. Versions 1–3 still open.
   /** Space -> portable plain object (what a space file carries). */
   encode(space) {
-    return { format: this.FORMAT, version: this.VERSION, space: JSON.parse(JSON.stringify(space)) };
+    const copy = JSON.parse(JSON.stringify(space));
+    copy.settings = shareSettings(space);
+    return { format: this.FORMAT, version: this.VERSION, space: copy };
   },
   /** Portable object -> validated space. */
   decode(obj) {
     if (!obj || obj.format !== this.FORMAT) throw new Error('This file is not an Arbor space.');
     if (obj.version > this.VERSION) throw new Error('This space was made with a newer version of Arbor.');
-    return normalizeSpace(obj.space);
+    return withSettings(normalizeSpace(obj.space), obj.space?.settings);
   },
 
   /* ---------- Space files ----------
@@ -504,18 +528,9 @@ const SpaceCodec = {
   },
 
   /* ---------- Share links ----------
-     A link carries a snapshot of the space after "#s=", so it never
-     reaches the web server. Payload: "z" + base64url(deflate-raw(JSON)),
-     or "j" + base64url(JSON) where compression is unavailable. The JSON
-     is compact: notes are listed so that every parent comes before its
-     children.
-       { f: "arbor", v: 4, n: name, r: rootIndex,
-         d: [[title, text, parents, x, y], ...], o: [[index, index], ...]
-       }
-     parents is -1 (none), one index, or an array of indexes.
-     v2 links allowed only one parent; v1 links (made while layout was
-     automatic) also carried x/y only for parentless notes, so opening
-     one tidies every tree. */
+     The snapshot stays in the URL fragment. v5 stores a compact binary
+     version of the same parent-first rows used by earlier JSON links.
+     A parent is -1 (none), one index, or an array of indexes. */
   LINK_PREFIX: '#s=',
   pack(space) {
     const N = space.nodes, order = [], index = new Map();
@@ -533,11 +548,11 @@ const SpaceCodec = {
       return [n.title, n.text, ps.length === 0 ? -1 : ps.length === 1 ? ps[0] : ps, Math.round(n.x), Math.round(n.y)];
     });
     const o = space.oppositions.map(([a, b]) => [index.get(a), index.get(b)]);
-    return { f: 'arbor', v: 4, n: space.name, r: index.has(space.rootId) ? index.get(space.rootId) : 0, d, o };
+    return { f: 'arbor', v: 5, n: space.name, r: index.get(space.rootId) ?? 0, d, o, settings: shareSettings(space) };
   },
   unpack(o) {
     if (!o || o.f !== 'arbor' || !Array.isArray(o.d)) throw new Error('This link does not contain an Arbor space.');
-    if (o.v > 4) throw new Error('This link was made with a newer version of Arbor.');
+    if (o.v > 5) throw new Error('This link was made with a newer version of Arbor.');
     const ids = o.d.map(() => uid()), nodes = {}, now = Date.now();
     o.d.forEach((e, i) => {
       nodes[ids[i]] = { id: ids[i], title: String(e[0] || ''), text: String(e[1] || ''), parents: [], children: [],
@@ -559,19 +574,20 @@ const SpaceCodec = {
     }
     const space = normalizeSpace({ id: uid(), name: String(o.n || 'Shared space'), rootId: ids[o.r] || ids[0] || null, nodes, oppositions });
     if (!(o.v >= 2)) Object.defineProperty(space, 'needsTidy', { value: true });   // not saved or shared
-    return space;
+    return withSettings(space, o.settings);
   },
   /** Space -> share link (async: compression is streamed). */
   async toLink(space, base) {
-    const json = JSON.stringify(this.pack(space));
-    let payload;
+    const bytes = encodeLink(this.pack(space));
+    let kind = 'b', body = bytes;
     if (typeof CompressionStream === 'function') {
-      const stream = new Blob([json]).stream().pipeThrough(new CompressionStream('deflate-raw'));
-      payload = 'z' + b64url(new Uint8Array(await new Response(stream).arrayBuffer()));
-    } else {
-      payload = 'j' + b64url(new TextEncoder().encode(json));
+      try {
+        const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+        const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
+        if (compressed.length < bytes.length) { kind = 'd'; body = compressed; }
+      } catch (_) { /* Some browsers only support wrapped deflate. */ }
     }
-    return base + this.LINK_PREFIX + payload;
+    return base + this.LINK_PREFIX + kind + b64url(body);
   },
   /** Share link (or just its "#s=..." part) -> space. */
   async fromLink(url) {
@@ -580,22 +596,101 @@ const SpaceCodec = {
     const payload = url.slice(at + this.LINK_PREFIX.length).trim();
     let bytes;
     try { bytes = unb64url(payload.slice(1)); } catch (e) { throw new Error('This share link is damaged or incomplete.'); }
-    let json;
     try {
-      if (payload[0] === 'z') {
+      const kind = payload[0];
+      if (kind === 'z' || kind === 'd') {
         if (typeof DecompressionStream !== 'function') throw new Error('This browser is too old to open share links.');
         const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-        json = await new Response(stream).text();
-      } else if (payload[0] === 'j') {
-        json = new TextDecoder().decode(bytes);
-      } else throw new Error('x');
-      return this.unpack(JSON.parse(json));
+        bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+      }
+      if (kind === 'b' || kind === 'd') return this.unpack(decodeLink(bytes));
+      if (kind === 'j' || kind === 'z') return this.unpack(JSON.parse(new TextDecoder().decode(bytes)));
+      throw new Error('Unknown share format.');
     } catch (e) {
       if (/newer version|too old/.test(e.message)) throw e;
       throw new Error('This share link is damaged or incomplete.');
     }
   },
 };
+
+// Small numbers take one byte. Positions are signed offsets from the first
+// parent (or the origin), so distant clusters still have short coordinates.
+function encodeLink({ v, settings, n, r, d, o }) {
+  const out = [v, (settings.theme === 'dark' ? 1 : 0) | (settings.autoTidy ? 2 : 0)];
+  const encoder = new TextEncoder();
+  function uint(x) {
+    if (!Number.isSafeInteger(x) || x < 0) throw new Error('Number out of range.');
+    while (x >= 128) { out.push((x & 127) | 128); x = Math.floor(x / 128); }
+    out.push(x);
+  }
+  const signed = x => uint(x < 0 ? -2 * x - 1 : 2 * x);
+  function str(s) {
+    const bytes = encoder.encode(s);
+    uint(bytes.length);
+    for (const b of bytes) out.push(b);
+  }
+  str(n); uint(r); uint(d.length);
+  d.forEach(([title, text, parents, x, y], i) => {
+    const ps = Array.isArray(parents) ? parents : parents < 0 ? [] : [parents];
+    uint(ps.length);
+    for (const p of ps) uint(i - p);
+    const anchor = d[ps[0]];
+    signed(x - (anchor?.[3] ?? 0)); signed(y - (anchor?.[4] ?? 0));
+    str(title); str(text);
+  });
+  uint(o.length);
+  for (const [a, b] of o) { uint(a); uint(b); }
+  return Uint8Array.from(out);
+}
+
+function decodeLink(bytes) {
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  let at = 0;
+  function check(ok) { if (!ok) throw new Error('Invalid link data.'); }
+  function uint() {
+    let x = 0;
+    for (let scale = 1; ; scale *= 128) {
+      check(at < bytes.length && scale <= Number.MAX_SAFE_INTEGER);
+      const b = bytes[at++];
+      x += (b & 127) * scale;
+      check(Number.isSafeInteger(x));
+      if (b < 128) return x;
+    }
+  }
+  function signed() { const x = uint(); return x % 2 ? -(x + 1) / 2 : x / 2; }
+  function str() {
+    const length = uint();
+    check(length <= bytes.length - at);
+    at += length;
+    return decoder.decode(bytes.subarray(at - length, at));
+  }
+  const v = uint(), flags = uint();
+  if (v > 5) throw new Error('This link was made with a newer version of Arbor.');
+  check(v === 5 && flags < 4);
+  const settings = { theme: flags & 1 ? 'dark' : 'light', autoTidy: !!(flags & 2) };
+  const n = str(), r = uint(), count = uint(), d = [], o = [];
+  check(r < Math.max(1, count) && count <= (bytes.length - at) / 5);
+  for (let i = 0; i < count; i++) {
+    const parents = [], size = uint();
+    check(size <= i);
+    for (let j = 0; j < size; j++) {
+      const p = i - uint();
+      check(p >= 0 && p < i);
+      parents.push(p);
+    }
+    const anchor = d[parents[0]];
+    const x = signed() + (anchor?.[3] ?? 0), y = signed() + (anchor?.[4] ?? 0);
+    d.push([str(), str(), parents, x, y]);
+  }
+  const pairs = uint();
+  for (let j = 0; j < pairs; j++) {
+    const a = uint(), b = uint();
+    check(a < count && b < count && a !== b);
+    o.push([a, b]);
+  }
+  check(at === bytes.length);
+  return { f: 'arbor', v, settings, n, r, d, o };
+}
 
 function b64url(bytes) {
   let s = '';
@@ -677,7 +772,9 @@ function loadStore() {
       const order = (raw.order || []).filter(id => spaces[id]);
       for (const id of Object.keys(spaces)) if (!order.includes(id)) order.push(id);
       if (order.length) {
-        return { spaces, order, currentId: spaces[raw.currentId] ? raw.currentId : order[0], views: raw.views || {}, helpHidden: !!raw.helpHidden,
+        const spaceThemes = {};
+        for (const id of order) if (['light', 'dark'].includes(raw.spaceThemes?.[id])) spaceThemes[id] = raw.spaceThemes[id];
+        return { spaces, order, currentId: spaces[raw.currentId] ? raw.currentId : order[0], views: raw.views || {}, helpHidden: !!raw.helpHidden, spaceThemes,
                  theme: raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : null,   // null: follow the system
                  autoTidy: raw.autoTidy && typeof raw.autoTidy === 'object' ? raw.autoTidy : {},   // spaceId -> true
                  backup: raw.backup && typeof raw.backup === 'object' ? raw.backup : {},   // see Automatic backup
@@ -686,7 +783,7 @@ function loadStore() {
     }
   } catch (e) { console.warn('Could not read saved spaces', e); }
   const s = newSpace('First inquiry');
-  return { spaces: { [s.id]: s }, order: [s.id], currentId: s.id, views: {}, helpHidden: false, theme: null, autoTidy: {}, panelPos: null, backup: {} };
+  return { spaces: { [s.id]: s }, order: [s.id], currentId: s.id, views: {}, helpHidden: false, theme: null, spaceThemes: {}, autoTidy: {}, panelPos: null, backup: {} };
 }
 let saveTimer = null;
 function save() {
@@ -1218,7 +1315,7 @@ function runTidy(id = null) {
    undo step. */
 const autoTidyOn = () => !preview && !!store.autoTidy[space.id];
 function autoTidy() { if (autoTidyOn()) runTidy(); }
-function updateAutoTidySwitch() { $('#autoTidyBtn').setAttribute('aria-checked', String(autoTidyOn())); }
+function updateAutoTidySwitch() { $('#autoTidyBtn').setAttribute('aria-checked', String(shareSettings(space).autoTidy)); }
 function canTidy(id) {
   return N(id).children.length > 0 || opposedTo(id).some(other => !isAncestor(other, id));
 }
@@ -2265,7 +2362,7 @@ function switchSpace(id) {
   discardFreshIfBlank();
   closePanel(true);
   if (preview) { setPreviewMode(false); clearShareHash(); }
-  saveNow();
+  else saveNow();
   store.currentId = id;
   space = store.spaces[id];
   loadSpaceView();
@@ -2279,6 +2376,7 @@ function deleteSpace() {
   store.order = store.order.filter(x => x !== id);
   delete store.views[id];
   delete store.autoTidy[id];
+  delete store.spaceThemes[id];
   if (!store.order.length) { const s = newSpace('First inquiry'); store.spaces[s.id] = s; store.order.push(s.id); }
   store.currentId = store.order[0];
   space = store.spaces[store.currentId];
@@ -2286,6 +2384,7 @@ function deleteSpace() {
   saveNow();
 }
 function loadSpaceView() {
+  applyTheme();
   cancelCut();
   chooseOpposition(null);
   for (const e of els.values()) e.g.remove();
@@ -2301,7 +2400,7 @@ function loadSpaceView() {
   const v = store.views[space.id];
   if (v) { view.x = v.x; view.y = v.y; view.k = v.k; draw(); } else fit();
   updateAutoTidySwitch();
-  saveNow();
+  if (!preview) saveNow();
 }
 
 /* =====================================================================
@@ -2317,6 +2416,8 @@ $('#shareBtn').onclick = async () => {
   try { link = await SpaceCodec.toLink(space, shareBase()); }
   catch (e) { toast('Could not make a link: ' + e.message); return; }
   $('#shareTitle').textContent = `Share “${space.name || 'Untitled space'}”`;
+  const settings = shareSettings(space);
+  $('#shareSettings').textContent = `Included in both · ${settings.theme === 'dark' ? 'Dark' : 'Light'} mode · Auto tidy ${settings.autoTidy ? 'on' : 'off'}`;
   const input = $('#shareLink'), meta = $('#shareMeta'), long = link.length > 8000;
   input.value = link;
   meta.textContent = `${count} note${count === 1 ? '' : 's'} · ${link.length.toLocaleString()} characters` +
@@ -2413,6 +2514,7 @@ $('#saveCopyBtn').onclick = () => {
   copy.created = copy.updated = Date.now();
   if (Object.values(store.spaces).some(s => s.name === copy.name)) copy.name += ' (shared copy)';
   store.spaces[copy.id] = copy;
+  importSettings(copy.id, space.settings);
   store.order.push(copy.id);
   store.currentId = copy.id;
   store.views[copy.id] = { x: view.x, y: view.y, k: view.k };
@@ -2421,6 +2523,7 @@ $('#saveCopyBtn').onclick = () => {
   clearShareHash();
   space = copy;
   loadSpaceView();
+  scheduleBackup();
   toast(`Saved “${copy.name}” to your spaces. It's yours to edit now.`);
 };
 $('#closePreviewBtn').onclick = () => {
@@ -2520,6 +2623,7 @@ $('#autoTidyBtn').onclick = () => {
   }
   updateAutoTidySwitch();
   saveNow();
+  scheduleBackup();
 };
 
 /* ---------- Automatic backup ----------
@@ -2640,7 +2744,7 @@ function stopBackup() {
 }
 function downloadAllSpaces() {
   saveNow();
-  const obj = { format: BACKUP_FORMAT, version: 2, created: Date.now(), spaces: store.order.map(id => SpaceCodec.encode(store.spaces[id]).space) };
+  const obj = { format: BACKUP_FORMAT, version: 3, created: Date.now(), spaces: store.order.map(id => SpaceCodec.encode(store.spaces[id]).space) };
   const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;
@@ -2658,16 +2762,19 @@ function downloadAllSpaces() {
 /** A backup file: add its spaces, skipping ones that are already here unchanged. */
 function restoreBackup(obj) {
   if (!Array.isArray(obj.spaces)) { toast('This backup file is damaged.'); return; }
-  if (obj.version > 2) { toast('This backup was made with a newer version of Arbor.'); return; }
+  if (obj.version > 3) { toast('This backup was made with a newer version of Arbor.'); return; }
   let added = 0, same = 0;
   for (const raw of obj.spaces) {
     let s;
-    try { s = normalizeSpace(JSON.parse(JSON.stringify(raw))); } catch (e) { continue; }
+    try { s = withSettings(normalizeSpace(raw), raw.settings); } catch (e) { continue; }
     if (!s || !s.nodes) continue;
     const mine = store.spaces[s.id];
     if (mine && mine.name === s.name && JSON.stringify(mine.nodes) === JSON.stringify(s.nodes)
-        && JSON.stringify(mine.oppositions) === JSON.stringify(s.oppositions)) { same++; continue; }
+        && JSON.stringify(mine.oppositions) === JSON.stringify(s.oppositions)
+        && (!s.settings || JSON.stringify(shareSettings(mine)) === JSON.stringify(s.settings))) { same++; continue; }
     if (mine || !s.id) { s.id = uid(); s.name = (s.name || 'Untitled space') + ' (from backup)'; }
+    importSettings(s.id, s.settings);
+    delete s.settings;
     store.spaces[s.id] = s;
     store.order.push(s.id);
     added++;
@@ -2718,11 +2825,11 @@ async function initBackup() {
 }
 
 /* ---------- Theme ----------
-   Follows the system's light or dark setting until the button is used;
-   after that the choice is remembered. */
+   Local spaces share the system or chosen default. Imported spaces keep
+   their own choice. A preview never changes saved preferences. */
 const systemDark = matchMedia('(prefers-color-scheme: dark)');
 function applyTheme() {
-  const theme = store.theme || (systemDark.matches ? 'dark' : 'light');
+  const { theme } = shareSettings(space);
   document.documentElement.dataset.theme = theme;
   const label = 'Switch to ' + (theme === 'dark' ? 'light' : 'dark') + ' mode';
   $('#themeBtn').title = label;
@@ -2730,9 +2837,12 @@ function applyTheme() {
 }
 systemDark.addEventListener('change', applyTheme);
 $('#themeBtn').onclick = () => {
-  store.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  const theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  if (preview) space.settings = { ...shareSettings(space), theme };
+  else if (store.spaceThemes[space.id]) store.spaceThemes[space.id] = theme;
+  else store.theme = theme;
   applyTheme();
-  saveNow();
+  if (!preview) { saveNow(); scheduleBackup(); }
 };
 
 $('#helpClose').onclick = () => setHelp(true);

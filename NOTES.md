@@ -76,6 +76,10 @@ purpose (the owner asked for no arrows or curves).
   Opening a link shows a read-only **preview** with "Save a copy".
 - **Share file:** `<name>.arbor.json` can be downloaded, or opened by drag-and-drop or the file
   picker. Files have no size limit.
+- Files and links carry the displayed theme (including a system-selected theme) and Auto tidy.
+  Preview uses the shared theme without changing local preferences or rearranging notes.
+  “Save a copy” applies both settings to the new ID. The theme button then changes just
+  that copy. Older shares use the local default and start with Auto tidy off.
 
 **Backup** (spaces menu)
 - **Back up automatically…** (Chrome and Edge on a computer, via the File System Access API):
@@ -86,8 +90,8 @@ purpose (the owner asked for no arrows or curves).
   - The folder handle is stored in IndexedDB (`arbor` db, `kv` store, key `backupDir`).
   - After a browser restart, the browser may ask again: a toast offers **Resume**.
 - **Download all spaces** works in every browser. It saves one file,
-  `Arbor backup <date>.arbor.json`, as `{ format: 'arbor-backup', version: 2, created, spaces: [...] }`.
-  Version 1 backups still open. A difference in opposition ties counts as a change.
+  `Arbor backup <date>.arbor.json`, as `{ format: 'arbor-backup', version: 3, created, spaces: [...] }`.
+  Versions 1 and 2 still open. Changes to opposition ties or shared settings count as changes.
 - Opening a backup file with "Open a file…" or by dropping it **restores** it:
   - Spaces not already present are added.
   - Unchanged ones are skipped.
@@ -146,7 +150,8 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 space = { id, name, created, updated, rootId, oppositions: [[id, id], ...],
           nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created } } }
 store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}},
-          helpHidden, theme: 'dark'|'light'|null, autoTidy: {spaceId: true}, panelPos: {x,y}|null,
+          helpHidden, theme: 'dark'|'light'|null, spaceThemes: {spaceId: 'dark'|'light'},
+          autoTidy: {spaceId: true}, panelPos: {x,y}|null,
           backup: { folder, files: {spaceId: fileName}, last, since } }
 ```
 
@@ -163,13 +168,18 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
   their angles so dragging a branch can change its place in the fan.
 - Old data with a single `parent` is converted by `normalizeSpace`. **Keep old saved data,
   links and files opening.**
-- File format: `{ format: 'arbor-space', version: 3, space }`. Versions 1 and 2 still open.
-- Link format: `#s=` + `z` + base64url(deflate-raw(JSON)), or `j` + base64url(JSON) where
-  compression isn't available.
-  - The JSON is `{ f:'arbor', v:4, n:name, r:rootIndex, d:[[title, text, parents, x, y], ...], o:[[index, index], ...] }`.
-  - `o` holds pairs of note indexes for opposition ties.
-  - `parents` is -1, an index, or an array of indexes.
-  - v1, v2 and v3 links still open.
+- File format: `{ format: 'arbor-space', version: 4, space }` with
+  `space.settings = { theme, autoTidy }`. Versions 1–3 still open. Only portable
+  snapshots and previews keep settings directly on a space. Imported preferences live
+  outside undo snapshots in `store.spaceThemes` and `store.autoTidy`.
+- Link v5 uses `#s=d` + base64url(raw DEFLATE of binary data) or `#s=b` + base64url(bytes)
+  when compression is unavailable or doesn't shrink the payload. No data goes to a server.
+  - `encodeLink` and `decodeLink` use unsigned base-128 integers and length-prefixed UTF-8.
+    The version and flags (dark = 1, Auto tidy = 2) precede the name, root index and note count.
+  - Parent-first rows store the parent count, backward index distances, signed integer x/y
+    offsets from the first parent or origin, title and text. The final section holds the
+    opposition count and pairs of absolute note indexes.
+  - The original `#s=z` and `#s=j` JSON links (v1–4) still open.
 
 **Gotchas**
 - `restore()` rebuilds node objects. Re-fetch nodes with `N(id)` after an undo; don't hold on
