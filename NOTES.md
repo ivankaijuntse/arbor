@@ -110,6 +110,8 @@ purpose (the owner asked for no arrows or curves).
 - **Dark mode:** sun/moon button. It follows the system until it's clicked once, and is set
   early in `<head>` so the page doesn't flash light first.
 - **Note panel:** docked on the right by default.
+  - Opening or switching notes leaves the canvas still, even when the panel covers
+    the selected bubble. Pan, zoom and Fit remain available.
   - Drag its top bar to float it anywhere. The spot is remembered.
   - **Float on the right** next to × (or double-clicking the bar) shrinks the panel
     against the right edge, leaving the canvas still. It follows the edge on resize until
@@ -142,7 +144,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | Selecting several notes | box select, `copyNotes`, `pasteNotes`, `duplicateNotes`, `deleteNotes` |
 | Panel | `select`, `closePanel`, `fillPanel`, field listeners |
 | Moving the note panel | `placePanel`, `togglePanelDock`, drag on `.panel-head` |
-| View helpers | `visibleWidth`, `zoomAt`, `fit`, `ensureVisible`, `nodeAt` |
+| View helpers | `visibleWidth`, `zoomAt`, `fit`, `nodeAt` |
 | Canvas gestures | pointer handling: click, drag, right-drag linking, pan, box select |
 | Automatic backup | `chooseBackupFolder`, `runBackup`, `downloadAllSpaces`, `restoreBackup`, `initBackup` |
 | Menus / Spaces / Sharing / Example / Keyboard / Theme / Boot | as named |

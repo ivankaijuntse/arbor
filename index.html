@@ -1759,7 +1759,6 @@ function select(id, focusTitle = false) {
   document.body.classList.add('panel-open');
   syncDom();
   fillPanel();
-  ensureVisible(id);
   if (focusTitle) titleEl.focus({ preventScroll: true });
 }
 function closePanel(skipDiscard) {
@@ -1985,25 +1984,6 @@ function fit() {
   view.x = W / 2 - (x0 + x1) / 2 * view.k;
   view.y = H / 2 - (y0 + y1) / 2 * view.k;
   draw(); save();
-}
-function ensureVisible(id) {
-  const t = targets.get(id) || disp.get(id);
-  if (!t) return;
-  const sx = t.x * view.k + view.x, sy = t.y * view.k + view.y, W = visibleWidth(), m = 80;
-  if (sx < m || sx > W - m || sy < m || sy > innerHeight - m) {
-    view.x += (sx < m || sx > W - m) ? W / 2 - sx : 0;
-    view.y += (sy < m || sy > innerHeight - m) ? innerHeight / 2 - sy : 0;
-    draw(); save();
-  }
-  if (document.body.classList.contains('panel-floating') && document.body.classList.contains('panel-open')) {
-    // a floating panel may cover the note: slide the view so the note sits in the wider free side
-    const r = panelEl.getBoundingClientRect(), x = t.x * view.k + view.x, y = t.y * view.k + view.y;
-    if (x > r.left - 50 && x < r.right + 50 && y > r.top - 30 && y < r.bottom + 30) {
-      const left = r.left, right = innerWidth - r.right;
-      view.x += (left >= right ? left / 2 : r.right + right / 2) - x;
-      draw(); save();
-    }
-  }
 }
 function nodeAt(wx, wy) {
   let best = null, bestD = Infinity;
