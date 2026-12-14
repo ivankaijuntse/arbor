@@ -1563,13 +1563,17 @@ titleEl.addEventListener('change', () => {   // a finished title can change the 
    - writes a lone "i" as "I" (also i'm, i've, ...);
    - capitalizes the first word of a sentence, but not after
      abbreviations such as "e.g." or "cf.".
+   - otherwise, once words.txt has loaded, replaces a lowercase word of
+     4+ letters that is in no dictionary and not used elsewhere in the
+     space with the clearly commonest real word one typing slip away
+     (two for words of 6+ letters).
    Backspace straight after a fix puts the word back, and that word is
    then left alone for the rest of the visit. Fixes go through the
    browser's editing commands, so Ctrl+Z undoes them too. The switch is
    one app-wide setting. While it is on, a phone's own autocorrect is
    turned off in these fields so words are not corrected twice. */
 const TYPOS = Object.fromEntries(`
-teh the|hte the|adn and|nad and|taht that|thta that|tihs this|htis this|thsi this|waht what|whta what|wiht with|
+teh the|hte the|wether whether|adn and|nad and|taht that|thta that|tihs this|htis this|thsi this|waht what|whta what|wiht with|
 wtih with|jsut just|yuor your|ahve have|hvae have|cna can|woudl would|coudl could|shoudl should|abotu about|
 baout about|aslo also|alos also|becuase because|becasue because|beacuse because|wich which|whcih which|thier their|
 recieve receive|recieved received|beleive believe|beleif belief|beleifs beliefs|definately definitely|
@@ -1598,6 +1602,93 @@ youre you're|theyre they're|theyve they've|theyll they'll|weve we've|youve you'v
 theres there's|whats what's|wouldve would've|couldve could've|shouldve should've|hes he's|shes she's|itll it'll|
 ive I've|im I'm|i I|i'm I'm|i've I've|i'd I'd|i'll I'll|ofthe of the|inthe in the|tothe to the|andthe and the
 `.trim().split(/\s*\|\s*/).map(p => { const i = p.indexOf(' '); return [p.slice(0, i), p.slice(i + 1)]; }));
+/* words.txt: lines "<zipf x 10> word word ..."; 0 means a real word whose
+   frequency is not needed. Built from Hunspell en_US and wordfreq (see
+   CREDITS.md); it lists only words that could be mistaken for a slip. */
+let lexicon = null, lexiconLoading = false;
+function loadLexicon() {
+  if (lexicon || lexiconLoading) return;
+  lexiconLoading = true;
+  fetch('words.txt').then(r => r.ok ? r.text() : Promise.reject(new Error(r.status))).then(t => {
+    const m = new Map();
+    for (const line of t.split('\n')) {
+      if (!line || line[0] === '#') continue;
+      const words = line.split(' '), b = +words[0];
+      for (let i = 1; i < words.length; i++) m.set(words[i], b);
+    }
+    lexicon = m;
+  }).catch(() => { lexiconLoading = false; });   // offline or opened as a file: the typo list still works
+}
+const SLIP_LETTERS = "abcdefghijklmnopqrstuvwxyz'";
+/** Every string one slip from w: a letter dropped, added, changed, or two swapped. */
+function slips(w) {
+  const out = new Set();
+  for (let i = 0; i <= w.length; i++) {
+    const a = w.slice(0, i), b = w.slice(i);
+    if (b) out.add(a + b.slice(1));
+    if (b.length > 1) out.add(a + b[1] + b[0] + b.slice(2));
+    for (const c of SLIP_LETTERS) { if (b) out.add(a + c + b.slice(1)); out.add(a + c + b); }
+  }
+  out.delete(w);
+  return out;
+}
+/** The listed word w was most likely meant as, or null when none is clearly likeliest. */
+function likeliestWord(w) {
+  const pick = cands => {
+    let top = null, z = 0, second = 0;
+    for (const c of cands) {
+      const b = lexicon.get(c) || 0;
+      if (b > z) { second = z; z = b; top = c; } else if (b > second) second = b;
+    }
+    return top && z >= 25 && z - second >= 5 ? top : null;   // at least ~3x commoner than the runner-up
+  };
+  const one = slips(w);
+  for (const c of one) if ((lexicon.get(c) || 0) >= 25) return pick(one);
+  if (w.length < 6) return null;
+  // Two slips: compare with the commoner words of about the same length (much faster than
+  // listing every string two slips away).
+  if (!commonByLength) {
+    commonByLength = [];
+    for (const [c, b] of lexicon) if (b >= 30) (commonByLength[c.length] ||= []).push(c);
+  }
+  const two = [];
+  for (let len = w.length - 2; len <= w.length + 2; len++)
+    for (const c of commonByLength[len] || []) if (sameEnding(w, c) && withinTwoSlips(w, c)) two.push(c);
+  return pick(two);
+}
+let commonByLength = null;
+/** Two slips in the last three letters usually make another form of a word (-ism, -ity), not a typo. */
+function sameEnding(a, b) {
+  const x = a.slice(-3), y = b.slice(-3);
+  let diff = 0;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) diff++;
+  return diff <= 1;
+}
+/** Is b at most two slips from a (letters dropped, added, changed or swapped)? */
+function withinTwoSlips(a, b) {
+  const n = a.length, m = b.length;
+  let p2 = null, p1 = [];
+  for (let j = 0; j <= m; j++) p1[j] = j;
+  for (let i = 1; i <= n; i++) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= m; j++) {
+      let v = Math.min(p1[j] + 1, cur[j - 1] + 1, p1[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, p2[j - 2] + 1);
+      cur[j] = v;
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > 2) return false;
+    p2 = p1; p1 = cur;
+  }
+  return p1[m] <= 2;
+}
+/** Is the word used anywhere else in this space (so it is meant, e.g. a name or a term)? */
+function usedElsewhere(word, el, start, end) {
+  const re = new RegExp(`(^|[^A-Za-z'])${word}(?![A-Za-z'])`, 'i');
+  if (re.test(el.value.slice(0, start) + ' ' + el.value.slice(end))) return true;
+  return Object.entries(space.nodes).some(([id, n]) => id !== selectedId && (re.test(n.title || '') || re.test(n.text || '')));
+}
 const ABBREVIATIONS = new Set('e.g i.e cf etc vs viz al ca c p pp ch ed eds vol no fig dr mr mrs ms st prof jr sr op cit ibid'.split(' '));
 const leftAlone = new Set();   // words put back with Backspace this visit
 let lastFix = null, fixing = false;
@@ -1642,6 +1733,12 @@ function autocorrectWord(el, end) {
   let fix = null;
   const known = TYPOS[word.toLowerCase()];
   if (known && (word === word.toLowerCase() || word[0] === word[0].toUpperCase())) fix = known === 'I' || /^I'/.test(known) || /^[A-Z]/.test(known) ? known : matchCase(word, known);
+  const lw = word.toLowerCase();
+  if (!fix && !known && lexicon && lw.length >= 4 && /^[a-z]+('[a-z]+)?$/.test(lw) && !lexicon.has(lw) &&
+      (word === lw || (word.slice(1) === lw.slice(1) && startsSentence(text, start))) && !usedElsewhere(lw, el, start, end)) {
+    const likely = likeliestWord(lw);
+    if (likely) fix = matchCase(word, likely);
+  }
   const result = fix || word;
   if (/^[a-z]/.test(result) && result === result.toLowerCase() && startsSentence(text, start)) fix = result[0].toUpperCase() + result.slice(1);
   if (!fix || fix === word) return;
@@ -1651,6 +1748,7 @@ function autocorrectWord(el, end) {
 for (const el of [titleEl, textEl]) {
   el.addEventListener('input', e => {
     if (fixing) return;
+    loadLexicon();
     lastFix = null;
     if (e.inputType === 'insertText' && e.data && /[\s.,;:!?)\]"”’]$/.test(e.data)) autocorrectWord(el, el.selectionStart - 1);
     else if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') autocorrectWord(el, el.selectionStart - 1);
@@ -1665,6 +1763,7 @@ for (const el of [titleEl, textEl]) {
     } else if (e.key !== 'Shift') lastFix = null;
   });
   el.addEventListener('pointerdown', () => { lastFix = null; });
+  el.addEventListener('focus', loadLexicon);
 }
 function applyAutocorrectSetting() {
   const on = store.autocorrect !== false;
