@@ -238,7 +238,7 @@
   <button class="btn icon close" id="helpClose" aria-label="Hide help">×</button>
   <b>Click</b> empty space — new note<br>
   <b>Click</b> a bubble — open its text<br>
-  <b>Right-drag</b> from one bubble to another — connect parent → child <span style="opacity:.75">(or <kbd>Alt</kbd>+drag)</span><br>
+  <b>Right-drag</b> a bubble onto another — make it a branch of that one <span style="opacity:.75">(or <kbd>Alt</kbd>+drag)</span><br>
   <b>Right-click</b> a bubble or line — more actions<br>
   <b>Drag</b> a bubble — move its tree · <b>Drag</b> space — pan · <b>Scroll</b> — zoom
 </div>
@@ -998,7 +998,7 @@ function refreshPanel() {
     const s = document.createElement('span');
     s.className = 'note';
     s.textContent = n.id === main ? 'The starting note of this space.'
-      : 'Not connected yet — right-drag from another bubble to this one to make it a branch.';
+      : 'Not connected yet — right-drag this bubble onto another to make it a branch of that one.';
     lin.append(s);
   }
   $('#noteKind').textContent = n.id === main ? 'Starting note' : (n.parent ? 'Note' : 'Unconnected note');
@@ -1192,7 +1192,7 @@ function endGesture(e, cancelled) {
   if (g.mode === 'connect') {
     const t = dropTarget;
     clearConnect();
-    if (t) connect(g.id, t);
+    if (t) connect(t, g.id);   // the dragged note becomes a branch (child) of the one it's dropped on
   } else if (g.mode === 'tree') {
     els.get(g.id)?.g.classList.remove('dragging');
     commit();
@@ -1211,7 +1211,7 @@ function setDropTarget(id, sourceId) {
   if (dropTarget === id) return;
   if (dropTarget && els.get(dropTarget)) els.get(dropTarget).g.classList.remove('drop-ok', 'drop-bad');
   dropTarget = id;
-  if (id) els.get(id).g.classList.add(isAncestor(id, sourceId) ? 'drop-bad' : 'drop-ok');
+  if (id) els.get(id).g.classList.add(isAncestor(sourceId, id) ? 'drop-bad' : 'drop-ok');
 }
 function clearConnect() {
   setDropTarget(null);
