@@ -93,6 +93,16 @@ Use **Download file** for larger spaces or when a messaging app cuts off a link.
 
 ## Your data
 
+**Working in several tabs** — Open a space in two tabs of the same browser profile.
+The first tab edits it. The other shows live updates, including the text of an open
+note. Click **Take over editing** there to save the changes in the first tab and
+switch which tab can edit. Each tab keeps its own view. Different spaces can be
+edited at the same time. A shared link still opens as a separate read-only preview.
+
+Use the hosted site or localhost in a browser with Web Locks for one-editor protection.
+On older browsers without Web Locks, use a single tab. Refresh any tabs running older
+versions of Arbor before working across tabs.
+
 Notes are saved in your browser's local storage on this device. Anyone using your
 browser profile can read them. Use a private backup folder. Backup files are readable
 by anyone with access to them, including through a synced folder.

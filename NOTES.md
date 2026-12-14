@@ -9,6 +9,14 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-14** — Added one editor per local space in `index.html` and documented
+  handoff in the README. Same-space viewers receive live updates and can take over
+  editing. Changed the save path to merge edits across independently open spaces.
+  Tested in isolated Chrome tabs with example notes, including concurrent renames,
+  repeated handoffs, a pending text edit, closing a stale tab, deletion and shared
+  previews. Checked mobile width, undo and file round trips. No physical devices
+  or real automatic backup folders were used.
+
 - **2026-12-14** — Added a script hash policy, sharing notice, link limits and
   large-file prompt in `index.html`. Updated the README and agent guidance. In
   isolated Chrome sessions, checked both themes, mobile width, undo, preview,
@@ -94,6 +102,9 @@ purpose (the owner asked for no arrows or curves).
 - **Copies keep no links at all**, not even between the copied notes. The owner asked for this.
 
 **Spaces and sharing**
+- Tabs in the same browser profile coordinate edits by space ID. A viewer can read,
+  pan and zoom independently. **Take over editing** hands off after the editor saves.
+  A shared link is still a preview. It cannot take over a local space.
 - Several **spaces** (separate trees) can be switched and renamed from the top bar.
 - **Share link:** the whole space travels in the URL after `#s=`, so nothing is uploaded.
   Opening a link shows a read-only **preview** with "Save a copy".
@@ -163,7 +174,8 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | `<head>` script | sets `data-theme` before first paint |
 | CSS | colours are variables on `:root`; dark palette under `:root[data-theme="dark"]`; phone rules in `@media (max-width: 760px)` |
 | Data model | `space` shape, `uid`, `SpaceCodec` (files and links), `normalizeSpace` |
-| Local persistence | `STORE_KEY = 'arbor.store.v1'`, `loadStore`, `save` (debounced), `saveNow` |
+| Local persistence | `STORE_KEY = 'arbor.store.v1'`, `loadStore`, `save` (debounced), `saveNow`, `syncStore` |
+| Multiple tabs | `enterSpace`, `requestEditor`, `setWatching`, `tabMessage`, `leaveSpace` |
 | State | `store`, `space`, `view {x,y,k}`, `selectedId`, `preview`, undo stacks |
 | Graph helpers / Bubble measuring | parents/children helpers, bubble radius from the title |
 | Tidy | `runTidy`, `layoutGraph`, `layoutSubtree`, `fanChildren`, `placeBetweenParents`, `placeGroup` (shapes) |
@@ -283,6 +295,18 @@ readers consistent. Exports still allow files when a link is unavailable. Large
 file imports require consent and may still exceed device memory or storage limits.
 
 ## Practical checks
+
+**Multiple tabs.** A Web Lock per space controls editing. Short, separate locks
+coordinate updates to the shared store and writes to the backup folder. The local
+baseline lets a save distinguish this tab's changes from changes elsewhere. Storage
+events refresh other tabs. BroadcastChannel requests handoffs, with storage messages
+as a fallback. Without Web Locks the single-tab behavior remains. Use `readOnly()`
+for editing guards and `preview` for shared snapshot behavior only.
+
+Test with three tabs in one disposable profile. Open the same note twice, edit it
+and hand off before the save timer fires. Check the previous editor cannot mutate it.
+Edit different spaces simultaneously, reload and check both. Check switching spaces,
+deletion, opening a shared link and closing an older tab after a handoff.
 
 The owner uses Windows and PowerShell. Run `py -m http.server 8765` from the repo root
 and open http://localhost:8765/. Use a fresh profile. If using existing test data,

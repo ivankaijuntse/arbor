@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-E51ruvmyTAKQOsyzZkiA6T3HkCvgdtR27ScDle7eZfc='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-rjbT8SAC6CdiAO4xECCbDY4dXYjlgd5+vgmFRzYoKEM='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -243,6 +243,15 @@
     background: var(--preview-bg); border-color: var(--preview-border);
   }
   body.previewing #previewBar { display: flex; }
+  #tabBar {
+    display: none; position: fixed; z-index: 8; left: 50%; top: 68px; transform: translateX(-50%);
+    width: max-content; max-width: calc(100% - 24px); align-items: center; gap: 12px;
+    padding: 6px 6px 6px 14px; font-size: 13px; background: var(--preview-bg); border-color: var(--preview-border);
+  }
+  #takeOver { flex-shrink: 0; }
+  body.watching #tabBar { display: flex; }
+  body.watching #empty .inner, body.previewing #empty .inner { display: none; }
+  body.watching #toast { top: 130px; }
   #pickBar {
     position: fixed; top: 14px; right: 14px; z-index: 6;   /* the note panel's corner, free while selecting */
     display: none; align-items: center; gap: 2px; padding: 4px 4px 4px 14px; font-size: 13.5px;
@@ -256,7 +265,7 @@
   }
   #previewBar b { font-family: var(--serif); font-size: 15px; font-weight: 600; }
   #previewBar .muted { color: var(--ink-soft); }
-  body.previewing .edit-only { display: none !important; }
+  body.previewing .edit-only, body.watching .edit-only { display: none !important; }
   #shareBackdrop { position: fixed; inset: 0; z-index: 25; background: var(--backdrop); display: none; place-items: center; padding: 16px; }
   #shareBackdrop.open { display: grid; }
   #shareDialog { width: min(520px, 100%); max-height: calc(100vh - 32px); overflow: auto; padding: 18px 20px 20px; position: relative; }
@@ -411,6 +420,11 @@
   <button class="btn" id="pickCopy" title="Copy (Ctrl+C), then paste with Ctrl+V where the pointer is">Copy</button>
   <button class="btn danger edit-only" id="pickDelete" title="Delete these notes (Del)">Delete</button>
   <button class="btn icon" id="pickClear" title="Clear the selection (Esc)" aria-label="Clear the selection">×</button>
+</div>
+
+<div id="tabBar" class="card" role="status">
+  <span>Read-only · Editing in another tab</span>
+  <button class="btn solid" id="takeOver">Take over editing</button>
 </div>
 
 <div id="previewBar" class="card" role="status">
@@ -817,7 +831,7 @@ function newSpace(name) {
 /* ---------- Local persistence ---------- */
 const STORE_KEY = 'arbor.store.v1';
 let store;
-function loadStore() {
+function loadStore(existingOnly = false) {
   try {
     const raw = JSON.parse(localStorage.getItem(STORE_KEY));
     if (raw && raw.spaces) {
@@ -837,23 +851,102 @@ function loadStore() {
       }
     }
   } catch (e) { console.warn('Could not read saved spaces', e); }
+  if (existingOnly) return null;
   const s = newSpace('First inquiry');
   return { spaces: { [s.id]: s }, order: [s.id], currentId: s.id, views: {}, helpHidden: false, theme: null, spaceThemes: {}, autoTidy: {}, panelPos: null, backup: {} };
 }
 let saveTimer = null;
 function save() {
-  if (preview) return;   // a shared space being previewed is never stored
+  if (readOnly()) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 250);
   scheduleBackup();
 }
 function saveNow() {
   clearTimeout(saveTimer);
-  if (!preview) store.views[space.id] = { x: view.x, y: view.y, k: view.k };
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); }
-  catch (e) {
-    if (!saveNow.warned) toast('Could not save — browser storage is full or blocked here.');
+  if (!readOnly()) store.views[space.id] = { ...view };
+  return navigator.locks ? navigator.locks.request(STORE_KEY, async () => {
+    const ok = syncStore();
+    // Let the browser publish this task's localStorage changes before the next writer.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    return ok;
+  }) : Promise.resolve(syncStore());
+}
+
+// Serialize read/merge/write across editors of different spaces. Only apply
+// differences since our last sync, so closing an idle tab cannot revert edits.
+function syncStore() {
+  try {
+    const remote = loadStore(true);
+    if (!remote) {
+      if (localStorage.getItem(STORE_KEY) !== null) throw new Error('Unreadable store');
+      localStorage.setItem(STORE_KEY, JSON.stringify(store));
+      baseline = JSON.stringify(store);
+      return true;
+    }
+    const before = JSON.parse(baseline);
+    const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
+    let dirty = false;
+    function merge(old, local, latest, key, owned = false) {
+      if (!changed(owned ? latest[key] : old[key], local[key])) return;
+      if (Object.hasOwn(local, key)) latest[key] = local[key];
+      else delete latest[key];
+      dirty = true;
+    }
+    for (const field of ['spaces', 'views', 'autoTidy', 'spaceThemes']) {
+      for (const id of new Set([...Object.keys(before[field]), ...Object.keys(store[field])])) {
+        // Only the editor can change this record. If a concurrent save of
+        // another space observed an older storage snapshot, keep our edit.
+        const owned = !readOnly() && session?.release && id === space.id && remote.spaces[id];
+        merge(before[field], store[field], remote[field], id, owned);
+      }
+    }
+    for (const key of ['currentId', 'theme', 'helpHidden', 'panelPos', 'backup']) {
+      merge(before, store, remote, key);
+    }
+    remote.order = [...new Set([...remote.order, ...store.order])].filter(id => remote.spaces[id]);
+    if (!remote.spaces[remote.currentId]) remote.currentId = remote.order[0];
+    if (dirty) localStorage.setItem(STORE_KEY, JSON.stringify(remote));
+
+    // Follow content, never another tab's navigation or camera.
+    const removed = !remote.spaces[store.currentId];
+    const refresh = !preview && !removed && changed(space, remote.spaces[space.id]);
+    if (!removed) remote.currentId = store.currentId;
+    if (!preview && !removed && !refresh) remote.spaces[space.id] = space;
+    if (!changed(store.backup, remote.backup)) remote.backup = store.backup;
+    else if (backupDir && store.backup.folder !== remote.backup.folder) {
+      backupDir = null;
+      backupState = 'off';
+      clearTimeout(backupTimer);
+      backupWritten.clear();
+    }
+    store = remote;
+    baseline = JSON.stringify(store);
+    if (!preview && removed) {
+      closePanel(true);
+      space = store.spaces[store.currentId];
+      loadSpaceView();
+      toast('This space was deleted in another tab.');
+    } else if (!preview) {
+      if (refresh) {
+        space = store.spaces[store.currentId];
+        nameEl.value = space.name;
+        document.title = (space.name || 'Untitled') + ' — Arbor';
+        for (const id of picked) if (!N(id)) picked.delete(id);
+        if (selectedId && !N(selectedId)) closePanel(true);
+        syncDom();
+        syncPositions();
+        updatePickBar();
+        if (selectedId) fillPanel();
+      }
+      applyTheme();
+      updateAutoTidySwitch();
+    }
+    return true;
+  } catch (e) {
+    if (!saveNow.warned) toast('Could not save — browser storage is full, unreadable or blocked here.');
     saveNow.warned = true;
+    return false;
   }
 }
 
@@ -866,8 +959,11 @@ const SVGNS = 'http://www.w3.org/2000/svg';
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 store = loadStore();
+let baseline = JSON.stringify(store);
 let space = store.spaces[store.currentId];
 let preview = false;           // true while viewing a shared link (read-only, not stored)
+let watching = false;
+const readOnly = () => preview || watching;
 const view = { x: innerWidth / 2, y: innerHeight / 2, k: 1 };
 let selectedId = null;
 let opposeSource = null;       // waiting for the second bubble
@@ -1368,7 +1464,7 @@ function runTidy(id = null) {
    space (adding, linking, unlinking, detaching or deleting notes, moving
    a bubble, finishing a title) is followed by a tidy, as part of the same
    undo step. */
-const autoTidyOn = () => !preview && !!store.autoTidy[space.id];
+const autoTidyOn = () => !readOnly() && !!store.autoTidy[space.id];
 function autoTidy() { if (autoTidyOn()) runTidy(); }
 function updateAutoTidySwitch() { $('#autoTidyBtn').setAttribute('aria-checked', String(shareSettings(space).autoTidy)); }
 function canTidy(id) {
@@ -1515,6 +1611,7 @@ function draw() {
    ===================================================================== */
 function snapshot() { return JSON.stringify(space); }
 function checkpoint() {
+  if (readOnly()) return;
   const s = snapshot();
   if (undoStack[undoStack.length - 1] !== s) {
     undoStack.push(s);
@@ -1533,6 +1630,7 @@ function restore(json) {
   commit();
 }
 function undo() {
+  if (readOnly()) return;
   const cur = snapshot();
   while (undoStack.length) {
     const s = undoStack.pop();
@@ -1541,6 +1639,7 @@ function undo() {
   updateUndoButtons();
 }
 function redo() {
+  if (readOnly()) return;
   const s = redoStack.pop();
   if (!s) return;
   undoStack.push(snapshot());
@@ -1561,8 +1660,8 @@ function commit() {
 }
 
 function editable() {
-  if (!preview) return true;
-  toast('This shared space is read-only. Use “Save a copy” to edit it.');
+  if (!readOnly()) return true;
+  toast(watching ? 'Take over editing to change this space.' : 'This shared space is read-only. Use “Save a copy” to edit it.');
   return false;
 }
 
@@ -1827,8 +1926,8 @@ function fillPanel() {
   if (!n) return;
   if (titleEl.value !== n.title) titleEl.value = n.title;
   if (textEl.value !== n.text) textEl.value = n.text;
-  titleEl.readOnly = textEl.readOnly = preview;
-  textEl.placeholder = preview ? 'No text.' : 'Develop the thought…';
+  titleEl.readOnly = textEl.readOnly = readOnly();
+  textEl.placeholder = readOnly() ? 'No text.' : 'Develop the thought…';
   autosize(titleEl);
   refreshPanel();
 }
@@ -1893,7 +1992,7 @@ function refreshPanel() {
       open.textContent = label(id);
       open.onclick = () => select(id);
       li.append(open);
-      if (!preview) {
+      if (!readOnly()) {
         const remove = document.createElement('button');
         remove.className = 'btn icon edit-only';
         remove.textContent = '×';
@@ -1918,6 +2017,7 @@ function autosize(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight 
 titleEl.addEventListener('focus', checkpoint);
 textEl.addEventListener('focus', checkpoint);
 titleEl.addEventListener('input', () => {
+  if (readOnly()) return;
   const n = N(selectedId); if (!n) return;
   n.title = titleEl.value.replace(/\n/g, ' ');
   autosize(titleEl);
@@ -1930,6 +2030,7 @@ titleEl.addEventListener('keydown', e => {
   if (e.key === 'Enter') { e.preventDefault(); textEl.focus(); }
 });
 textEl.addEventListener('input', () => {
+  if (readOnly()) return;
   const n = N(selectedId); if (!n) return;
   const hadText = !!n.text.trim();
   n.text = textEl.value;
@@ -2099,7 +2200,7 @@ svg.addEventListener('pointerdown', e => {
     id: nodeEl ? nodeEl.dataset.id : null,
     edge: edgeEl ? { p: edgeEl.dataset.p, c: edgeEl.dataset.c, opposition: edgeEl.classList.contains('opposition') } : null,
   };
-  if (button === 1 && !preview) {
+  if (button === 1 && !readOnly()) {
     gesture.mode = 'cut';
     gesture.cuts = new Set();
     gesture.last = toWorld(e.clientX, e.clientY);
@@ -2115,14 +2216,14 @@ svg.addEventListener('pointermove', e => {
     g.moved = true;
     // In a read-only preview every drag pans.
     if (opposeSource) { g.mode = 'pan'; svg.classList.add('panning'); }
-    else if (g.button === 2 && g.id && !preview) { g.mode = 'connect'; startConnect(g.oppose); }
+    else if (g.button === 2 && g.id && !readOnly()) { g.mode = 'connect'; startConnect(g.oppose); }
     else if (g.button === 0 && !g.id && g.shift) {
       g.mode = 'box';
       g.base = new Set(picked);
       if (selectedId) { if (!picked.size) g.base.add(selectedId); closePanel(true); }
       g.box = el('rect', { class: 'box' }, tempG);
     }
-    else if (g.button === 0 && g.id && !preview) {
+    else if (g.button === 0 && g.id && !readOnly()) {
       // Drag moves the bubble with its branches; Shift+drag moves just the bubble; dragging a
       // selected bubble moves the whole selection.
       g.mode = 'move';
@@ -2200,10 +2301,10 @@ function endGesture(e, cancelled) {
     else if (g.button === 0 && !g.edge) {
       if (selectedId) closePanel();
       else if (picked.size) setPicked([]);
-      else if (!preview) { const w = toWorld(e.clientX, e.clientY); createNote(w.x, w.y); }
+      else if (!readOnly()) { const w = toWorld(e.clientX, e.clientY); createNote(w.x, w.y); }
     }
     else if (g.button === 2 && g.id) nodeMenu(g.id, e.clientX, e.clientY);
-    else if (g.button === 2 && g.edge && !preview) edgeMenu(g.edge, e.clientX, e.clientY);
+    else if (g.button === 2 && g.edge && !readOnly()) edgeMenu(g.edge, e.clientX, e.clientY);
     else if (g.button === 2) canvasMenu(e.clientX, e.clientY);
     return;
   }
@@ -2319,13 +2420,13 @@ function nodeMenu(id, x, y) {
     const ids = [...picked], k = ids.length;
     showMenu([
       { label: k + ' notes selected' },
-      ...(preview ? [] : [{ text: 'Duplicate', run: () => duplicateNotes(ids) }]),
+      ...(readOnly() ? [] : [{ text: 'Duplicate', run: () => duplicateNotes(ids) }]),
       { text: 'Copy', hint: 'Ctrl+C', run: () => { copyNotes(ids); toast(`Copied ${k} notes. Paste with Ctrl+V.`); } },
-      ...(preview ? [] : ['-', { text: `Delete ${k} notes`, hint: 'Del', danger: true, run: () => deleteNotes(ids) }]),
+      ...(readOnly() ? [] : ['-', { text: `Delete ${k} notes`, hint: 'Del', danger: true, run: () => deleteNotes(ids) }]),
     ], x, y);
     return;
   }
-  if (preview) { showMenu([{ text: 'Open', run: () => select(id) }], x, y); return; }
+  if (readOnly()) { showMenu([{ text: 'Open', run: () => select(id) }], x, y); return; }
   const n = N(id), main = mainRootId();
   showMenu([
     { text: 'Open', run: () => select(id) },
@@ -2355,7 +2456,7 @@ function edgeMenu({ p: parentId, c: childId, opposition }, x, y) {
 function canvasMenu(x, y) {
   const w = toWorld(x, y);
   showMenu([
-    ...(preview ? [] : [{ text: 'New note here', run: () => createNote(w.x, w.y) }]),
+    ...(readOnly() ? [] : [{ text: 'New note here', run: () => createNote(w.x, w.y) }]),
     { text: 'Fit everything in view', hint: 'F', run: fit },
   ], x, y);
 }
@@ -2364,9 +2465,129 @@ function canvasMenu(x, y) {
    Spaces
    ===================================================================== */
 const nameEl = $('#spaceName');
-nameEl.addEventListener('input', () => { space.name = nameEl.value; space.updated = Date.now(); document.title = (space.name || 'Untitled') + ' — Arbor'; save(); });
+// One long-lived Web Lock per open space. The separate short store lock
+// serializes saves without stopping another space from being edited.
+const tabChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(STORE_KEY) : null;
+let session = null;
+function setWatching(on) {
+  watching = on;
+  document.body.classList.toggle('watching', on);
+  nameEl.readOnly = readOnly();
+  if (on) {
+    hideMenu();
+    chooseOpposition(null);
+    if (gesture) endGesture(gesture, true);
+    freshId = null;
+    undoStack = []; redoStack = [];
+    updateUndoButtons();
+  }
+  if (selectedId) fillPanel();
+}
+function leaveSpace() {
+  const old = session;
+  session = null;
+  if (!old) return;
+  old.wait?.abort();
+  if (old.release) {
+    // Space switches queue the outgoing save before entering the next view.
+    navigator.locks.request(STORE_KEY, () => old.release?.());
+  }
+}
+function enterSpace() {
+  leaveSpace();
+  const button = $('#takeOver');
+  button.disabled = false;
+  if (preview || !navigator.locks) {
+    setWatching(false);
+    return;
+  }
+  setWatching(true);
+  session = { id: space.id };
+  requestEditor(false);
+}
+async function requestEditor(takeOver) {
+  const current = session;
+  if (!current || current.busy || !watching) return;
+  const button = $('#takeOver');
+  current.busy = true;
+  button.disabled = true;
+  const controller = current.wait = new AbortController();
+  const timeout = takeOver && setTimeout(() => controller.abort(), 6000);
+  try {
+    const request = navigator.locks.request(STORE_KEY + ':' + current.id,
+      takeOver ? { signal: controller.signal } : { ifAvailable: true }, async lock => {
+        if (!lock || session !== current) return;
+        clearTimeout(timeout);
+        current.handoff = false;
+        const held = new Promise(resolve => { current.release = resolve; });
+        // Read the outgoing editor's final save before unfreezing the fields.
+        await saveNow();
+        if (session !== current) return;
+        setWatching(false);
+        await held;
+      });
+    if (takeOver) {
+      if (tabChannel) tabChannel.postMessage({ take: current.id });
+      else {
+        localStorage.setItem(STORE_KEY + '.take', current.id);
+        localStorage.removeItem(STORE_KEY + '.take');
+      }
+    }
+    await request;
+    if (current.release && !current.handoff) tabChannel?.postMessage({ free: current.id });
+  } catch (e) {
+    if (session === current) toast('Could not switch editors. Open the other tab, then try again.');
+  } finally {
+    clearTimeout(timeout);
+    current.busy = false;
+    current.release = null;
+    if (session === current) button.disabled = false;
+  }
+}
+$('#takeOver').onclick = () => requestEditor(true);
+async function tabMessage(data) {
+  const current = session;
+  if (!current) return;
+  if (data.free === current.id && watching) requestEditor(false);
+  if (data.take !== current.id || watching || !current.release) return;
+  document.activeElement?.blur();
+  discardFreshIfBlank();
+  const saved = saveNow();
+  setWatching(true);
+  if (!await saved) {
+    if (session === current) setWatching(false);
+    return;
+  }
+  if (session !== current) return;
+  current.handoff = true;
+  current.release();
+}
+tabChannel?.addEventListener('message', e => tabMessage(e.data));
+addEventListener('storage', e => {
+  if (e.key === STORE_KEY && e.newValue) saveNow();
+  if (e.key === STORE_KEY + '.take' && e.newValue) tabMessage({ take: e.newValue });
+});
+addEventListener('focus', () => { if (watching) requestEditor(false); });
+addEventListener('pagehide', () => {
+  // A closing page may disappear before another async lock callback runs.
+  clearTimeout(saveTimer);
+  if (!readOnly()) {
+    store.views[space.id] = { ...view };
+    syncStore();
+  }
+  session?.release?.();
+  session?.wait?.abort();
+  session = null;
+});
+addEventListener('pageshow', e => { if (e.persisted) enterSpace(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && !readOnly()) saveNow();
+  if (!document.hidden && watching) requestEditor(false);
+});
+
+nameEl.addEventListener('input', () => { if (readOnly()) return; space.name = nameEl.value; space.updated = Date.now(); document.title = (space.name || 'Untitled') + ' — Arbor'; save(); });
 nameEl.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') nameEl.blur(); });
-nameEl.addEventListener('blur', () => { if (!nameEl.value.trim()) { space.name = 'Untitled space'; nameEl.value = space.name; save(); } });
+nameEl.addEventListener('blur', () => { if (!readOnly() && !nameEl.value.trim()) { space.name = 'Untitled space'; nameEl.value = space.name; save(); } });
 
 $('#spacesBtn').onclick = e => {
   if (menu.classList.contains('open')) { hideMenu(); return; }
@@ -2387,11 +2608,12 @@ $('#spacesBtn').onclick = e => {
     { text: 'Open a file…', run: () => { fileInput.value = ''; fileInput.click(); } },
     '-',
     ...backupMenuItems(),
-    ...(preview ? [] : [{ text: 'Delete this space…', danger: true, run: deleteSpace }]),
+    ...(readOnly() ? [] : [{ text: 'Delete this space…', danger: true, run: deleteSpace }]),
   ], r.left, r.bottom + 6);
 };
 
 function switchSpace(id) {
+  if (!store.spaces[id]) return;
   if (id === space.id && !preview) return;
   discardFreshIfBlank();
   closePanel(true);
@@ -2402,6 +2624,7 @@ function switchSpace(id) {
   loadSpaceView();
 }
 function deleteSpace() {
+  if (!editable()) return;
   const c = Object.keys(space.nodes).length;
   if (c && !confirm(`Delete “${space.name}” and its ${c} note${c === 1 ? '' : 's'}? This cannot be undone.`)) return;
   const id = space.id;
@@ -2429,6 +2652,7 @@ function loadSpaceView() {
   picked.clear(); updatePickBar();
   nameEl.value = space.name;
   document.title = (space.name || 'Untitled') + ' — Arbor';
+  enterSpace();
   syncDom();
   syncPositions();
   const v = store.views[space.id];
@@ -2585,6 +2809,7 @@ addEventListener('hashchange', () => {
    Example
    ===================================================================== */
 $('#loadExample').onclick = () => {
+  if (!editable()) return;
   checkpoint();
   const add = (title, text, ...parents) => {
     const n = { id: uid(), title, text, parents, children: [], x: 0, y: 0, created: Date.now() };
@@ -2725,10 +2950,17 @@ function pauseBackup() {
   toast(`Backups to “${store.backup.folder}” are paused until you allow the folder again.`, { label: 'Resume', run: resumeBackup });
 }
 async function runBackup() {
+  // Tabs can edit different spaces, but all write to the same backup folder.
+  if (navigator.locks) return navigator.locks.request(STORE_KEY + '.backup', writeBackup);
+  return writeBackup();
+}
+async function writeBackup() {
   if (backupState !== 'on' || !backupDir) return;
   if (backupBusy) { scheduleBackup(); return; }
   backupBusy = true;
   try {
+    await saveNow();
+    if (backupState !== 'on' || !backupDir) return;
     if (await backupDir.queryPermission({ mode: 'readwrite' }) !== 'granted') { pauseBackup(); return; }
     const files = store.backup.files || (store.backup.files = {});
     let wrote = false;
@@ -2744,7 +2976,7 @@ async function runBackup() {
       wrote = true;
     }
     for (const id of Object.keys(files)) if (!store.spaces[id]) delete files[id];   // deleted spaces keep their last file
-    if (wrote) { store.backup.last = Date.now(); saveNow(); flashSaved(); }
+    if (wrote) { store.backup.last = Date.now(); await saveNow(); flashSaved(); }
   } catch (e) {
     if (e.name === 'NotAllowedError' || e.name === 'SecurityError') pauseBackup();
     else if (e.name === 'NotFoundError') { backupState = 'error'; toast(`The backup folder “${store.backup.folder}” is gone. Choose another in the spaces menu.`); }
@@ -2907,8 +3139,6 @@ function toast(msg, action) {   // action: { label, run } adds a button and keep
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), action ? 12000 : 3200);
 }
-
-addEventListener('beforeunload', saveNow);
 
 /* ---------- Boot ---------- */
 applyTheme();
