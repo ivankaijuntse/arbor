@@ -1,7 +1,20 @@
 # Arbor: notes for whoever works on this next
 
-Read this first. It covers what Arbor is, how the code is laid out, what has been decided and
-why, and how the owner likes to work.
+Read [AGENTS.md](AGENTS.md) for the shared Codex and Claude Code workflow.
+This file records implementation details, decisions and checks. See
+[README.md](README.md) for the user's guide.
+
+## Recent work
+
+Add the newest entry first. Record each action, its reason, affected files, checks
+and any remaining work. Keep the reference sections below current.
+
+- **2026-12-14** — Aligned `AGENTS.md`, `CLAUDE.md`, `README.md` and these notes.
+  Removed stale format limits and the old publishing prompt. Claude Code now imports
+  the same maintenance and delivery rules that Codex reads. Cross-checked format
+  versions against `index.html`. Both scripts parsed in Node. In Chrome, verified
+  dark mode, example loading, undo and a share preview that closed at phone width.
+  No app files changed. Backup restoration and legacy imports were outside this check.
 
 ## What Arbor is
 
@@ -12,8 +25,7 @@ purpose (the owner asked for no arrows or curves).
 
 - Live site: https://ivankaijuntse.github.io/arbor/ (GitHub Pages, served from `main`, root folder)
 - Repo: https://github.com/ivankaijuntse/arbor
-- No build step, no dependencies, no server. Everything is in **`index.html`** (about 2,300
-  lines of HTML, CSS and vanilla JS, drawn with SVG).
+- No build step, no dependencies, no server. The HTML, CSS, SVG and vanilla JS all live in **`index.html`**.
 
 ## Features (what the user sees)
 
@@ -120,6 +132,9 @@ purpose (the owner asked for no arrows or curves).
 - **Help card:** at the bottom left, with “Controls” to bring it back.
 - **Browser icon:** the inline SVG in `<head>` uses the dark canvas colour (`#1c1916`)
   for the tree and the light canvas colour (`#f5f0e6`) for its background and branches.
+  The [homepage repository](https://github.com/ivankaijuntse/ivankaijuntse.github.io)
+  holds a separate copy in `images/arbor.svg`. When changing the tree, check the card
+  for consistency. Preserve the homepage's solid black `favicon.svg`.
 - **Example space:** an epistemology tree ("Safety condition" stems from both Reliabilism and
   Virtue epistemology).
 - **Autocorrect:** Arbor relies on the **device's own autocorrect** (`autocorrect="on"`,
@@ -231,24 +246,20 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
 - The floating panel can't be resized (386 × up to 600 px).
 - The top bar is slightly too wide on very narrow phones.
 
-## How the owner likes to work
+## Practical checks
 
-- **Ask** when a feature has a choice the owner didn't anticipate. Offer 2–3 options with a
-  recommended one. Don't ask about things you can decide or look up.
-- **Test in a real browser** before committing. Serve the folder locally with
-  `py -m http.server 8765` and open http://localhost:8765/.
-  - Back up `localStorage['arbor.store.v1']` before testing and restore it afterwards.
-  - To simulate typing, insert one character at a time with
-    `document.execCommand('insertText', …)`.
-- **Commit, then ask "Push it to GitHub Pages?"** The usual answer is "Yes, push it". After
-  pushing, wait for the Pages build:
-  - `gh api repos/ivankaijuntse/arbor/pages/builds/latest` should show `built` for the new
-    commit.
-  - Then fetch the live page with a cache-busting query and check that the new code is there.
-- After a push, remind the owner that a browser which loaded the site in the last 10 minutes
-  may need **Ctrl+F5**.
-- Shared links open with their saved positions; only Tidy moves notes. To see a layout
-  change on a link, use "Save a copy", then Tidy.
-- Explain results in plain language, with what was tested and what wasn't.
-- The owner works on Windows with PowerShell. The GitHub CLI is at
-  `C:\Program Files\GitHub CLI\gh.exe`.
+The owner uses Windows and PowerShell. Run `py -m http.server 8765` from the repo root
+and open http://localhost:8765/. Use a fresh profile. If using existing test data,
+back up `localStorage['arbor.store.v1']` and restore it afterward. Never connect tests
+to a real backup folder.
+
+| Change | What to exercise |
+|---|---|
+| Editing | Type one character at a time to trigger input events. Undo and redo. Switch notes and click empty space to close without creating a note or moving the canvas. |
+| Connections | Make a branch and an opposition on the same pair. Cut both, cancel once, then release and undo the whole stroke. |
+| Layout | Use a shared child and two competing groups. Repeat Tidy, then toggle Auto tidy twice. Check for alternating layouts and unintended ancestry changes. |
+| Sharing | Open a link in a clean profile. Check positions and theme, then Save a copy and verify Auto tidy. Repeat with a file. |
+| Backup | Use a disposable folder. Restore twice to check deduplication, then change one note and check the conflict copy. |
+
+For a layout test with a shared link, use **Save a copy** before running Tidy.
+For delivery and the owner's standing merge preference, follow [AGENTS.md](AGENTS.md).

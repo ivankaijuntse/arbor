@@ -1,1 +1,7 @@
-Before working on this repo, read [NOTES.md](NOTES.md): what Arbor is, how `index.html` is laid out, past decisions, and how the owner likes to work.
+# Claude Code
+
+@AGENTS.md
+
+Read [NOTES.md](NOTES.md) before editing. Follow the shared instructions above,
+including the Markdown update after each action. If imports are unavailable, open
+[AGENTS.md](AGENTS.md) directly.

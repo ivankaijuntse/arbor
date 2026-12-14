@@ -1,65 +1,70 @@
-# Instructions for coding agents (ChatGPT Codex and others)
+# Arbor project instructions
 
-**Read [NOTES.md](NOTES.md) before changing anything.** It describes every feature, the code
-layout, the data formats, past decisions and the owner's preferences. This file holds the rules
-you need even if you read nothing else.
+Codex and Claude Code share this file. Read [NOTES.md](NOTES.md) first for the code
+map, data formats, decisions and recent work. [README.md](README.md) describes the
+controls and workflows from the user's perspective.
 
-## The project in brief
+## Scope
 
-Arbor is a philosophy notes app shaped like a tree: notes are bubbles on an SVG canvas, linked
-to parent notes by plain lines. The whole app is **one file, `index.html`** (HTML + CSS +
-vanilla JS, no dependencies, no build step, no package.json). It is served by **GitHub Pages
-from the `main` branch**: whatever lands on `main` is live at
-https://ivankaijuntse.github.io/arbor/ a minute later.
+[Arbor](https://ivankaijuntse.github.io/arbor/) is a local-first philosophy notes app.
+The entire application lives in `index.html` at the root of this repository. Keep it
+dependency-free, with inline CSS, SVG and vanilla JavaScript. There is no build step.
+The [homepage](https://github.com/ivankaijuntse/ivankaijuntse.github.io) is a separate
+repository. Its project card has a copy of Arbor's tree. Its own favicon is independent.
 
-## Rules
+## Editing rules
 
-- Keep it a single dependency-free `index.html`. Don't add frameworks, bundlers, npm packages
-  or CDN scripts unless the owner asks for them.
-- **Old data must keep working**: spaces saved in browsers (`localStorage['arbor.store.v1']`),
-  share links (`#s=…`, link versions 1–3) and `.arbor.json` files (versions 1–2). If you change
-  a format, bump its version and keep reading the old ones.
-- Keep backups working: backup files (`arbor-backup` v1, see NOTES.md "Backup") must stay
-  restorable, and the backup folder handle lives in IndexedDB (`arbor`/`kv`/`backupDir`).
-- Don't reverse decisions recorded in NOTES.md without the owner asking. For example:
-  - lines stay plain;
-  - the dragged note becomes the child;
-  - layout only changes on Tidy or Auto tidy;
-  - duplicates keep no links;
-  - autocorrect is the device's own.
-- When a feature has a choice the owner didn't specify, ask: give 2–3 options and recommend
-  one. Decide small technical matters yourself.
-- Make every change undoable: call `checkpoint()` before changing a space and `commit()` after
-  it.
-- Never save while `preview` is true (a shared link being viewed). Hide editing controls in
-  preview with the `edit-only` class.
-- Match the existing style: 2-space indent, section banners, short comments explaining *why*.
-  Colours are CSS variables, with dark mode under `:root[data-theme="dark"]`. Phone layout is
-  in `@media (max-width: 760px)`.
+- Preserve the decisions in NOTES.md. Resolve routine implementation details yourself.
+  If an unresolved product choice materially affects the result, offer a recommendation
+  and a few options.
+- Use two-space indentation, the existing section banners, CSS variables and brief
+  comments for non-obvious decisions. Check the dark theme and the 760px phone breakpoint.
+- For edits to a space, guard read-only previews, call `checkpoint()` before mutation
+  and `commit()` afterward. Group a gesture and any Auto tidy into one undo step.
+  Hide editing controls with `.edit-only`. Never persist a preview as a local space.
+- Branches form a directed acyclic graph. The dragged note becomes the child.
+  Mutual opposition affects layout but never ancestry. Preserve stable Tidy ordering,
+  link-free duplicates, device autocorrect and the stationary canvas when opening notes.
+- Maintain compatibility with local storage, previous share links, space files and
+  backups. See **Data shapes** and **Backup** in NOTES.md for the versions and keys.
+  Version new formats and retain the old readers. Protect the IndexedDB backup handle.
 
-## Checking a change
+## Verification
 
-There is no test suite. Before finishing:
+From the repository root, parse both inline scripts with Node without running them.
 
-1. **Syntax check** both `<script>` blocks (Node and Python are in Codex's default image):
+```sh
+node -e "const fs=require('node:fs'), vm=require('node:vm'); const blocks=[...fs.readFileSync('index.html','utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)]; if(blocks.length!==2) throw Error('Check script count'); for(const [,code] of blocks) new vm.Script(code); console.log('Both scripts parsed')"
+```
 
-   ```sh
-   python3 -c "import re;h=open('index.html',encoding='utf-8').read();[open(f'/tmp/arbor{i}.js','w',encoding='utf-8').write(s) for i,s in enumerate(re.findall(r'<script>(.*?)</script>',h,re.S))]" && for f in /tmp/arbor*.js; do node --check "$f" || exit 1; done && echo OK
-   ```
+Serve the folder as described in the README. Use an isolated browser profile with
+disposable notes and backup folders. Exercise the changed behavior and check the console,
+dark mode, a phone width, undo/redo and opening a share link as a read-only preview.
+For layout changes, repeat Tidy and toggle Auto tidy. For persistence changes, round-trip
+current data and load older examples. Report any missing coverage.
 
-2. **Run it**, if you can use a browser:
-   - Start a server with `python3 -m http.server 8765` and open http://localhost:8765/.
-   - Try the feature and check the console for errors.
-   - Check dark mode, a narrow (phone) window, undo, and that a share link still opens.
-3. In your summary, **say what you tested and what you couldn't**.
-   - Something not checked in a real browser has to be named as such.
+## After each action
 
-## Git and delivery
+The owner wants Markdown kept current after every project action, including fixes,
+reverts, documentation edits and investigations that lead to a decision.
 
-- Work on a branch and open a pull request. Merging into `main` publishes the site, so never
-  push to `main` unless the owner says so.
-- Keep each PR to one feature or fix. Describe the change in plain language: what the user
-  sees, what was tested, and any limits.
-- Update NOTES.md in the same PR when you add a feature, change a format, or make a decision
-  the next person should know about.
-- Commit only source files: no generated files, screenshots or scratch scripts.
+1. Update [NOTES.md](NOTES.md) as you go. Under **Recent work**, add a dated entry for
+   the action, the affected files, why it matters and how you checked it. Mark unfinished
+   checks or follow-ups explicitly. Fill in results on the same entry as work progresses.
+2. Correct the relevant reference sections too. Update [README.md](README.md) for changes
+   to usage or setup, and this file for changes to the workflow or project constraints.
+   Keep [CLAUDE.md](CLAUDE.md) importing this file so both assistants follow the same rules.
+3. Include the updates in the same pull request as the work. For a change spanning both
+   Arbor and the homepage, update each repository's own notes. Keep private data,
+   credentials and full shared-space links out of these public files.
+
+## Delivery
+
+- Start from current `main`, preserve unrelated work, and keep the branch and pull
+  request focused. Exclude local profiles, screenshots and scratch scripts.
+- The owner has requested automatic merging of completed work. Unless the current
+  request says otherwise, open a PR, check the diff and required checks, then merge
+  when clean. Respect branch protections. Leave blocked work open and explain why.
+- Merging publishes through GitHub Pages. Check the deployment for the merged commit
+  and verify the affected live URLs with a fresh query string. Report the PR, tests,
+  skipped checks and any remaining issues. If the browser shows cached assets, try Ctrl+F5.
