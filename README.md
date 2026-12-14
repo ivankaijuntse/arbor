@@ -31,6 +31,13 @@ Two notes can share both kinds of line. Tidy counts that pair once.
 In either note's **Opposes** list, select a title to open that note or **×** to remove the
 tie. You can also right-click the dashed line and choose **Remove opposition**.
 
+### Cut connections
+
+Hold down the **middle mouse button** (usually the scroll wheel) and drag across one or
+more branch lines or opposition ties. Crossed lines turn dotted red. Release to cut them
+without deleting the notes. Press **Esc** before releasing to cancel, or **Ctrl+Z** after
+releasing to undo the whole stroke.
+
 The app opens with an example epistemology tree you can explore or delete.
 
 ## Controls
@@ -41,6 +48,7 @@ The app opens with an example epistemology tree you can explore or delete.
 | Open a note | Click its bubble |
 | Make a note a branch of another | Right-drag it onto the other (or Alt+drag) |
 | Show mutual opposition | Ctrl + right-drag, or choose **Oppose…** and select another bubble |
+| Cut branches or opposition ties | Middle-drag across lines and release. Esc cancels. |
 | More actions (unlink, detach, tidy, delete…) | Right-click a bubble or a line |
 | Move a note with its branches | Drag it (hold Shift to move only that note) |
 | Arrange branches and opposition ties | Tidy in the panel, right-click menu, or T |

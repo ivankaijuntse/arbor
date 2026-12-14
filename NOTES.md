@@ -28,6 +28,10 @@ purpose (the owner asked for no arrows or curves).
   - A drop that would make a loop is refused.
 - Right-click a bubble or a line for more actions. Right-clicking a single line offers
   "Remove connection".
+- **Middle-drag** across branch lines or oppositions to cut them on release. A red trail
+  follows the pointer. Crossed lines turn dotted red and stay marked even if crossed again.
+  Esc, losing focus or a cancelled pointer clears the preview. Middle-drag still pans
+  in a read-only preview.
 - **Opposition** is mutual. Hold Ctrl and right-drag one bubble onto another. The dashed
   red preview distinguishes this from making a branch. Ctrl + left drag still makes a branch.
   Alternatively, choose “Oppose…” in the panel or “Oppose another note…” in
@@ -173,6 +177,10 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
 - `preview` (a shared link being viewed) must never be saved. `save()` checks this, and
   `.edit-only` elements are hidden in preview.
 - Undo is snapshot-based: call `checkpoint()` before a change and `commit()` after it.
+- `draw` records the visible endpoints of each line after clipping and offsetting it.
+  `traceCut` tests each piece of the drag against those segments in world coordinates.
+  `cutTies` removes all marked lines together and calls Auto tidy once, so the whole
+  stroke takes one undo step.
 
 ## Decisions and why
 
