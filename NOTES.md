@@ -28,6 +28,13 @@ purpose (the owner asked for no arrows or curves).
   - A drop that would make a loop is refused.
 - Right-click a bubble or a line for more actions. Right-clicking a single line offers
   "Remove connection".
+- **Opposition** is mutual. Choose “Oppose…” in the panel or “Oppose another note…” in
+  the bubble menu, then click or tap a second bubble. Cancel with Esc, Cancel or a blank
+  spot. A dashed red line joins the pair. Select a title in either note's “Opposes” list
+  to visit the other note. Use × there or right-click the line to remove the tie.
+- A pair can have both a branch and an opposition. The dashed line shifts sideways so
+  both lines can be selected. Opposition has no effect on ancestry, dragging or Tidy.
+  Deleting a note removes its ties without passing them to its children.
 - Detach cuts a note from its parent. With several parents, it becomes "Detach from all
   parents".
 - Deleting a note moves its branches up to every one of its parents.
@@ -69,7 +76,8 @@ purpose (the owner asked for no arrows or curves).
   - The folder handle is stored in IndexedDB (`arbor` db, `kv` store, key `backupDir`).
   - After a browser restart, the browser may ask again: a toast offers **Resume**.
 - **Download all spaces** works in every browser. It saves one file,
-  `Arbor backup <date>.arbor.json`, as `{ format: 'arbor-backup', version: 1, created, spaces: [...] }`.
+  `Arbor backup <date>.arbor.json`, as `{ format: 'arbor-backup', version: 2, created, spaces: [...] }`.
+  Version 1 backups still open. A difference in opposition ties counts as a change.
 - Opening a backup file with "Open a file…" or by dropping it **restores** it:
   - Spaces not already present are added.
   - Unchanged ones are skipped.
@@ -125,22 +133,25 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 **Data shapes**
 
 ```
-space = { id, name, created, updated, rootId,
+space = { id, name, created, updated, rootId, oppositions: [[id, id], ...],
           nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created } } }
 store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}},
           helpHidden, theme: 'dark'|'light'|null, autoTidy: {spaceId: true}, panelPos: {x,y}|null,
           backup: { folder, files: {spaceId: fileName}, last, since } }
 ```
 
-- The data is a DAG, not a strict tree. `parents[0]` is the first parent.
+- Branches form a DAG. `parents[0]` is the first parent. Each mutual tie is stored once
+  in `space.oppositions`. Missing lists default to empty. Normalization drops duplicate
+  pairs in either order, self-links and pairs with missing endpoints.
 - Old data with a single `parent` is converted by `normalizeSpace`. **Keep old saved data,
   links and files opening.**
-- File format: `{ format: 'arbor-space', version: 2, space }`.
+- File format: `{ format: 'arbor-space', version: 3, space }`. Versions 1 and 2 still open.
 - Link format: `#s=` + `z` + base64url(deflate-raw(JSON)), or `j` + base64url(JSON) where
   compression isn't available.
-  - The JSON is `{ f:'arbor', v:3, n:name, r:rootIndex, d:[[title, text, parents, x, y], ...] }`.
+  - The JSON is `{ f:'arbor', v:4, n:name, r:rootIndex, d:[[title, text, parents, x, y], ...], o:[[index, index], ...] }`.
+  - `o` holds pairs of note indexes for opposition ties.
   - `parents` is -1, an index, or an array of indexes.
-  - v1 and v2 links still open.
+  - v1, v2 and v3 links still open.
 
 **Gotchas**
 - `restore()` rebuilds node objects. Re-fetch nodes with `N(id)` after an undo; don't hold on

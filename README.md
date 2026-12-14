@@ -18,6 +18,14 @@ It runs entirely in your browser. There's no account or sign-up, and nothing is 
    second parent.
 4. Press **Tidy** to fan a note's branches out evenly. Notes otherwise stay where you put them.
 
+### Show opposition
+
+Open a note, choose **Oppose…**, then click or tap another bubble. A dashed red line shows
+that the two ideas oppose each other. Either note can still be a branch of the other.
+
+In either note's **Opposes** list, select a title to open that note or **×** to remove the
+tie. You can also right-click the dashed line and choose **Remove opposition**.
+
 The app opens with an example epistemology tree you can explore or delete.
 
 ## Controls
@@ -27,6 +35,7 @@ The app opens with an example epistemology tree you can explore or delete.
 | New note | Click empty space |
 | Open a note | Click its bubble |
 | Make a note a branch of another | Right-drag it onto the other (or Alt+drag) |
+| Show mutual opposition | Choose **Oppose…** in a note, then select another bubble |
 | More actions (unlink, detach, tidy, delete…) | Right-click a bubble or a line |
 | Move a note with its branches | Drag it (hold Shift to move only that note) |
 | Tidy a note's branches | Tidy in the panel, right-click menu, or T |
