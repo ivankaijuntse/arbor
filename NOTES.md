@@ -9,6 +9,16 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-14** — Added a script hash policy, sharing notice, link limits and
+  large-file prompt in `index.html`. Updated the README and agent guidance. In
+  isolated Chrome sessions, checked both themes, mobile width, undo, preview,
+  settings, file and backup round trips, legacy reads, large-file consent,
+  cancellation and file download fallback. No real user data or folders used.
+- **2026-12-14** — Verified HTTPS enforcement, secret scanning and push protection.
+  Enabled Dependabot alerts and GitHub's default CodeQL setup. No eligible languages
+  were detected, so setup alone provides no code analysis here. Verified the active
+  rules on `main` require a PR with zero approvals and block deletion and force pushes.
+
 - **2026-12-14** — Aligned `AGENTS.md`, `CLAUDE.md`, `README.md` and these notes.
   Removed stale format limits and the old publishing prompt. Claude Code now imports
   the same maintenance and delivery rules that Codex reads. Cross-checked format
@@ -88,7 +98,9 @@ purpose (the owner asked for no arrows or curves).
 - **Share link:** the whole space travels in the URL after `#s=`, so nothing is uploaded.
   Opening a link shows a read-only **preview** with "Save a copy".
 - **Share file:** `<name>.arbor.json` can be downloaded, or opened by drag-and-drop or the file
-  picker. Files have no size limit.
+  picker. Files and backups over 8 MiB require confirmation before reading.
+- Links and files contain readable snapshots. Closing the share dialog clears the
+  link field. Copies on the clipboard or sent to others remain readable.
 - Files and links carry the displayed theme (including a system-selected theme) and Auto tidy.
   Preview uses the shared theme without changing local preferences or rearranging notes.
   “Save a copy” applies both settings to the new ID. The theme button then changes just
@@ -245,6 +257,30 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
   crowded areas.
 - The floating panel can't be resized (386 × up to 600 px).
 - The top bar is slightly too wide on very narrow phones.
+
+## Script policy
+
+The early CSP meta tag allows the two inline scripts by SHA-256, inline styles for
+the UI and data images for the favicon. Keep the policy ahead of styles and scripts.
+The homepage has a separate policy that blocks scripts. Both sites share the same
+browser storage origin. Never assume URL paths isolate notes or backup handles.
+
+After editing scripts, run this in Node from the repo root. Replace the two quoted
+tokens after `script-src` in `index.html` with the output. Whitespace matters. Test
+the page in a fresh profile after updating the tokens.
+
+```js
+const fs=require('node:fs'), crypto=require('node:crypto');
+const html=fs.readFileSync('index.html','utf8').replace(/\r\n?/g,'\n');
+const hashes=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([,s])=>"'sha256-"+crypto.createHash('sha256').update(s).digest('base64')+"'");
+if(hashes.length!==2) throw Error('Check scripts');
+console.log(hashes.join(' '))
+```
+
+The link codec bounds compressed and expanded data to 8 MiB and checks up to
+5,000 notes and 20,000 combined ties. Keep the sender and both legacy and current
+readers consistent. Exports still allow files when a link is unavailable. Large
+file imports require consent and may still exceed device memory or storage limits.
 
 ## Practical checks
 

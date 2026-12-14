@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-E51ruvmyTAKQOsyzZkiA6T3HkCvgdtR27ScDle7eZfc='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -422,7 +423,7 @@
   <div id="shareDialog" class="card" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
     <button class="btn icon close" id="shareClose" aria-label="Close">×</button>
     <h3 id="shareTitle">Share this space</h3>
-    <p>Both options share a read-only snapshot. Recipients can save a copy to edit. Later changes stay on your device.</p>
+    <p>Anyone with the link or file can read and copy every note in this space. The snapshot is unencrypted and can’t be revoked. Later edits stay on your device.</p>
     <p id="shareSettings"></p>
     <div class="share-section">As a link</div>
     <div class="link-row">
@@ -433,7 +434,7 @@
     <hr class="share-rule">
     <div class="share-section">As a file</div>
     <div class="file-row">
-      <p id="fileInfo">Send it by email, chat or a shared drive. Any size works. To open it, use “Open a file…” in the spaces menu, or drop it onto Arbor.</p>
+      <p id="fileInfo">Use “Open a file…” in the spaces menu or drop the file onto Arbor. Large files ask for confirmation.</p>
       <button class="btn" id="downloadBtn">Download file</button>
     </div>
   </div>
@@ -492,6 +493,40 @@ function importSettings(id, settings) {
   else delete store.autoTidy[id];
 }
 
+// Bound automatic link previews. Large files still open with the reader's consent.
+const LINK_BYTES = 8 * 1024 * 1024;
+const LINK_NOTES = 5000, LINK_TIES = 20000;
+class LinkSizeError extends Error {}
+function checkLinkSize(ok) {
+  if (!ok) throw new LinkSizeError('This space is too large for a link. Share it as a file instead.');
+}
+async function expandLink(bytes) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  const reader = stream.getReader(), chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      checkLinkSize(total <= LINK_BYTES);
+      chunks.push(value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return new Uint8Array(await new Blob(chunks).arrayBuffer());
+}
+function checkLinkGraph(rows, oppositions) {
+  checkLinkSize(rows.length <= LINK_NOTES);
+  let ties = Array.isArray(oppositions) ? oppositions.length : 0;
+  for (const row of rows) {
+    const parents = row[2];
+    ties += Array.isArray(parents) ? parents.length : parents === -1 ? 0 : 1;
+  }
+  checkLinkSize(ties <= LINK_TIES);
+}
+
 const SpaceCodec = {
   FORMAT: 'arbor-space',
   VERSION: 4,   // 4: theme and Auto tidy. Versions 1–3 still open.
@@ -518,11 +553,19 @@ const SpaceCodec = {
     const base = (space.name || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
     return { blob: new Blob([json], { type: 'application/json' }), name: (base || 'Arbor space') + this.FILE_EXT };
   },
-  /** File (or Blob) -> space with a fresh id, so it never replaces an existing space. */
-  async fromFile(file) {
-    let obj;
-    try { obj = JSON.parse(await file.text()); }
+  /** Read once, before deciding whether this is a space or a full backup. */
+  async readFile(file) {
+    if (file.size > LINK_BYTES && !confirm('This file is over 8 MiB. Opening it may slow down this tab. Continue only if you trust the file.')) {
+      throw new Error('Opening cancelled.');
+    }
+    try { return JSON.parse(await file.text()); }
     catch (e) { throw new Error('This file is not an Arbor space.'); }
+  },
+  async fromFile(file) {
+    return this.importSpace(await this.readFile(file));
+  },
+  // Assign a fresh id so an imported space never replaces an existing one.
+  importSpace(obj) {
     const space = this.decode(obj);
     space.id = uid();
     return space;
@@ -554,6 +597,7 @@ const SpaceCodec = {
   unpack(o) {
     if (!o || o.f !== 'arbor' || !Array.isArray(o.d)) throw new Error('This link does not contain an Arbor space.');
     if (o.v > 5) throw new Error('This link was made with a newer version of Arbor.');
+    checkLinkGraph(o.d, o.o);
     const ids = o.d.map(() => uid()), nodes = {}, now = Date.now();
     o.d.forEach((e, i) => {
       nodes[ids[i]] = { id: ids[i], title: String(e[0] || ''), text: String(e[1] || ''), parents: [], children: [],
@@ -579,7 +623,10 @@ const SpaceCodec = {
   },
   /** Space -> share link (async: compression is streamed). */
   async toLink(space, base) {
-    const bytes = encodeLink(this.pack(space));
+    const packed = this.pack(space);
+    checkLinkGraph(packed.d, packed.o);
+    const bytes = encodeLink(packed);
+    checkLinkSize(bytes.length <= LINK_BYTES);
     let kind = 'b', body = bytes;
     if (typeof CompressionStream === 'function') {
       try {
@@ -595,20 +642,21 @@ const SpaceCodec = {
     const at = url.indexOf(this.LINK_PREFIX);
     if (at < 0) throw new Error('This is not an Arbor share link.');
     const payload = url.slice(at + this.LINK_PREFIX.length).trim();
+    checkLinkSize(payload.length <= Math.ceil(LINK_BYTES * 4 / 3) + 3);
     let bytes;
     try { bytes = unb64url(payload.slice(1)); } catch (e) { throw new Error('This share link is damaged or incomplete.'); }
+    checkLinkSize(bytes.length <= LINK_BYTES);
     try {
       const kind = payload[0];
       if (kind === 'z' || kind === 'd') {
         if (typeof DecompressionStream !== 'function') throw new Error('This browser is too old to open share links.');
-        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-        bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+        bytes = await expandLink(bytes);
       }
       if (kind === 'b' || kind === 'd') return this.unpack(decodeLink(bytes));
       if (kind === 'j' || kind === 'z') return this.unpack(JSON.parse(new TextDecoder().decode(bytes)));
       throw new Error('Unknown share format.');
     } catch (e) {
-      if (/newer version|too old/.test(e.message)) throw e;
+      if (e instanceof LinkSizeError || /newer version|too old/.test(e.message)) throw e;
       throw new Error('This share link is damaged or incomplete.');
     }
   },
@@ -670,9 +718,13 @@ function decodeLink(bytes) {
   check(v === 5 && flags < 4);
   const settings = { theme: flags & 1 ? 'dark' : 'light', autoTidy: !!(flags & 2) };
   const n = str(), r = uint(), count = uint(), d = [], o = [];
+  checkLinkSize(count <= LINK_NOTES);
+  let branches = 0;
   check(r < Math.max(1, count) && count <= (bytes.length - at) / 5);
   for (let i = 0; i < count; i++) {
     const parents = [], size = uint();
+    branches += size;
+    checkLinkSize(branches <= LINK_TIES);
     check(size <= i);
     for (let j = 0; j < size; j++) {
       const p = i - uint();
@@ -684,6 +736,7 @@ function decodeLink(bytes) {
     d.push([str(), str(), parents, x, y]);
   }
   const pairs = uint();
+  checkLinkSize(pairs + branches <= LINK_TIES);
   for (let j = 0; j < pairs; j++) {
     const a = uint(), b = uint();
     check(a < count && b < count && a !== b);
@@ -2393,23 +2446,25 @@ $('#shareBtn').onclick = async () => {
   discardFreshIfBlank();
   const count = Object.keys(space.nodes).length;
   if (!count) return;
-  let link;
+  let link = '', linkError;
   try { link = await SpaceCodec.toLink(space, shareBase()); }
-  catch (e) { toast('Could not make a link: ' + e.message); return; }
+  catch (e) { linkError = e instanceof LinkSizeError ? e.message : 'Could not make a link. Download the file instead.'; }
   $('#shareTitle').textContent = `Share “${space.name || 'Untitled space'}”`;
   const settings = shareSettings(space);
   $('#shareSettings').textContent = `Included in both · ${settings.theme === 'dark' ? 'Dark' : 'Light'} mode · Auto tidy ${settings.autoTidy ? 'on' : 'off'}`;
   const input = $('#shareLink'), meta = $('#shareMeta'), long = link.length > 8000;
   input.value = link;
+  input.disabled = $('#copyLinkBtn').disabled = !link;
   meta.textContent = `${count} note${count === 1 ? '' : 's'} · ${link.length.toLocaleString()} characters` +
     (long ? ' — some chat and email apps cut off very long links. If it won’t open for someone, send it as a file instead.' : '');
-  meta.classList.toggle('warn', long);
+  if (!link) meta.textContent = linkError;
+  meta.classList.toggle('warn', long || !link);
   $('#copyLinkBtn').textContent = 'Copy link';
   $('#downloadBtn').textContent = 'Download file';
   $('#downloadBtn').title = 'Save as “' + SpaceCodec.toFile(space).name + '”';
   shareBackdrop.classList.add('open');
-  input.focus();
-  input.select();
+  if (link) { input.focus(); input.select(); }
+  else $('#downloadBtn').focus();
 };
 $('#copyLinkBtn').onclick = async () => {
   const input = $('#shareLink');
@@ -2429,7 +2484,10 @@ $('#downloadBtn').onclick = () => {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
   $('#downloadBtn').textContent = 'Downloaded';
 };
-function closeShare() { shareBackdrop.classList.remove('open'); }
+function closeShare() {
+  shareBackdrop.classList.remove('open');
+  $('#shareLink').value = '';
+}
 $('#shareClose').onclick = closeShare;
 shareBackdrop.addEventListener('pointerdown', e => { if (e.target === shareBackdrop) closeShare(); });
 
@@ -2462,17 +2520,22 @@ async function openSharedLink(url) {
   return true;
 }
 async function openSharedFile(file) {
-  let obj = null;
-  try { obj = JSON.parse(await file.text()); } catch (e) { /* reported below */ }
-  if (obj && obj.format === BACKUP_FORMAT) { restoreBackup(obj); return; }
   let shared;
-  try { shared = await SpaceCodec.fromFile(file); }
+  try {
+    const obj = await SpaceCodec.readFile(file);
+    if (obj && obj.format === BACKUP_FORMAT) { restoreBackup(obj); return; }
+    shared = SpaceCodec.importSpace(obj);
+  }
   catch (e) { toast(`Could not open “${file.name}”: ${e.message}`); return; }
   clearShareHash();
   showShared(shared, 'file');
 }
 const fileInput = $('#fileInput');
-fileInput.addEventListener('change', () => { if (fileInput.files[0]) openSharedFile(fileInput.files[0]); });
+fileInput.addEventListener('change', () => {
+  const file = fileInput.files[0];
+  fileInput.value = '';
+  if (file) openSharedFile(file);
+});
 
 // Drop a file anywhere on the page to open it.
 let dragDepth = 0;

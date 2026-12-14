@@ -31,6 +31,11 @@ repository. Its project card has a copy of Arbor's tree. Its own favicon is inde
 
 ## Verification
 
+**After changing either inline script**, refresh its SHA-256 fingerprint in the
+Content Security Policy near the top of `index.html`. Follow **Script policy** in
+[NOTES.md](NOTES.md). Check the browser console on load. A stale hash prevents that
+script from running even if the syntax is valid. Preserve the restrictive policy.
+
 From the repository root, parse both inline scripts with Node without running them.
 
 ```sh
@@ -59,6 +64,9 @@ reverts, documentation edits and investigations that lead to a decision.
    credentials and full shared-space links out of these public files.
 
 ## Delivery
+
+- GitHub requires a pull request for `main` with zero required approvals. Force pushes
+  and deletion are blocked. Use GitHub's PR merge operation and verify the result.
 
 - Start from current `main`, preserve unrelated work, and keep the branch and pull
   request focused. Exclude local profiles, screenshots and scratch scripts.
