@@ -74,8 +74,13 @@ purpose (the owner asked for no arrows or curves).
   - Spaces not already present are added.
   - Unchanged ones are skipped.
   - A changed one comes back as "<name> (from backup)".
-- **Reminder:** without automatic backup, a toast with a backup button appears after 7 days
-  without one, if there are notes.
+- Each time the backup folder is written, a small "✓ Backed up to "<folder>"" note flashes
+  above the bottom bars (`#savedPill`, `flashSaved`).
+- **Prompt on open:** where folders are possible and none is chosen, **every time the app
+  opens** (not over a shared link) a toast offers **Choose folder**. The owner asked for every
+  open, not once.
+- **Reminder elsewhere:** in browsers without folder access, a toast offering a download
+  appears after 7 days without a backup, if there are notes.
 
 **Other**
 - **Undo/redo:** Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z.

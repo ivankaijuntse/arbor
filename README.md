@@ -65,7 +65,9 @@ Notes are saved in your browser's local storage on this device only.
 - They don't sync between devices or browsers.
 - **Automatic backup** (Chrome or Edge on a computer): in the spaces menu, choose
   **Back up automatically…** and pick a folder. A folder inside OneDrive or Google Drive also
-  syncs it to the cloud. Arbor then saves every space there a few seconds after each change.
+  syncs it to the cloud. Arbor then saves every space there a few seconds after each change,
+  and a small "Backed up" note shows each time. Until you choose a folder, Arbor asks every time
+  it opens.
 - **Any browser:** **Download all spaces** in the spaces menu saves one backup file. If you
   haven't backed up for a week, Arbor reminds you.
 - **Restoring:** open a backup file with **Open a file…**, or drop it onto Arbor. Spaces that

@@ -199,6 +199,13 @@
   #toast { position: fixed; left: 50%; top: 18px; transform: translate(-50%, -10px); opacity: 0; z-index: 30; padding: 9px 16px; font-size: 13.5px; transition: opacity .2s, transform .2s; pointer-events: none; }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
   #toast.show.has-action { pointer-events: auto; }
+  /* A quiet "Backed up" note at the bottom each time the backup folder is written */
+  #savedPill {
+    position: fixed; left: 50%; bottom: 66px; transform: translate(-50%, 6px); z-index: 7; pointer-events: none;   /* above the bottom bars */
+    padding: 5px 12px; font-size: 12.5px; color: var(--ink-soft); opacity: 0; transition: opacity .25s, transform .25s; white-space: nowrap;
+  }
+  #savedPill.show { opacity: 1; transform: translate(-50%, 0); }
+  #savedPill b { color: var(--accent); font-weight: 600; margin-right: 4px; }
   #toast button { margin-left: 12px; border: 1px solid var(--rule); background: var(--bubble); color: var(--ink); font: inherit; padding: 3px 10px; border-radius: 6px; cursor: pointer; }
 
   /* ---------- Sharing ---------- */
@@ -398,6 +405,7 @@
 
 <div id="menu" class="card" role="menu"></div>
 <div id="toast" class="card" role="status"></div>
+<div id="savedPill" class="card" aria-hidden="true"></div>
 
 <script>
 (() => {
@@ -2268,6 +2276,15 @@ function scheduleBackup() {
   clearTimeout(backupTimer);
   backupTimer = setTimeout(runBackup, 3000);
 }
+let savedTimer = null;
+function flashSaved() {
+  const p = $('#savedPill');
+  p.innerHTML = '<b>✓</b>';
+  p.append(`Backed up to “${store.backup.folder}”`);
+  p.classList.add('show');
+  clearTimeout(savedTimer);
+  savedTimer = setTimeout(() => p.classList.remove('show'), 1800);
+}
 function pauseBackup() {
   backupState = 'paused';
   toast(`Backups to “${store.backup.folder}” are paused until you allow the folder again.`, { label: 'Resume', run: resumeBackup });
@@ -2292,7 +2309,7 @@ async function runBackup() {
       wrote = true;
     }
     for (const id of Object.keys(files)) if (!store.spaces[id]) delete files[id];   // deleted spaces keep their last file
-    if (wrote) { store.backup.last = Date.now(); saveNow(); }
+    if (wrote) { store.backup.last = Date.now(); saveNow(); flashSaved(); }
   } catch (e) {
     if (e.name === 'NotAllowedError' || e.name === 'SecurityError') pauseBackup();
     else if (e.name === 'NotFoundError') { backupState = 'error'; toast(`The backup folder “${store.backup.folder}” is gone. Choose another in the spaces menu.`); }
@@ -2313,7 +2330,7 @@ async function chooseBackupFolder() {
   dbSet('backupDir', dir).catch(() => toast('This browser could not remember the folder; you may need to choose it again next time.'));
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   await runBackup();
-  if (backupState === 'on') toast(`Backing up to “${dir.name}”. Each space is saved there a few seconds after you change it.`);
+  if (backupState === 'on') toast(`Backing up to “${dir.name}”. Each space is saved there a few seconds after you change it; a note at the bottom shows each backup.`);
 }
 async function resumeBackup() {
   if (!backupDir) return chooseBackupFolder();
@@ -2395,14 +2412,20 @@ async function initBackup() {
     }
     store.backup.folder = null;   // the browser forgot the folder
   }
-  // No automatic backup: remind once a week if there is something to lose.
+  if (location.hash.startsWith(SpaceCodec.LINK_PREFIX)) return;   // not over a shared link
+  // No backup folder yet: ask every time the app opens, where folders are possible.
+  if (canPickFolder) {
+    toast('Your notes live only in this browser. Choose a folder and Arbor will back them up there automatically.',
+      { label: 'Choose folder', run: chooseBackupFolder });
+    return;
+  }
+  // Elsewhere: remind once a week to download a backup, if there is something to lose.
   const quiet = Date.now() - Math.max(store.backup.last || 0, store.backup.since || 0);
   const notes = store.order.reduce((k, id) => k + Object.keys(store.spaces[id].nodes).length, 0);
-  if (quiet > 7 * 864e5 && notes > 0 && !location.hash.startsWith(SpaceCodec.LINK_PREFIX)) {   // not over a shared link
+  if (quiet > 7 * 864e5 && notes > 0) {
     store.backup.since = Date.now();   // once a week at most
     saveNow();
-    toast('Your notes live only in this browser and haven’t been backed up for a week.',
-      canPickFolder ? { label: 'Back up automatically', run: chooseBackupFolder } : { label: 'Download backup', run: downloadAllSpaces });
+    toast('Your notes live only in this browser and haven’t been backed up for a week.', { label: 'Download backup', run: downloadAllSpaces });
   }
 }
 
