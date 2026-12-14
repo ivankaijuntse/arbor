@@ -1,0 +1,1229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arbor — a tree of thought</title>
+<style>
+  :root {
+    --paper: #f5f0e6;
+    --paper-2: #ece4d4;
+    --ink: #2b2621;
+    --ink-soft: #776d61;
+    --line: #9a8e7e;
+    --bubble: #fffdf8;
+    --accent: #9c3d22;
+    --accent-soft: rgba(156, 61, 34, .16);
+    --root: #2f5a43;
+    --root-fill: #f2f6ef;
+    --rule: #ddd3c1;
+    --danger: #a3261b;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --shadow: 0 1px 2px rgba(60, 40, 20, .08), 0 6px 24px rgba(60, 40, 20, .10);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink); font-family: var(--sans); }
+  button { font: inherit; color: inherit; }
+
+  /* ---------- Canvas ---------- */
+  #canvas {
+    position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+    cursor: crosshair; touch-action: none; user-select: none;
+    background-image: radial-gradient(circle, #d3c8b3 1px, transparent 1.3px);
+  }
+  #canvas.panning { cursor: grabbing; }
+  .node { cursor: pointer; }
+  .node.dragging { cursor: grabbing; }
+  .node .halo { fill: none; stroke: none; }
+  .node .body {
+    fill: var(--bubble); stroke: var(--ink); stroke-width: 1.4;
+    filter: drop-shadow(0 1px 1.5px rgba(60, 40, 20, .18));
+    transition: stroke .15s, fill .15s;
+  }
+  .node:hover .body { stroke: var(--accent); }
+  .node.root .body { fill: var(--root-fill); stroke: var(--root); stroke-width: 2.6; }
+  .node.floating .body { stroke-dasharray: 5 4; stroke: var(--ink-soft); }
+  .node.selected .halo { fill: var(--accent-soft); }
+  .node.selected .body { stroke: var(--accent); stroke-width: 2.6; stroke-dasharray: none; }
+  .node.drop-ok .body { stroke: var(--accent); stroke-width: 3; fill: #fbeee8; }
+  .node.drop-bad .body { stroke: var(--danger); stroke-width: 3; stroke-dasharray: 3 3; }
+  .node text { font-family: var(--serif); font-size: 15px; fill: var(--ink); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+  .node text.untitled { fill: var(--ink-soft); font-style: italic; }
+  .node .has-text { fill: var(--ink-soft); pointer-events: none; }
+  .edge line.vis { stroke: var(--line); stroke-width: 1.6; stroke-linecap: round; }
+  .edge line.hit { stroke: transparent; stroke-width: 14; cursor: context-menu; }
+  .edge:hover line.vis { stroke: var(--accent); stroke-width: 2.2; }
+  #temp line { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 5; }
+
+  /* ---------- Chrome ---------- */
+  .card { background: rgba(255, 253, 248, .94); border: 1px solid var(--rule); border-radius: 12px; box-shadow: var(--shadow); backdrop-filter: blur(6px); }
+  #topbar { position: fixed; top: 14px; left: 14px; display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 14px; z-index: 5; }
+  .brand { font-family: var(--serif); font-size: 19px; letter-spacing: .02em; margin-right: 8px; display: flex; align-items: center; gap: 7px; }
+  .brand svg { width: 18px; height: 18px; }
+  .divider { width: 1px; height: 22px; background: var(--rule); margin: 0 4px; }
+  #spaceName {
+    font: 15px var(--serif); border: 1px solid transparent; background: transparent; padding: 5px 8px; border-radius: 7px;
+    width: 220px; color: var(--ink);
+  }
+  #spaceName:hover { border-color: var(--rule); }
+  #spaceName:focus { outline: none; border-color: var(--accent); background: #fff; }
+  .btn { border: 1px solid transparent; background: transparent; padding: 6px 10px; border-radius: 8px; cursor: pointer; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .btn:hover:not(:disabled) { background: var(--paper-2); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.icon { padding: 6px 8px; min-width: 32px; justify-content: center; }
+  .btn.danger { color: var(--danger); }
+  .btn.solid { background: var(--ink); color: var(--paper); }
+  .btn.solid:hover { background: #000; }
+  .btn svg { width: 15px; height: 15px; }
+
+  #viewbar { position: fixed; right: 14px; bottom: 14px; display: flex; align-items: center; gap: 2px; padding: 4px; z-index: 5; transition: right .25s ease; }
+  body.panel-open #viewbar { right: 414px; }
+  #zoomLabel { font-size: 12px; color: var(--ink-soft); min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+
+  #help { position: fixed; left: 14px; bottom: 14px; padding: 12px 14px; font-size: 12.5px; line-height: 1.7; color: var(--ink-soft); z-index: 5; max-width: 330px; }
+  #help b { color: var(--ink); font-weight: 600; }
+  #help .close { position: absolute; top: 6px; right: 6px; }
+  #helpToggle { position: fixed; left: 14px; bottom: 14px; z-index: 5; display: none; }
+  kbd { font: 11px var(--sans); background: var(--paper-2); border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; color: var(--ink); }
+
+  #empty { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 1; }
+  #empty .inner { text-align: center; color: var(--ink-soft); }
+  #empty h2 { font: 400 26px var(--serif); color: var(--ink); margin: 0 0 6px; }
+  #empty p { margin: 0 0 14px; }
+  #empty .btn { pointer-events: auto; border: 1px solid var(--rule); background: var(--bubble); }
+
+  /* ---------- Note panel ---------- */
+  #panel {
+    position: fixed; top: 14px; right: 14px; bottom: 14px; width: 386px; z-index: 6;
+    display: flex; flex-direction: column; transform: translateX(calc(100% + 30px)); transition: transform .25s ease;
+  }
+  body.panel-open #panel { transform: none; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 10px 0 18px; }
+  .eyebrow { font-size: 11px; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-soft); }
+  .lineage { padding: 6px 18px 0; font-size: 12.5px; color: var(--ink-soft); line-height: 1.6; }
+  .lineage a { color: var(--ink-soft); text-decoration: none; border-bottom: 1px dotted var(--line); cursor: pointer; }
+  .lineage a:hover { color: var(--accent); border-color: var(--accent); }
+  .lineage .sep { margin: 0 5px; opacity: .6; }
+  .lineage .note { font-style: italic; }
+  #noteTitle {
+    margin: 8px 12px 0; padding: 6px; border: 1px solid transparent; border-radius: 8px; background: transparent;
+    font: 400 24px/1.25 var(--serif); color: var(--ink); resize: none; overflow: hidden;
+  }
+  #noteTitle:hover { border-color: var(--rule); }
+  #noteTitle:focus { outline: none; border-color: var(--rule); background: #fff; }
+  #noteText {
+    flex: 1; margin: 8px 12px; padding: 10px 8px; border: 1px solid var(--rule); border-radius: 8px; background: #fff;
+    font: 16px/1.6 var(--serif); color: var(--ink); resize: none; min-height: 120px;
+  }
+  #noteText:focus { outline: none; border-color: var(--accent); }
+  .branches { padding: 0 18px; max-height: 26%; overflow: auto; }
+  .branches ul { list-style: none; margin: 6px 0 0; padding: 0; }
+  .branches li { font: 14.5px var(--serif); padding: 4px 0; border-bottom: 1px solid var(--paper-2); cursor: pointer; display: flex; gap: 8px; }
+  .branches li::before { content: "↳"; color: var(--line); }
+  .branches li:hover { color: var(--accent); }
+  .branches li.untitled { font-style: italic; color: var(--ink-soft); }
+  .panel-foot { display: flex; gap: 4px; padding: 10px 12px 12px; border-top: 1px solid var(--paper-2); margin-top: 10px; align-items: center; }
+  .panel-foot .spacer { flex: 1; }
+  .meta { font-size: 11.5px; color: var(--ink-soft); padding: 0 18px; }
+
+  /* ---------- Menu & toast ---------- */
+  #menu { position: fixed; z-index: 20; min-width: 200px; padding: 5px; display: none; }
+  #menu.open { display: block; }
+  #menu button { display: flex; width: 100%; text-align: left; padding: 7px 10px; border: 0; background: none; border-radius: 7px; font-size: 13.5px; cursor: pointer; gap: 10px; justify-content: space-between; }
+  #menu button:hover:not(:disabled) { background: var(--paper-2); }
+  #menu button:disabled { opacity: .4; cursor: default; }
+  #menu button.danger { color: var(--danger); }
+  #menu button.current { font-weight: 600; }
+  #menu .hint { color: var(--ink-soft); font-size: 12px; }
+  #menu hr { border: 0; border-top: 1px solid var(--paper-2); margin: 4px 2px; }
+  #menu .label { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-soft); padding: 6px 10px 3px; }
+  #toast { position: fixed; left: 50%; top: 18px; transform: translate(-50%, -10px); opacity: 0; z-index: 30; padding: 9px 16px; font-size: 13.5px; transition: opacity .2s, transform .2s; pointer-events: none; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 760px) {
+    #panel { left: 10px; right: 10px; width: auto; top: auto; height: 62%; }
+    body.panel-open #viewbar { right: 14px; }
+    #spaceName { width: 130px; }
+    #help { display: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<svg id="canvas" xmlns="http://www.w3.org/2000/svg">
+  <g id="world">
+    <g id="edges"></g>
+    <g id="temp"></g>
+    <g id="nodes"></g>
+  </g>
+</svg>
+
+<div id="empty">
+  <div class="inner">
+    <h2>Every inquiry begins with one question.</h2>
+    <p>Click anywhere to plant the first note.</p>
+    <button class="btn" id="loadExample">or start from an example</button>
+  </div>
+</div>
+
+<div id="topbar" class="card">
+  <div class="brand">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="19" r="2.6"/><circle cx="5" cy="6" r="2.2"/><circle cx="12" cy="4.5" r="2.2"/><circle cx="19" cy="6" r="2.2"/><path d="M12 16.4V6.7M10.4 17 6.4 7.8M13.6 17l4-9.2"/></svg>
+    Arbor
+  </div>
+  <div class="divider"></div>
+  <input id="spaceName" spellcheck="false" title="Rename this space" aria-label="Space name">
+  <button class="btn icon" id="spacesBtn" title="Switch or manage spaces" aria-label="Spaces">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+  </button>
+  <div class="divider"></div>
+  <button class="btn" id="shareBtn" disabled title="Sharing a space by link or file is coming soon">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13"/></svg>
+    Share
+  </button>
+</div>
+
+<div id="viewbar" class="card">
+  <button class="btn icon" id="undoBtn" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+  <button class="btn icon" id="redoBtn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+  <div class="divider"></div>
+  <button class="btn icon" id="zoomOut" title="Zoom out" aria-label="Zoom out">−</button>
+  <span id="zoomLabel">100%</span>
+  <button class="btn icon" id="zoomIn" title="Zoom in" aria-label="Zoom in">+</button>
+  <button class="btn" id="fitBtn" title="Fit everything in view (F)">Fit</button>
+</div>
+
+<div id="help" class="card">
+  <button class="btn icon close" id="helpClose" aria-label="Hide help">×</button>
+  <b>Click</b> empty space — new note<br>
+  <b>Click</b> a bubble — open its text<br>
+  <b>Right-drag</b> from one bubble to another — connect parent → child <span style="opacity:.75">(or <kbd>Alt</kbd>+drag)</span><br>
+  <b>Right-click</b> a bubble or line — more actions<br>
+  <b>Drag</b> a bubble — move its tree · <b>Drag</b> space — pan · <b>Scroll</b> — zoom
+</div>
+<button class="btn card" id="helpToggle" title="Show controls">? Controls</button>
+
+<aside id="panel" class="card" aria-label="Note">
+  <div class="panel-head">
+    <span class="eyebrow" id="noteKind">Note</span>
+    <button class="btn icon" id="panelClose" title="Close (Esc)" aria-label="Close">×</button>
+  </div>
+  <div class="lineage" id="lineage"></div>
+  <textarea id="noteTitle" rows="1" placeholder="Untitled" spellcheck="true" aria-label="Title"></textarea>
+  <textarea id="noteText" placeholder="Develop the thought…" aria-label="Text"></textarea>
+  <div class="branches" id="branches"></div>
+  <div class="panel-foot">
+    <button class="btn" id="addBranch" title="Create a new note stemming from this one">＋ Branch</button>
+    <button class="btn" id="detachBtn" title="Cut this note (and its branches) from its parent">Detach</button>
+    <span class="spacer"></span>
+    <button class="btn danger" id="deleteBtn" title="Delete this note (Del). Its branches move up to its parent.">Delete</button>
+  </div>
+  <div class="meta" id="meta" style="padding-bottom:12px"></div>
+</aside>
+
+<div id="menu" class="card" role="menu"></div>
+<div id="toast" class="card" role="status"></div>
+
+<script>
+(() => {
+'use strict';
+
+/* =====================================================================
+   Data model
+   A "space" is the self-contained unit that will later be shared
+   (by link or as a file). Everything a reader needs lives inside it.
+
+   space = {
+     id, name, created, updated,
+     rootId,                       // the starting note
+     nodes: { [id]: { id, title, text, parent, children: [id...], x, y, created } }
+   }
+   For parentless notes, x/y is where the tree is anchored; for every
+   other note x/y is just its last laid-out position.
+   ===================================================================== */
+
+const uid = () => (crypto.randomUUID ? crypto.randomUUID()
+  : 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+
+const SpaceCodec = {
+  FORMAT: 'arbor-space',
+  VERSION: 1,
+  /** Space -> portable plain object (what a file or link will carry). */
+  encode(space) {
+    return { format: this.FORMAT, version: this.VERSION, space: JSON.parse(JSON.stringify(space)) };
+  },
+  /** Portable object -> validated space. */
+  decode(obj) {
+    if (!obj || obj.format !== this.FORMAT) throw new Error('This is not an Arbor space.');
+    if (obj.version > this.VERSION) throw new Error('This space was made with a newer version of Arbor.');
+    return normalizeSpace(obj.space);
+  },
+  // Not implemented yet — reserved for sharing:
+  //   toLink(space) / fromLink(url)   e.g. compressed JSON in the URL hash, or a server id
+  //   toFile(space) / fromFile(file)  e.g. a downloadable .arbor.json
+};
+
+function normalizeSpace(s) {
+  s = s || {};
+  const out = {
+    id: s.id || uid(), name: String(s.name || 'Untitled space'),
+    created: s.created || Date.now(), updated: s.updated || Date.now(),
+    rootId: s.rootId || null, nodes: {},
+  };
+  for (const [id, n] of Object.entries(s.nodes || {})) {
+    out.nodes[id] = {
+      id, title: String(n.title || ''), text: String(n.text || ''),
+      parent: n.parent || null, children: Array.isArray(n.children) ? n.children.slice() : [],
+      x: Number(n.x) || 0, y: Number(n.y) || 0, created: n.created || Date.now(),
+    };
+  }
+  const N = out.nodes;
+  for (const n of Object.values(N)) {
+    if (n.parent && !N[n.parent]) n.parent = null;
+    n.children = [...new Set(n.children)].filter(c => N[c] && N[c].parent === n.id);
+  }
+  for (const n of Object.values(N)) {
+    if (n.parent && !N[n.parent].children.includes(n.id)) N[n.parent].children.push(n.id);
+  }
+  // Break any cycles defensively.
+  for (const n of Object.values(N)) {
+    const seen = new Set([n.id]);
+    let p = n.parent;
+    while (p) {
+      if (seen.has(p)) {
+        const par = N[n.parent];
+        par.children = par.children.filter(c => c !== n.id);
+        n.parent = null;
+        break;
+      }
+      seen.add(p);
+      p = N[p].parent;
+    }
+  }
+  if (!N[out.rootId]) out.rootId = Object.keys(N)[0] || null;
+  return out;
+}
+
+function newSpace(name) {
+  return { id: uid(), name, created: Date.now(), updated: Date.now(), rootId: null, nodes: {} };
+}
+
+/* ---------- Local persistence ---------- */
+const STORE_KEY = 'arbor.store.v1';
+let store;
+function loadStore() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORE_KEY));
+    if (raw && raw.spaces) {
+      const spaces = {};
+      for (const s of Object.values(raw.spaces)) { const ns = normalizeSpace(s); spaces[ns.id] = ns; }
+      const order = (raw.order || []).filter(id => spaces[id]);
+      for (const id of Object.keys(spaces)) if (!order.includes(id)) order.push(id);
+      if (order.length) {
+        return { spaces, order, currentId: spaces[raw.currentId] ? raw.currentId : order[0], views: raw.views || {}, helpHidden: !!raw.helpHidden };
+      }
+    }
+  } catch (e) { console.warn('Could not read saved spaces', e); }
+  const s = newSpace('First inquiry');
+  return { spaces: { [s.id]: s }, order: [s.id], currentId: s.id, views: {}, helpHidden: false };
+}
+let saveTimer = null;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 250);
+}
+function saveNow() {
+  clearTimeout(saveTimer);
+  store.views[space.id] = { x: view.x, y: view.y, k: view.k };
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); }
+  catch (e) {
+    if (!saveNow.warned) toast('Could not save — browser storage is full or blocked here.');
+    saveNow.warned = true;
+  }
+}
+
+/* =====================================================================
+   State
+   ===================================================================== */
+const $ = s => document.querySelector(s);
+const svg = $('#canvas'), world = $('#world'), edgesG = $('#edges'), nodesG = $('#nodes'), tempG = $('#temp');
+const SVGNS = 'http://www.w3.org/2000/svg';
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+store = loadStore();
+let space = store.spaces[store.currentId];
+const view = { x: innerWidth / 2, y: innerHeight / 2, k: 1 };
+let selectedId = null;
+let freshId = null;            // a just-created note; removed if left blank
+let targets = new Map();       // id -> laid-out position {x, y}
+const disp = new Map();        // id -> displayed (animated) position
+const els = new Map();         // id -> node DOM refs
+const edgeEls = new Map();     // child id -> edge DOM refs
+let undoStack = [], redoStack = [];
+
+/* =====================================================================
+   Tree helpers
+   ===================================================================== */
+const N = id => space.nodes[id];
+function topAncestor(id) { let n = N(id); while (n.parent) n = N(n.parent); return n.id; }
+function isAncestor(a, b) { // is a an ancestor of b (or b itself)?
+  for (let n = N(b); n; n = n.parent ? N(n.parent) : null) if (n.id === a) return true;
+  return false;
+}
+function mainRootId() { return space.rootId && N(space.rootId) ? topAncestor(space.rootId) : null; }
+function subtreeIds(id) { const out = [id]; for (let i = 0; i < out.length; i++) out.push(...N(out[i]).children); return out; }
+
+/* =====================================================================
+   Bubble measuring
+   ===================================================================== */
+const mctx = document.createElement('canvas').getContext('2d');
+const FONT_FAMILY = getComputedStyle(document.documentElement).getPropertyValue('--serif');
+const LINE_H = 18, MAX_W = 118, MAX_LINES = 3;
+const metricCache = new Map();
+function metrics(title) {
+  const raw = (title || '').trim();
+  const key = raw;
+  if (metricCache.has(key)) return metricCache.get(key);
+  const t = raw || 'Untitled';
+  mctx.font = (raw ? '' : 'italic ') + '15px ' + FONT_FAMILY;
+  const w = s => mctx.measureText(s).width;
+  let lines = [], cur = '';
+  for (const word of t.split(/\s+/)) {
+    const test = cur ? cur + ' ' + word : word;
+    if (w(test) <= MAX_W) { cur = test; continue; }
+    if (cur) lines.push(cur);
+    cur = word;
+    while (w(cur) > MAX_W) {
+      let i = cur.length;
+      while (i > 1 && w(cur.slice(0, i)) > MAX_W) i--;
+      lines.push(cur.slice(0, i)); cur = cur.slice(i);
+    }
+  }
+  if (cur) lines.push(cur);
+  if (lines.length > MAX_LINES) {
+    lines = lines.slice(0, MAX_LINES);
+    let last = lines[MAX_LINES - 1];
+    while (last.length && w(last + '…') > MAX_W) last = last.slice(0, -1);
+    lines[MAX_LINES - 1] = last.trimEnd() + '…';
+  }
+  const width = Math.max(...lines.map(w));
+  const height = lines.length * LINE_H;
+  const r = Math.max(32, Math.ceil(Math.hypot(width / 2, height / 2)) + 12);
+  const m = { lines, r, untitled: !raw };
+  if (metricCache.size > 2000) metricCache.clear();
+  metricCache.set(key, m);
+  return m;
+}
+const radius = id => metrics(N(id).title).r;
+
+/* =====================================================================
+   Layout: children fan out away from their parent, equally spaced in
+   angle. The root's children spread around the full circle. Each
+   sibling group shares one branch length, the shortest at which no
+   bubbles in the group's subtrees overlap.
+   ===================================================================== */
+const GAP = 16, MIN_EDGE = 44;
+const FAN_ARC = 150 * Math.PI / 180;    // widest fan for a non-root note
+const MAX_STEP = 50 * Math.PI / 180;    // widest angle between two siblings
+
+function layoutSubtree(id, isRoot) {
+  const r = radius(id);
+  const kids = N(id).children;
+  if (!kids.length) return { pts: [{ id, x: 0, y: 0, r }], ext: r };
+  const m = kids.length;
+  const step = isRoot ? 2 * Math.PI / m : (m > 1 ? Math.min(MAX_STEP, FAN_ARC / (m - 1)) : 0);
+  const angles = kids.map((_, i) => isRoot ? -Math.PI / 2 + i * step : (i - (m - 1) / 2) * step);
+
+  const subs = kids.map((k, i) => {
+    const s = layoutSubtree(k, false);
+    const c = Math.cos(angles[i]), sn = Math.sin(angles[i]);
+    return {
+      pts: s.pts.map(p => ({ id: p.id, x: p.x * c - p.y * sn, y: p.x * sn + p.y * c, r: p.r })),
+      ext: s.ext, ux: c, uy: sn,
+    };
+  });
+
+  // Each child gets its own branch length: the shortest that keeps its
+  // subtree clear of the parent and of siblings already placed. Small
+  // subtrees are placed first so they sit close; big ones reach past them.
+  const placed = [];
+  const collides = (A, d) => {
+    const ax = d * A.ux, ay = d * A.uy;
+    if (Math.hypot(ax, ay) < A.ext + r + GAP) {
+      for (const p of A.pts) if (Math.hypot(p.x + ax, p.y + ay) < p.r + r + GAP) return true;
+    }
+    for (const B of placed) {
+      if (Math.hypot(ax - B.ox, ay - B.oy) >= A.ext + B.ext + GAP) continue;
+      for (const p of A.pts) {
+        const px = p.x + ax - B.ox, py = p.y + ay - B.oy;
+        if (Math.hypot(px, py) >= p.r + B.ext + GAP) continue;
+        for (const q of B.pts) {
+          if (Math.hypot(px - q.x, py - q.y) < p.r + q.r + GAP) return true;
+        }
+      }
+    }
+    return false;
+  };
+  const order = subs.map((s, i) => i).sort((a, b) => subs[a].ext - subs[b].ext || a - b);
+  for (const i of order) {
+    const A = subs[i];
+    let lo = r + A.pts[0].r + MIN_EDGE, d = lo;
+    if (collides(A, lo)) {
+      let hi = lo * 1.4 + 30;
+      while (collides(A, hi) && hi < 1e6) { lo = hi; hi *= 1.5; }
+      for (let k = 0; k < 14 && hi - lo > 2; k++) {
+        const mid = (lo + hi) / 2;
+        if (collides(A, mid)) lo = mid; else hi = mid;
+      }
+      d = hi;
+    }
+    A.ox = d * A.ux; A.oy = d * A.uy;
+    placed.push(A);
+  }
+
+  const pts = [{ id, x: 0, y: 0, r }];
+  let ext = r;
+  for (const s of subs) {
+    const ox = s.ox, oy = s.oy;
+    for (const p of s.pts) {
+      const q = { id: p.id, x: p.x + ox, y: p.y + oy, r: p.r };
+      pts.push(q);
+      ext = Math.max(ext, Math.hypot(q.x, q.y) + q.r);
+    }
+  }
+  return { pts, ext };
+}
+
+function computeLayout() {
+  targets = new Map();
+  for (const n of Object.values(space.nodes)) {
+    if (n.parent) continue;
+    for (const p of layoutSubtree(n.id, true).pts) targets.set(p.id, { x: n.x + p.x, y: n.y + p.y });
+  }
+  for (const [id, t] of targets) {
+    const n = N(id);
+    if (n.parent) { n.x = t.x; n.y = t.y; }
+    if (!disp.has(id)) disp.set(id, { x: t.x, y: t.y });
+  }
+  requestFrame();
+}
+
+/* =====================================================================
+   Rendering
+   ===================================================================== */
+let rafPending = false;
+function requestFrame() { if (!rafPending) { rafPending = true; requestAnimationFrame(frame); } }
+function frame() {
+  rafPending = false;
+  let moving = false;
+  for (const [id, t] of targets) {
+    const d = disp.get(id);
+    if (!d) continue;
+    const dx = t.x - d.x, dy = t.y - d.y;
+    if (reduceMotion || (Math.abs(dx) < 0.4 && Math.abs(dy) < 0.4)) { d.x = t.x; d.y = t.y; }
+    else { d.x += dx * 0.2; d.y += dy * 0.2; moving = true; }
+  }
+  draw();
+  if (moving) requestFrame();
+}
+
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+function syncDom() {
+  for (const [id, e] of els) if (!N(id)) { e.g.remove(); els.delete(id); }
+  for (const [id, e] of edgeEls) if (!N(id) || !N(id).parent) { e.g.remove(); edgeEls.delete(id); }
+  const main = mainRootId();
+  for (const n of Object.values(space.nodes)) {
+    let e = els.get(n.id);
+    if (!e) {
+      const g = el('g', { class: 'node', 'data-id': n.id }, nodesG);
+      e = { g, halo: el('circle', { class: 'halo' }, g), body: el('circle', { class: 'body' }, g),
+            text: el('text', {}, g), dot: el('circle', { class: 'has-text', r: 2.6 }, g), key: null };
+      els.set(n.id, e);
+    }
+    const m = metrics(n.title);
+    if (e.key !== n.title) {
+      e.key = n.title;
+      e.text.textContent = '';
+      e.text.setAttribute('class', m.untitled ? 'untitled' : '');
+      m.lines.forEach((line, i) => {
+        const ts = el('tspan', { x: 0, y: (i - (m.lines.length - 1) / 2) * LINE_H }, e.text);
+        ts.textContent = line;
+      });
+      e.body.setAttribute('r', m.r);
+      e.halo.setAttribute('r', m.r + 7);
+      e.dot.setAttribute('cy', m.r - 9);
+    }
+    e.dot.style.display = n.text.trim() ? '' : 'none';
+    const top = topAncestor(n.id);
+    e.g.classList.toggle('root', n.id === main);
+    e.g.classList.toggle('floating', top !== main);
+    e.g.classList.toggle('selected', n.id === selectedId);
+
+    if (n.parent && !edgeEls.has(n.id)) {
+      const g = el('g', { class: 'edge', 'data-id': n.id }, edgesG);
+      edgeEls.set(n.id, { g, vis: el('line', { class: 'vis' }, g), hit: el('line', { class: 'hit' }, g) });
+    }
+  }
+  $('#empty').style.display = Object.keys(space.nodes).length ? 'none' : '';
+  updateUndoButtons();
+}
+
+function draw() {
+  world.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`);
+  let g = 24 * view.k;
+  while (g < 14) g *= 4;
+  svg.style.backgroundSize = `${g}px ${g}px`;
+  svg.style.backgroundPosition = `${view.x}px ${view.y}px`;
+  $('#zoomLabel').textContent = Math.round(view.k * 100) + '%';
+  for (const [id, e] of els) {
+    const d = disp.get(id);
+    if (d) e.g.setAttribute('transform', `translate(${d.x},${d.y})`);
+  }
+  for (const [id, e] of edgeEls) {
+    const n = N(id);
+    if (!n || !n.parent) continue;
+    const a = disp.get(n.parent), b = disp.get(id);
+    if (!a || !b) continue;
+    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
+    const ra = radius(n.parent), rb = radius(id);
+    const vis = len > ra + rb;
+    const x1 = a.x + dx / len * ra, y1 = a.y + dy / len * ra;
+    const x2 = b.x - dx / len * rb, y2 = b.y - dy / len * rb;
+    for (const line of [e.vis, e.hit]) {
+      line.setAttribute('x1', x1); line.setAttribute('y1', y1);
+      line.setAttribute('x2', x2); line.setAttribute('y2', y2);
+    }
+    e.g.style.display = vis ? '' : 'none';
+  }
+}
+
+/* =====================================================================
+   Mutations
+   ===================================================================== */
+function snapshot() { return JSON.stringify(space); }
+function checkpoint() {
+  const s = snapshot();
+  if (undoStack[undoStack.length - 1] !== s) {
+    undoStack.push(s);
+    if (undoStack.length > 300) undoStack.shift();
+  }
+  redoStack = [];
+  updateUndoButtons();
+}
+function restore(json) {
+  const s = normalizeSpace(JSON.parse(json));
+  store.spaces[s.id] = s;
+  space = s;
+  freshId = null;
+  if (selectedId && !N(selectedId)) closePanel(true);
+  commit();
+}
+function undo() {
+  const cur = snapshot();
+  while (undoStack.length) {
+    const s = undoStack.pop();
+    if (s !== cur) { redoStack.push(cur); restore(s); return; }
+  }
+  updateUndoButtons();
+}
+function redo() {
+  const s = redoStack.pop();
+  if (!s) return;
+  undoStack.push(snapshot());
+  restore(s);
+}
+function updateUndoButtons() {
+  $('#undoBtn').disabled = !undoStack.some(s => s !== snapshot());
+  $('#redoBtn').disabled = !redoStack.length;
+}
+
+function commit() {
+  space.updated = Date.now();
+  syncDom();
+  computeLayout();
+  refreshPanel();
+  save();
+}
+
+function createNote(x, y, parentId = null) {
+  discardFreshIfBlank();
+  checkpoint();
+  const n = { id: uid(), title: '', text: '', parent: null, children: [], x, y, created: Date.now() };
+  space.nodes[n.id] = n;
+  if (!space.rootId || !N(space.rootId)) space.rootId = n.id;
+  if (parentId) {
+    n.parent = parentId;
+    N(parentId).children.push(n.id);
+    const pd = disp.get(parentId);
+    disp.set(n.id, { x: pd.x, y: pd.y });
+  } else {
+    disp.set(n.id, { x, y });
+  }
+  freshId = n.id;
+  commit();
+  select(n.id, true);
+}
+
+function discardFreshIfBlank() {
+  if (!freshId) return;
+  const id = freshId; freshId = null;
+  const n = N(id);
+  if (!n || n.title.trim() || n.text.trim() || n.children.length) return;
+  if (n.parent) N(n.parent).children = N(n.parent).children.filter(c => c !== id);
+  delete space.nodes[id];
+  disp.delete(id);
+  if (space.rootId === id) space.rootId = Object.keys(space.nodes)[0] || null;
+  if (selectedId === id) { selectedId = null; document.body.classList.remove('panel-open'); }
+  commit();
+}
+
+function connect(parentId, childId) {
+  if (parentId === childId) return;
+  const c = N(childId);
+  if (c.parent === parentId) { toast('Already connected.'); return; }
+  if (isAncestor(childId, parentId)) {
+    toast('That would make a loop — “' + label(parentId) + '” already stems from “' + label(childId) + '”.');
+    return;
+  }
+  checkpoint();
+  if (c.parent) N(c.parent).children = N(c.parent).children.filter(k => k !== childId);
+  c.parent = parentId;
+  N(parentId).children.push(childId);
+  if (freshId === childId || freshId === parentId) freshId = null;
+  commit();
+}
+
+function detach(id) {
+  const n = N(id);
+  if (!n.parent) return;
+  checkpoint();
+  N(n.parent).children = N(n.parent).children.filter(k => k !== id);
+  n.parent = null;
+  const d = disp.get(id);
+  if (d) { n.x = d.x; n.y = d.y; }
+  commit();
+}
+
+function deleteNote(id) {
+  const n = N(id);
+  if (!n) return;
+  checkpoint();
+  if (n.parent) {
+    const p = N(n.parent);
+    p.children.splice(p.children.indexOf(id), 1, ...n.children);
+    for (const c of n.children) N(c).parent = p.id;
+  } else {
+    for (const c of n.children) {
+      const cn = N(c), d = targets.get(c) || disp.get(c);
+      cn.parent = null;
+      if (d) { cn.x = d.x; cn.y = d.y; }
+    }
+  }
+  if (space.rootId === id) {
+    space.rootId = n.parent ? topAncestor(n.parent) : (n.children[0] || null);
+  }
+  delete space.nodes[id];
+  disp.delete(id);
+  if (!space.rootId || !N(space.rootId)) space.rootId = Object.keys(space.nodes)[0] || null;
+  if (freshId === id) freshId = null;
+  if (selectedId === id) closePanel(true);
+  commit();
+}
+
+function moveAmongSiblings(id, dir) {
+  const p = N(N(id).parent);
+  const i = p.children.indexOf(id), j = i + dir;
+  if (j < 0 || j >= p.children.length) return;
+  checkpoint();
+  [p.children[i], p.children[j]] = [p.children[j], p.children[i]];
+  commit();
+}
+
+function makeStartingNote(id) {
+  checkpoint();
+  space.rootId = id;
+  commit();
+}
+
+const label = id => (N(id).title.trim() || 'Untitled');
+
+/* =====================================================================
+   Panel
+   ===================================================================== */
+const titleEl = $('#noteTitle'), textEl = $('#noteText');
+
+function select(id, focusTitle = false) {
+  if (selectedId !== id && freshId && freshId !== id) discardFreshIfBlank();
+  selectedId = id;
+  document.body.classList.add('panel-open');
+  syncDom();
+  fillPanel();
+  ensureVisible(id);
+  if (focusTitle) titleEl.focus({ preventScroll: true });
+}
+function closePanel(skipDiscard) {
+  if (!skipDiscard) discardFreshIfBlank();
+  selectedId = null;
+  document.body.classList.remove('panel-open');
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  syncDom();
+}
+function fillPanel() {
+  const n = N(selectedId);
+  if (!n) return;
+  if (titleEl.value !== n.title) titleEl.value = n.title;
+  if (textEl.value !== n.text) textEl.value = n.text;
+  autosize(titleEl);
+  refreshPanel();
+}
+function refreshPanel() {
+  const n = selectedId && N(selectedId);
+  if (!n) return;
+  const main = mainRootId();
+  // lineage
+  const lin = $('#lineage');
+  lin.textContent = '';
+  const chain = [];
+  for (let p = n.parent; p; p = N(p).parent) chain.unshift(p);
+  if (chain.length) {
+    lin.append('Stems from ');
+    chain.forEach((p, i) => {
+      if (i) { const s = document.createElement('span'); s.className = 'sep'; s.textContent = '›'; lin.append(s); }
+      const a = document.createElement('a');
+      a.textContent = label(p);
+      a.onclick = () => select(p);
+      lin.append(a);
+    });
+  } else {
+    const s = document.createElement('span');
+    s.className = 'note';
+    s.textContent = n.id === main ? 'The starting note of this space.'
+      : 'Not connected yet — right-drag from another bubble to this one to make it a branch.';
+    lin.append(s);
+  }
+  $('#noteKind').textContent = n.id === main ? 'Starting note' : (n.parent ? 'Note' : 'Unconnected note');
+  // branches
+  const br = $('#branches');
+  br.textContent = '';
+  if (n.children.length) {
+    const h = document.createElement('div');
+    h.className = 'eyebrow';
+    h.textContent = n.children.length === 1 ? '1 branch' : n.children.length + ' branches';
+    const ul = document.createElement('ul');
+    for (const c of n.children) {
+      const li = document.createElement('li');
+      li.textContent = label(c);
+      if (!N(c).title.trim()) li.className = 'untitled';
+      li.onclick = () => select(c);
+      ul.append(li);
+    }
+    br.append(h, ul);
+  }
+  $('#detachBtn').disabled = !n.parent;
+  $('#meta').textContent = 'Created ' + new Date(n.created).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+function autosize(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
+
+titleEl.addEventListener('focus', checkpoint);
+textEl.addEventListener('focus', checkpoint);
+titleEl.addEventListener('input', () => {
+  const n = N(selectedId); if (!n) return;
+  n.title = titleEl.value.replace(/\n/g, ' ');
+  autosize(titleEl);
+  commit();
+});
+titleEl.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); textEl.focus(); }
+});
+textEl.addEventListener('input', () => {
+  const n = N(selectedId); if (!n) return;
+  const hadText = !!n.text.trim();
+  n.text = textEl.value;
+  space.updated = Date.now();
+  if (hadText !== !!n.text.trim()) syncDom();
+  save();
+});
+$('#panelClose').onclick = () => closePanel();
+$('#addBranch').onclick = () => selectedId && createNote(0, 0, selectedId);
+$('#detachBtn').onclick = () => selectedId && detach(selectedId);
+$('#deleteBtn').onclick = () => selectedId && deleteNote(selectedId);
+
+/* =====================================================================
+   View helpers
+   ===================================================================== */
+const toWorld = (sx, sy) => ({ x: (sx - view.x) / view.k, y: (sy - view.y) / view.k });
+function visibleWidth() {
+  return innerWidth - (document.body.classList.contains('panel-open') && innerWidth > 760 ? 414 : 0);
+}
+function zoomAt(sx, sy, factor) {
+  const k = Math.min(3, Math.max(0.12, view.k * factor));
+  const w = toWorld(sx, sy);
+  view.k = k;
+  view.x = sx - w.x * k;
+  view.y = sy - w.y * k;
+  draw(); save();
+}
+function fit() {
+  const ids = [...targets.keys()];
+  if (!ids.length) { view.x = visibleWidth() / 2; view.y = innerHeight / 2; view.k = 1; draw(); return; }
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const id of ids) {
+    const t = targets.get(id), r = radius(id);
+    x0 = Math.min(x0, t.x - r); y0 = Math.min(y0, t.y - r);
+    x1 = Math.max(x1, t.x + r); y1 = Math.max(y1, t.y + r);
+  }
+  const W = visibleWidth(), H = innerHeight, pad = 90;
+  view.k = Math.min(1.4, Math.max(0.12, Math.min((W - pad * 2) / (x1 - x0), (H - pad * 2) / (y1 - y0))));
+  view.x = W / 2 - (x0 + x1) / 2 * view.k;
+  view.y = H / 2 - (y0 + y1) / 2 * view.k;
+  draw(); save();
+}
+function ensureVisible(id) {
+  const t = targets.get(id) || disp.get(id);
+  if (!t) return;
+  const sx = t.x * view.k + view.x, sy = t.y * view.k + view.y, W = visibleWidth(), m = 80;
+  if (sx < m || sx > W - m || sy < m || sy > innerHeight - m) {
+    view.x += (sx < m || sx > W - m) ? W / 2 - sx : 0;
+    view.y += (sy < m || sy > innerHeight - m) ? innerHeight / 2 - sy : 0;
+    draw(); save();
+  }
+}
+function nodeAt(wx, wy) {
+  let best = null, bestD = Infinity;
+  for (const id of Object.keys(space.nodes)) {
+    const d = disp.get(id);
+    if (!d) continue;
+    const dist = Math.hypot(d.x - wx, d.y - wy);
+    if (dist < radius(id) && dist < bestD) { best = id; bestD = dist; }
+  }
+  return best;
+}
+
+$('#zoomIn').onclick = () => zoomAt(visibleWidth() / 2, innerHeight / 2, 1.25);
+$('#zoomOut').onclick = () => zoomAt(visibleWidth() / 2, innerHeight / 2, 0.8);
+$('#fitBtn').onclick = fit;
+$('#undoBtn').onclick = undo;
+$('#redoBtn').onclick = redo;
+
+/* =====================================================================
+   Canvas gestures
+   left click empty -> new note        left click bubble -> open
+   left drag empty  -> pan             left drag bubble  -> move its tree
+   right drag bubble -> connect        right click bubble/line -> menu
+   ===================================================================== */
+let gesture = null, tempLine = null, dropTarget = null;
+
+svg.addEventListener('contextmenu', e => e.preventDefault());
+
+svg.addEventListener('pointerdown', e => {
+  hideMenu();
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  const nodeEl = e.target.closest('.node'), edgeEl = e.target.closest('.edge');
+  let button = e.button;
+  if (button === 0 && (e.altKey || e.ctrlKey)) button = 2;   // trackpad-friendly connect
+  if (button > 2) return;
+  try { svg.setPointerCapture(e.pointerId); } catch (_) { /* synthetic or stale pointer */ }
+  gesture = {
+    button, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: false,
+    id: nodeEl ? nodeEl.dataset.id : null, edgeId: edgeEl ? edgeEl.dataset.id : null,
+  };
+  e.preventDefault();
+});
+
+svg.addEventListener('pointermove', e => {
+  if (!gesture) return;
+  const g = gesture;
+  if (!g.moved && Math.hypot(e.clientX - g.sx, e.clientY - g.sy) > 4) {
+    g.moved = true;
+    if (g.button === 2 && g.id) startConnect(g.id);
+    else if ((g.button === 0) && g.id) { checkpoint(); g.tree = subtreeIds(topAncestor(g.id)); els.get(g.id).g.classList.add('dragging'); }
+    else svg.classList.add('panning');
+  }
+  if (!g.moved) return;
+  const dx = e.clientX - g.lx, dy = e.clientY - g.ly;
+  g.lx = e.clientX; g.ly = e.clientY;
+
+  if (g.button === 2 && g.id) {
+    const w = toWorld(e.clientX, e.clientY);
+    const s = disp.get(g.id), len = Math.hypot(w.x - s.x, w.y - s.y) || 1, r = radius(g.id);
+    tempLine.setAttribute('x1', s.x + (w.x - s.x) / len * r);
+    tempLine.setAttribute('y1', s.y + (w.y - s.y) / len * r);
+    tempLine.setAttribute('x2', w.x); tempLine.setAttribute('y2', w.y);
+    const t = nodeAt(w.x, w.y);
+    setDropTarget(t && t !== g.id ? t : null, g.id);
+  } else if (g.button === 0 && g.id) {
+    const root = N(g.tree[0]), wdx = dx / view.k, wdy = dy / view.k;
+    root.x += wdx; root.y += wdy;
+    for (const id of g.tree) {
+      const t = targets.get(id), d = disp.get(id);
+      if (t) { t.x += wdx; t.y += wdy; }
+      if (d) { d.x += wdx; d.y += wdy; }
+    }
+    draw();
+  } else {
+    view.x += dx; view.y += dy;
+    draw();
+  }
+});
+
+function endGesture(e, cancelled) {
+  if (!gesture) return;
+  const g = gesture;
+  gesture = null;
+  svg.classList.remove('panning');
+  if (cancelled) { clearConnect(); return; }
+  if (!g.moved) {
+    if (g.button === 0 && g.id) select(g.id);
+    else if (g.button === 0 && !g.edgeId) { const w = toWorld(e.clientX, e.clientY); createNote(w.x, w.y); }
+    else if (g.button === 2 && g.id) nodeMenu(g.id, e.clientX, e.clientY);
+    else if (g.button === 2 && g.edgeId) edgeMenu(g.edgeId, e.clientX, e.clientY);
+    else if (g.button === 2) canvasMenu(e.clientX, e.clientY);
+    return;
+  }
+  if (g.button === 2 && g.id) {
+    const t = dropTarget;
+    clearConnect();
+    if (t) connect(g.id, t);
+  } else if (g.button === 0 && g.id) {
+    els.get(g.id)?.g.classList.remove('dragging');
+    commit();
+  } else {
+    save();
+  }
+}
+svg.addEventListener('pointerup', e => endGesture(e, false));
+svg.addEventListener('pointercancel', e => endGesture(e, true));
+
+function startConnect(id) {
+  tempG.textContent = '';
+  tempLine = el('line', {}, tempG);
+}
+function setDropTarget(id, sourceId) {
+  if (dropTarget === id) return;
+  if (dropTarget && els.get(dropTarget)) els.get(dropTarget).g.classList.remove('drop-ok', 'drop-bad');
+  dropTarget = id;
+  if (id) els.get(id).g.classList.add(isAncestor(id, sourceId) ? 'drop-bad' : 'drop-ok');
+}
+function clearConnect() {
+  setDropTarget(null);
+  tempG.textContent = '';
+  tempLine = null;
+}
+
+svg.addEventListener('wheel', e => {
+  e.preventDefault();
+  hideMenu();
+  const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+  zoomAt(e.clientX, e.clientY, Math.exp(-delta * (e.ctrlKey ? 0.01 : 0.0015)));
+}, { passive: false });
+
+addEventListener('resize', draw);
+
+/* =====================================================================
+   Menus
+   ===================================================================== */
+const menu = $('#menu');
+function showMenu(items, x, y) {
+  menu.textContent = '';
+  for (const it of items) {
+    if (it === '-') { menu.append(document.createElement('hr')); continue; }
+    if (it.label && !it.run) { const d = document.createElement('div'); d.className = 'label'; d.textContent = it.label; menu.append(d); continue; }
+    const b = document.createElement('button');
+    b.setAttribute('role', 'menuitem');
+    const t = document.createElement('span'); t.textContent = it.text; b.append(t);
+    if (it.hint) { const h = document.createElement('span'); h.className = 'hint'; h.textContent = it.hint; b.append(h); }
+    if (it.danger) b.classList.add('danger');
+    if (it.current) b.classList.add('current');
+    b.disabled = !!it.disabled;
+    b.onclick = () => { hideMenu(); it.run(); };
+    menu.append(b);
+  }
+  menu.classList.add('open');
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.min(x, innerWidth - r.width - 8) + 'px';
+  menu.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+}
+function hideMenu() { menu.classList.remove('open'); }
+addEventListener('pointerdown', e => { if (!menu.contains(e.target) && !e.target.closest('#spacesBtn')) hideMenu(); });
+
+function nodeMenu(id, x, y) {
+  const n = N(id), main = mainRootId();
+  const sibs = n.parent ? N(n.parent).children : [];
+  const i = sibs.indexOf(id);
+  showMenu([
+    { text: 'Open', run: () => select(id) },
+    { text: 'New branch from here', run: () => createNote(0, 0, id) },
+    '-',
+    { text: 'Move counter-clockwise', disabled: !n.parent || i <= 0, run: () => moveAmongSiblings(id, -1) },
+    { text: 'Move clockwise', disabled: !n.parent || i >= sibs.length - 1, run: () => moveAmongSiblings(id, 1) },
+    { text: 'Detach from parent', disabled: !n.parent, run: () => detach(id) },
+    ...(!n.parent && id !== main ? [{ text: 'Make this the starting note', run: () => makeStartingNote(id) }] : []),
+    '-',
+    { text: 'Delete note', hint: 'Del', danger: true, run: () => deleteNote(id) },
+  ], x, y);
+}
+function edgeMenu(childId, x, y) {
+  showMenu([
+    { label: label(N(childId).parent) + ' → ' + label(childId) },
+    { text: 'Remove connection', danger: true, run: () => detach(childId) },
+  ], x, y);
+}
+function canvasMenu(x, y) {
+  const w = toWorld(x, y);
+  showMenu([
+    { text: 'New note here', run: () => createNote(w.x, w.y) },
+    { text: 'Fit everything in view', hint: 'F', run: fit },
+  ], x, y);
+}
+
+/* =====================================================================
+   Spaces
+   ===================================================================== */
+const nameEl = $('#spaceName');
+nameEl.addEventListener('input', () => { space.name = nameEl.value; space.updated = Date.now(); document.title = (space.name || 'Untitled') + ' — Arbor'; save(); });
+nameEl.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') nameEl.blur(); });
+nameEl.addEventListener('blur', () => { if (!nameEl.value.trim()) { space.name = 'Untitled space'; nameEl.value = space.name; save(); } });
+
+$('#spacesBtn').onclick = e => {
+  if (menu.classList.contains('open')) { hideMenu(); return; }
+  const r = $('#topbar').getBoundingClientRect();
+  showMenu([
+    { label: 'Spaces' },
+    ...store.order.map(id => {
+      const s = store.spaces[id], c = Object.keys(s.nodes).length;
+      return { text: s.name || 'Untitled space', hint: c + (c === 1 ? ' note' : ' notes'), current: id === space.id, run: () => switchSpace(id) };
+    }),
+    '-',
+    { text: '＋ New space', run: () => {
+      const s = newSpace('New inquiry');
+      store.spaces[s.id] = s; store.order.push(s.id);
+      switchSpace(s.id);
+      nameEl.focus(); nameEl.select();
+    } },
+    { text: 'Delete this space…', danger: true, run: deleteSpace },
+  ], r.left, r.bottom + 6);
+};
+
+function switchSpace(id) {
+  if (id === space.id) return;
+  discardFreshIfBlank();
+  closePanel(true);
+  saveNow();
+  store.currentId = id;
+  space = store.spaces[id];
+  loadSpaceView();
+}
+function deleteSpace() {
+  const c = Object.keys(space.nodes).length;
+  if (c && !confirm(`Delete “${space.name}” and its ${c} note${c === 1 ? '' : 's'}? This cannot be undone.`)) return;
+  const id = space.id;
+  closePanel(true);
+  delete store.spaces[id];
+  store.order = store.order.filter(x => x !== id);
+  delete store.views[id];
+  if (!store.order.length) { const s = newSpace('First inquiry'); store.spaces[s.id] = s; store.order.push(s.id); }
+  store.currentId = store.order[0];
+  space = store.spaces[store.currentId];
+  loadSpaceView();
+  saveNow();
+}
+function loadSpaceView() {
+  for (const e of els.values()) e.g.remove();
+  for (const e of edgeEls.values()) e.g.remove();
+  els.clear(); edgeEls.clear(); disp.clear();
+  undoStack = []; redoStack = [];
+  selectedId = null; freshId = null;
+  nameEl.value = space.name;
+  document.title = (space.name || 'Untitled') + ' — Arbor';
+  syncDom();
+  computeLayout();
+  const v = store.views[space.id];
+  if (v) { view.x = v.x; view.y = v.y; view.k = v.k; draw(); } else fit();
+  saveNow();
+}
+
+/* =====================================================================
+   Example
+   ===================================================================== */
+$('#loadExample').onclick = () => {
+  checkpoint();
+  const add = (title, text, parent) => {
+    const n = { id: uid(), title, text, parent: parent || null, children: [], x: 0, y: 0, created: Date.now() };
+    space.nodes[n.id] = n;
+    if (parent) N(parent).children.push(n.id);
+    return n.id;
+  };
+  const root = add('What is knowledge?', 'The guiding question. What separates knowing that p from merely believing it, or from guessing correctly?');
+  space.rootId = root;
+  const jtb = add('Justified true belief', 'The classical analysis: S knows that p if and only if p is true, S believes p, and S is justified in believing p.', root);
+  const g = add('Gettier cases', 'Counterexamples in which someone has a justified true belief that is true only by luck. Intuitively, that is not knowledge.', jtb);
+  add('No false lemmas', 'Add a fourth condition: the justification must not rest on any false belief.', g);
+  add('Reliabilism', 'Swap internal justification for belief formed by a reliable process.', g);
+  add('Virtue epistemology', 'Knowledge is true belief whose truth comes from the believer’s cognitive competence.', g);
+  add('Infallibilism', 'Raise the bar: justification must guarantee truth. The worry is that this leaves us knowing almost nothing.', jtb);
+  add('Knowledge first', 'Perhaps knowledge cannot be analysed at all. Treat it as basic, and explain belief and evidence in terms of it.', root);
+  add('Pragmatist account', 'Knowledge as warranted assertibility: whatever survives inquiry and guides successful action.', root);
+  const sk = add('Skepticism', 'We cannot rule out radical deception, so perhaps we know nothing about the external world.', root);
+  add('“Here is one hand”', 'Moore: I am more certain that I have hands than I am of any premise in the skeptic’s argument.', sk);
+  add('Contextualism', '“Knows” shifts with conversational standards. The skeptic raises the standards without refuting everyday knowledge.', sk);
+  commit();
+  fit();
+};
+
+/* =====================================================================
+   Keyboard, help, toast
+   ===================================================================== */
+document.addEventListener('keydown', e => {
+  const typing = e.target instanceof Element && e.target.matches('input, textarea');
+  const mod = e.ctrlKey || e.metaKey;
+  if (e.key === 'Escape') {
+    if (menu.classList.contains('open')) hideMenu();
+    else if (selectedId) closePanel();
+    return;
+  }
+  if (typing) return;
+  if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) { e.preventDefault(); deleteNote(selectedId); }
+  else if (!mod && e.key.toLowerCase() === 'f') fit();
+  else if (!mod && (e.key === '+' || e.key === '=')) zoomAt(visibleWidth() / 2, innerHeight / 2, 1.25);
+  else if (!mod && e.key === '-') zoomAt(visibleWidth() / 2, innerHeight / 2, 0.8);
+});
+
+function setHelp(hidden) {
+  store.helpHidden = hidden;
+  $('#help').style.display = hidden ? 'none' : '';
+  $('#helpToggle').style.display = hidden ? 'inline-flex' : 'none';
+  save();
+}
+$('#helpClose').onclick = () => setHelp(true);
+$('#helpToggle').onclick = () => setHelp(false);
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+}
+
+addEventListener('beforeunload', saveNow);
+
+/* ---------- Boot ---------- */
+setHelp(store.helpHidden);
+loadSpaceView();
+
+// Exposed for future sharing work and for debugging.
+window.Arbor = { SpaceCodec, get space() { return space; } };
+})();
+</script>
+</body>
+</html>
