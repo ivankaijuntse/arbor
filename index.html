@@ -99,6 +99,9 @@
   .edge:hover line.vis { stroke: var(--accent); stroke-width: 2.2; }
   .edge.opposition line.vis { stroke: var(--opposition); stroke-width: 2.3; stroke-dasharray: 7 6; }
   .edge.opposition:hover line.vis { stroke-width: 3; }
+  .edge.cutting line.vis { stroke: var(--danger); stroke-width: 4; stroke-dasharray: 2 5; }
+  #temp .cut-trail { fill: none; stroke: var(--danger); stroke-width: 2; stroke-linecap: round;
+    stroke-linejoin: round; vector-effect: non-scaling-stroke; opacity: .75; pointer-events: none; }
   body.opposing .node { cursor: crosshair; }
   body.opposing .node:hover .body, .node.oppose-source .body { stroke: var(--opposition); stroke-width: 3; }
   .node.oppose-source .halo { fill: var(--accent-soft); }
@@ -357,6 +360,7 @@
   <b>Click</b> a bubble — open its text<br>
   <b>Right-drag</b> a bubble onto another — make it a branch of that one <span style="opacity:.75">(or <kbd>Alt</kbd>+drag; do it again to give a note several parents)</span><br>
   <b>Right-click</b> a bubble or line — more actions<br>
+  <b>Middle-drag</b> across lines — cut on release <span style="opacity:.75">(<kbd>Esc</kbd> cancels)</span><br>
   <kbd>Ctrl</kbd>+<b>right-drag</b> between bubbles — show opposition <span style="opacity:.75">(or choose <b>Oppose…</b> in a note)</span><br>
   <b>Drag</b> a bubble — move it with its branches <span style="opacity:.75">(<kbd>Shift</kbd>: just the bubble)</span><br>
   <b>Tidy</b> a bubble — arrange branches and opposing notes <span style="opacity:.75">(panel, right-click or <kbd>T</kbd>)</span><br>
@@ -1279,7 +1283,7 @@ function syncDom() {
     if (!e) {
       const g = el('g', { class: opposition ? 'edge opposition' : 'edge', 'data-p': p, 'data-c': c }, edgesG);
       if (opposition) el('title', {}, g).textContent = 'Mutual opposition';
-      e = { p, c, g, vis: el('line', { class: 'vis' }, g), hit: el('line', { class: 'hit' }, g) };
+      e = { p, c, opposition, g, vis: el('line', { class: 'vis' }, g), hit: el('line', { class: 'hit' }, g) };
       edgeEls.set(key, e);
     }
     // Give a branch and a tie between the same notes separate hit targets.
@@ -1345,6 +1349,7 @@ function draw() {
     const vis = len > ra + rb;
     const x1 = a.x + ox + dx / len * ra, y1 = a.y + oy + dy / len * ra;
     const x2 = b.x + ox - dx / len * rb, y2 = b.y + oy - dy / len * rb;
+    e.segment = vis ? { x1, y1, x2, y2 } : null;
     for (const line of [e.vis, e.hit]) {
       line.setAttribute('x1', x1); line.setAttribute('y1', y1);
       line.setAttribute('x2', x2); line.setAttribute('y2', y2);
@@ -1436,6 +1441,20 @@ function createNote(x, y, parentId = null) {
 function cutLink(p, c) {
   N(p).children = N(p).children.filter(k => k !== c);
   N(c).parents = N(c).parents.filter(k => k !== p);
+}
+
+/** Commit a whole stroke at once so Auto tidy can't move uncut lines mid-drag. */
+function cutTies(edges) {
+  if (!edges.size || !editable()) return;
+  checkpoint();
+  const opposed = new Set();
+  for (const { p, c, opposition } of edges) {
+    if (opposition) opposed.add(JSON.stringify([p, c]));
+    else cutLink(p, c);
+  }
+  if (opposed.size) space.oppositions = space.oppositions.filter(pair => !opposed.has(JSON.stringify(pair)));
+  autoTidy();
+  commit();
 }
 
 function discardFreshIfBlank() {
@@ -1913,6 +1932,7 @@ $('#redoBtn').onclick = redo;
    Shift+drag empty -> select (box)                          a selected bubble: the whole selection)
    Shift+click bubble -> add to / remove from the selection
    right drag bubble -> connect        Ctrl + right drag -> oppose
+   middle drag across lines -> cut on release
    right click bubble/line -> menu
    ===================================================================== */
 let gesture = null, tempLine = null, dropTarget = null;
@@ -1930,8 +1950,10 @@ function chooseOpposition(id) {
 }
 
 svg.addEventListener('contextmenu', e => e.preventDefault());
+svg.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); });
 
 svg.addEventListener('pointerdown', e => {
+  if (gesture?.mode === 'cut') return;
   hideMenu();
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
   const nodeEl = e.target.closest('.node'), edgeEl = e.target.closest('.edge');
@@ -1940,17 +1962,24 @@ svg.addEventListener('pointerdown', e => {
   if (button > 2) return;
   try { svg.setPointerCapture(e.pointerId); } catch (_) { /* synthetic or stale pointer */ }
   gesture = {
+    pointerId: e.pointerId,
     oppose: e.button === 2 && e.ctrlKey,   // Ctrl + left drag remains a trackpad branch gesture
     button, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, shift: e.shiftKey,
     id: nodeEl ? nodeEl.dataset.id : null,
     edge: edgeEl ? { p: edgeEl.dataset.p, c: edgeEl.dataset.c, opposition: edgeEl.classList.contains('opposition') } : null,
   };
+  if (button === 1 && !preview) {
+    gesture.mode = 'cut';
+    gesture.cuts = new Set();
+    gesture.last = toWorld(e.clientX, e.clientY);
+  }
   e.preventDefault();
 });
 
 svg.addEventListener('pointermove', e => {
-  if (!gesture) return;
+  if (!gesture || gesture.pointerId !== e.pointerId) return;
   const g = gesture;
+  if (g.mode === 'cut') { traceCut(g, e); return; }
   if (!g.moved && Math.hypot(e.clientX - g.sx, e.clientY - g.sy) > 4) {
     g.moved = true;
     // In a read-only preview every drag pans.
@@ -2015,9 +2044,16 @@ svg.addEventListener('pointermove', e => {
 });
 
 function endGesture(e, cancelled) {
-  if (!gesture) return;
+  if (!gesture || gesture.pointerId !== e.pointerId) return;
   const g = gesture;
   gesture = null;
+  if (g.mode === 'cut') {
+    if (!cancelled) traceCut(g, e);
+    g.trail?.remove();
+    for (const edge of g.cuts) edge.g.classList.remove('cutting');
+    if (!cancelled) cutTies(g.cuts);
+    return;
+  }
   svg.classList.remove('panning');
   if (g.box) { g.box.remove(); g.box = null; }
   if (cancelled) { clearConnect(); return; }
@@ -2059,6 +2095,40 @@ function endGesture(e, cancelled) {
 svg.addEventListener('pointerup', e => endGesture(e, false));
 svg.addEventListener('pointermove', e => { pointer.x = e.clientX; pointer.y = e.clientY; });   // where Ctrl+V pastes
 svg.addEventListener('pointercancel', e => endGesture(e, true));
+svg.addEventListener('lostpointercapture', e => { if (gesture?.mode === 'cut') endGesture(e, true); });
+addEventListener('blur', cancelCut);
+
+function cancelCut() {
+  if (gesture?.mode === 'cut') endGesture(gesture, true);
+}
+
+/** Intersect each short piece of the stroke with the displayed line, including
+    gaps in a dashed tie. Parallel motion and crossings hidden by bubbles don't count. */
+function crossesLine(a, b, { x1, y1, x2, y2 }) {
+  const dx = b.x - a.x, dy = b.y - a.y, ex = x2 - x1, ey = y2 - y1;
+  const det = dx * ey - dy * ex;
+  if (!det) return false;
+  const t = ((x1 - a.x) * ey - (y1 - a.y) * ex) / det;
+  const u = ((x1 - a.x) * dy - (y1 - a.y) * dx) / det;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 && !nodeAt(a.x + t * dx, a.y + t * dy);
+}
+
+function traceCut(g, e) {
+  if (!g.trail) {
+    if (Math.hypot(e.clientX - g.sx, e.clientY - g.sy) <= 4) return;
+    chooseOpposition(null);
+    g.trail = el('polyline', { class: 'cut-trail', points: g.last.x + ',' + g.last.y }, tempG);
+  }
+  const next = toWorld(e.clientX, e.clientY);
+  if (next.x === g.last.x && next.y === g.last.y) return;
+  g.trail.points.appendItem(Object.assign(svg.createSVGPoint(), next));
+  for (const edge of edgeEls.values()) {
+    if (!edge.segment || g.cuts.has(edge) || !crossesLine(g.last, next, edge.segment)) continue;
+    g.cuts.add(edge);
+    edge.g.classList.add('cutting');
+  }
+  g.last = next;
+}
 
 function startConnect(oppose) {
   tempG.textContent = '';
@@ -2078,6 +2148,7 @@ function clearConnect() {
 
 svg.addEventListener('wheel', e => {
   e.preventDefault();
+  if (gesture?.mode === 'cut') return;
   hideMenu();
   const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
   zoomAt(e.clientX, e.clientY, Math.exp(-delta * (e.ctrlKey ? 0.01 : 0.0015)));
@@ -2215,6 +2286,7 @@ function deleteSpace() {
   saveNow();
 }
 function loadSpaceView() {
+  cancelCut();
   chooseOpposition(null);
   for (const e of els.values()) e.g.remove();
   for (const e of edgeEls.values()) e.g.remove();
@@ -2396,6 +2468,10 @@ $('#loadExample').onclick = () => {
    Keyboard, help, toast
    ===================================================================== */
 document.addEventListener('keydown', e => {
+  if (gesture?.mode === 'cut') {
+    if (e.key === 'Escape') cancelCut();
+    return;
+  }
   const typing = e.target instanceof Element && e.target.matches('input, textarea');
   const mod = e.ctrlKey || e.metaKey;
   if (e.key === 'Escape' && shareBackdrop.classList.contains('open')) { closeShare(); return; }
