@@ -238,7 +238,7 @@
   <button class="btn icon close" id="helpClose" aria-label="Hide help">×</button>
   <b>Click</b> empty space — new note<br>
   <b>Click</b> a bubble — open its text<br>
-  <b>Right-drag</b> a bubble onto another — make it a branch of that one <span style="opacity:.75">(or <kbd>Alt</kbd>+drag)</span><br>
+  <b>Right-drag</b> a bubble onto another — make it a branch of that one <span style="opacity:.75">(or <kbd>Alt</kbd>+drag; do it again to give a note several parents)</span><br>
   <b>Right-click</b> a bubble or line — more actions<br>
   <b>Drag</b> a bubble — move it with its branches <span style="opacity:.75">(<kbd>Shift</kbd>: just the bubble)</span><br>
   <b>Tidy</b> a bubble — fan out its branches <span style="opacity:.75">(panel, right-click or <kbd>T</kbd>)</span><br>
@@ -309,10 +309,14 @@
    space = {
      id, name, created, updated,
      rootId,                       // the starting note
-     nodes: { [id]: { id, title, text, parent, children: [id...], x, y, created } }
+     nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created } }
    }
-   x/y is where each note sits. Notes stay where they are put; Tidy
-   rearranges a note's branches on request.
+   A note may stem from several notes (parents), so the notes form a
+   web without loops rather than a strict tree. parents[0] is the note
+   it was first connected to. x/y is where each note sits. Notes stay
+   where they are put; Tidy rearranges a note's branches on request.
+   (Spaces saved before several parents existed have a single "parent";
+   normalizeSpace converts them.)
    ===================================================================== */
 
 const uid = () => (crypto.randomUUID ? crypto.randomUUID()
@@ -320,7 +324,7 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID()
 
 const SpaceCodec = {
   FORMAT: 'arbor-space',
-  VERSION: 1,
+  VERSION: 2,   // 2: notes have "parents" lists. Version 1 files (one "parent") still open.
   /** Space -> portable plain object (what a space file carries). */
   encode(space) {
     return { format: this.FORMAT, version: this.VERSION, space: JSON.parse(JSON.stringify(space)) };
@@ -356,38 +360,48 @@ const SpaceCodec = {
      A link carries a snapshot of the space after "#s=", so it never
      reaches the web server. Payload: "z" + base64url(deflate-raw(JSON)),
      or "j" + base64url(JSON) where compression is unavailable. The JSON
-     is compact: notes are listed depth-first so a parent always comes
-     before its children and sibling order is kept.
-       { f: "arbor", v: 2, n: name, r: rootIndex,
-         d: [[title, text, parentIndex, x, y], ...]   // parentIndex -1: no parent
+     is compact: notes are listed so that every parent comes before its
+     children.
+       { f: "arbor", v: 3, n: name, r: rootIndex,
+         d: [[title, text, parents, x, y], ...]
        }
-     Version 1 links (made while layout was automatic) carried x/y only
-     for parentless notes; opening one tidies every tree. */
+     parents is -1 (none), one index, or an array of indexes.
+     v2 links allowed only one parent; v1 links (made while layout was
+     automatic) also carried x/y only for parentless notes, so opening
+     one tidies every tree. */
   LINK_PREFIX: '#s=',
   pack(space) {
     const N = space.nodes, order = [], index = new Map();
-    const visit = id => { index.set(id, order.length); order.push(id); N[id].children.forEach(visit); };
-    let top = space.rootId && N[space.rootId] ? space.rootId : null;
-    while (top && N[top].parent) top = N[top].parent;
-    if (top) visit(top);
-    for (const n of Object.values(N)) if (!n.parent && !index.has(n.id)) visit(n.id);
+    const visit = id => {
+      if (index.has(id)) return;
+      for (const p of N[id].parents) if (!index.has(p)) visit(p);   // parents first
+      if (index.has(id)) return;
+      index.set(id, order.length); order.push(id);
+      N[id].children.forEach(visit);
+    };
+    if (space.rootId && N[space.rootId]) visit(space.rootId);
+    Object.keys(N).forEach(visit);
     const d = order.map(id => {
-      const n = N[id];
-      return [n.title, n.text, n.parent ? index.get(n.parent) : -1, Math.round(n.x), Math.round(n.y)];
+      const n = N[id], ps = n.parents.map(p => index.get(p));
+      return [n.title, n.text, ps.length === 0 ? -1 : ps.length === 1 ? ps[0] : ps, Math.round(n.x), Math.round(n.y)];
     });
-    return { f: 'arbor', v: 2, n: space.name, r: index.has(space.rootId) ? index.get(space.rootId) : 0, d };
+    return { f: 'arbor', v: 3, n: space.name, r: index.has(space.rootId) ? index.get(space.rootId) : 0, d };
   },
   unpack(o) {
     if (!o || o.f !== 'arbor' || !Array.isArray(o.d)) throw new Error('This link does not contain an Arbor space.');
-    if (o.v > 2) throw new Error('This link was made with a newer version of Arbor.');
+    if (o.v > 3) throw new Error('This link was made with a newer version of Arbor.');
     const ids = o.d.map(() => uid()), nodes = {}, now = Date.now();
     o.d.forEach((e, i) => {
-      nodes[ids[i]] = { id: ids[i], title: String(e[0] || ''), text: String(e[1] || ''), parent: null, children: [],
+      nodes[ids[i]] = { id: ids[i], title: String(e[0] || ''), text: String(e[1] || ''), parents: [], children: [],
                         x: Number(e[3]) || 0, y: Number(e[4]) || 0, created: now };
     });
     o.d.forEach((e, i) => {
-      const p = e[2];   // parents must come earlier, which also rules out loops
-      if (Number.isInteger(p) && p >= 0 && p < i) { nodes[ids[i]].parent = ids[p]; nodes[ids[p]].children.push(ids[i]); }
+      const ps = Array.isArray(e[2]) ? e[2] : [e[2]];
+      for (const p of ps) {   // parents must come earlier, which also rules out loops
+        if (Number.isInteger(p) && p >= 0 && p < i && !nodes[ids[i]].parents.includes(ids[p])) {
+          nodes[ids[i]].parents.push(ids[p]); nodes[ids[p]].children.push(ids[i]);
+        }
+      }
     });
     const space = normalizeSpace({ id: uid(), name: String(o.n || 'Shared space'), rootId: ids[o.r] || ids[0] || null, nodes });
     if (!(o.v >= 2)) Object.defineProperty(space, 'needsTidy', { value: true });   // not saved or shared
@@ -454,35 +468,31 @@ function normalizeSpace(s) {
     rootId: s.rootId || null, nodes: {},
   };
   for (const [id, n] of Object.entries(s.nodes || {})) {
+    const parents = Array.isArray(n.parents) ? n.parents : (n.parent ? [n.parent] : []);   // older spaces: one "parent"
     out.nodes[id] = {
       id, title: String(n.title || ''), text: String(n.text || ''),
-      parent: n.parent || null, children: Array.isArray(n.children) ? n.children.slice() : [],
+      parents: [...new Set(parents.map(String))], children: Array.isArray(n.children) ? n.children.slice() : [],
       x: Number(n.x) || 0, y: Number(n.y) || 0, created: n.created || Date.now(),
     };
   }
   const N = out.nodes;
-  for (const n of Object.values(N)) {
-    if (n.parent && !N[n.parent]) n.parent = null;
-    n.children = [...new Set(n.children)].filter(c => N[c] && N[c].parent === n.id);
-  }
-  for (const n of Object.values(N)) {
-    if (n.parent && !N[n.parent].children.includes(n.id)) N[n.parent].children.push(n.id);
-  }
-  // Break any cycles defensively.
-  for (const n of Object.values(N)) {
-    const seen = new Set([n.id]);
-    let p = n.parent;
-    while (p) {
-      if (seen.has(p)) {
-        const par = N[n.parent];
-        par.children = par.children.filter(c => c !== n.id);
-        n.parent = null;
-        break;
-      }
-      seen.add(p);
-      p = N[p].parent;
+  // Links must point at notes that exist, and children lists must mirror parents lists.
+  for (const n of Object.values(N)) n.parents = n.parents.filter(p => N[p] && p !== n.id);
+  for (const n of Object.values(N)) n.children = [...new Set(n.children)].filter(c => N[c] && N[c].parents.includes(n.id));
+  for (const n of Object.values(N)) for (const p of n.parents) if (!N[p].children.includes(n.id)) N[p].children.push(n.id);
+  // Break any loops defensively: drop each link that closes one.
+  const state = {};   // 1 = on the current path, 2 = finished
+  const visit = id => {
+    state[id] = 1;
+    for (const c of N[id].children.slice()) {
+      if (state[c] === 1) {
+        N[id].children = N[id].children.filter(k => k !== c);
+        N[c].parents = N[c].parents.filter(p => p !== id);
+      } else if (!state[c]) visit(c);
     }
-  }
+    state[id] = 2;
+  };
+  for (const id of Object.keys(N)) if (!state[id]) visit(id);
   if (!N[out.rootId]) out.rootId = Object.keys(N)[0] || null;
   return out;
 }
@@ -543,20 +553,35 @@ let freshId = null;            // a just-created note; removed if left blank
 let targets = new Map();       // id -> laid-out position {x, y}
 const disp = new Map();        // id -> displayed (animated) position
 const els = new Map();         // id -> node DOM refs
-const edgeEls = new Map();     // child id -> edge DOM refs
+const edgeEls = new Map();     // "parentId>childId" -> edge DOM refs
 let undoStack = [], redoStack = [];
 
 /* =====================================================================
-   Tree helpers
+   Graph helpers
    ===================================================================== */
 const N = id => space.nodes[id];
-function topAncestor(id) { let n = N(id); while (n.parent) n = N(n.parent); return n.id; }
-function isAncestor(a, b) { // is a an ancestor of b (or b itself)?
-  for (let n = N(b); n; n = n.parent ? N(n.parent) : null) if (n.id === a) return true;
+const edgeKey = (p, c) => p + '>' + c;
+/** The top of id's first-parent chain. */
+function topAncestor(id) { let n = N(id); while (n.parents.length) n = N(n.parents[0]); return n.id; }
+/** Is a an ancestor of b (or b itself), through any parent? */
+function isAncestor(a, b) {
+  const seen = new Set(), stack = [b];
+  while (stack.length) {
+    const x = stack.pop();
+    if (x === a) return true;
+    if (seen.has(x)) continue;
+    seen.add(x);
+    stack.push(...N(x).parents);
+  }
   return false;
 }
 function mainRootId() { return space.rootId && N(space.rootId) ? topAncestor(space.rootId) : null; }
-function subtreeIds(id) { const out = [id]; for (let i = 0; i < out.length; i++) out.push(...N(out[i]).children); return out; }
+/** id and everything that stems from it, each once. */
+function subtreeIds(id) {
+  const out = [id], seen = new Set(out);
+  for (let i = 0; i < out.length; i++) for (const c of N(out[i]).children) if (!seen.has(c)) { seen.add(c); out.push(c); }
+  return out;
+}
 
 /* =====================================================================
    Bubble measuring
@@ -605,15 +630,18 @@ const radius = id => metrics(N(id).title).r;
    Fan layout (used by Tidy): children fan out away from their parent,
    equally spaced in angle. A parentless note's children spread around
    the full circle. Each child's branch is the shortest at which no
-   bubbles in the subtree overlap.
+   bubbles in the subtree overlap. Only children with a single parent
+   take part in the fan; notes with several parents are placed between
+   their parents afterwards (see Tidy).
    ===================================================================== */
 const GAP = 16, MIN_EDGE = 44;
 const FAN_ARC = 150 * Math.PI / 180;    // widest fan for a non-root note
 const MAX_STEP = 50 * Math.PI / 180;    // widest angle between two siblings
+const fanChildren = id => N(id).children.filter(c => N(c).parents.length === 1);
 
 function layoutSubtree(id, isRoot) {
   const r = radius(id);
-  const kids = N(id).children;
+  const kids = fanChildren(id);
   if (!kids.length) return { pts: [{ id, x: 0, y: 0, r }], ext: r };
   const m = kids.length;
   const step = isRoot ? 2 * Math.PI / m : (m > 1 ? Math.min(MAX_STEP, FAN_ARC / (m - 1)) : 0);
@@ -690,42 +718,93 @@ function syncPositions() {
 }
 
 /* ---------- Tidy ----------
-   Layout is only applied on request. Tidying a note arranges its whole
-   subtree (children, grandchildren, ...) with the fan layout above,
-   keeping the note itself in place. Siblings keep the order in which
-   they currently sit around their parent, so tidying evens out the
-   user's arrangement rather than reshuffling it. */
+   Layout is only applied on request. Tidying a note arranges everything
+   that stems from it, keeping the note itself in place:
+   - notes with one parent fan out from it (the layout above);
+   - a note with several parents goes just beyond the midpoint of its
+     parents, heading the way they point, and its own branches are then
+     tidied from there.
+   Siblings keep the order in which they currently sit around their
+   parent, so tidying evens out the user's arrangement rather than
+   reshuffling it. */
 const TAU = 2 * Math.PI;
-function directionInto(n) {   // angle from n's parent to n (0 for a note without a parent)
-  if (!n.parent) return 0;
-  const p = N(n.parent);
-  return Math.atan2(n.y - p.y, n.x - p.x);
+/** The direction a note "grows" in: the average heading from its parents to it (0 without parents). */
+function directionInto(n) {
+  let x = 0, y = 0;
+  for (const pid of n.parents) {
+    const p = N(pid), d = Math.hypot(n.x - p.x, n.y - p.y) || 1;
+    x += (n.x - p.x) / d; y += (n.y - p.y) / d;
+  }
+  return x || y ? Math.atan2(y, x) : 0;
 }
 function sortChildrenByPlacement(id) {
   const n = N(id);
   if (n.children.length > 1) {
-    const ref = n.parent ? directionInto(n) : -Math.PI / 2;
+    const ref = n.parents.length ? directionInto(n) : -Math.PI / 2;
     const rel = c => {
       const a = Math.atan2(N(c).y - n.y, N(c).x - n.x) - ref;
-      return n.parent ? ((a + Math.PI) % TAU + TAU) % TAU - Math.PI   // -180°..180° around "straight on"
-                      : (a % TAU + TAU) % TAU;                         // clockwise from 12 o'clock
+      return n.parents.length ? ((a + Math.PI) % TAU + TAU) % TAU - Math.PI   // -180°..180° around "straight on"
+                              : (a % TAU + TAU) % TAU;                         // clockwise from 12 o'clock
     };
     const angle = new Map(n.children.map(c => [c, rel(c)]));
     n.children.sort((a, b) => angle.get(a) - angle.get(b));
   }
-  n.children.forEach(sortChildrenByPlacement);
+  fanChildren(id).forEach(sortChildrenByPlacement);
 }
-/** Arrange id's subtree in place, without undo or saving. */
-function tidyPositions(id) {
+/** Fan out id's single-parent descendants around it. Returns the notes it placed. */
+function fanOut(id) {
   const n = N(id);
-  if (!n.children.length) return;
   sortChildrenByPlacement(id);
   const base = directionInto(n), c = Math.cos(base), s = Math.sin(base);
-  for (const p of layoutSubtree(id, !n.parent).pts) {
+  const placed = [];
+  for (const p of layoutSubtree(id, !n.parents.length).pts) {
+    placed.push(p.id);
     if (p.id === id) continue;
     const q = N(p.id);
     q.x = n.x + p.x * c - p.y * s;
     q.y = n.y + p.x * s + p.y * c;
+  }
+  return placed;
+}
+/** Put a note with several parents just beyond their midpoint, clear of each parent and of the notes in avoid. */
+function placeBetweenParents(id, avoid = []) {
+  const n = N(id), ps = n.parents.map(N), rj = radius(id);
+  const mx = ps.reduce((a, p) => a + p.x, 0) / ps.length, my = ps.reduce((a, p) => a + p.y, 0) / ps.length;
+  // Head the way the parents themselves point; failing that, away from the parents' own parents, or down.
+  let ux = 0, uy = 0;
+  for (const p of ps) if (p.parents.length) { const a = directionInto(p); ux += Math.cos(a); uy += Math.sin(a); }
+  if (Math.hypot(ux, uy) < 0.3) {
+    const [a, b] = ps;
+    ux = -(b.y - a.y); uy = b.x - a.x;                      // perpendicular to the first two parents
+    if (uy < 0 || (uy === 0 && ux < 0)) { ux = -ux; uy = -uy; }
+  }
+  const len = Math.hypot(ux, uy) || 1;
+  ux /= len; uy /= len;
+  let t = 0;
+  const others = avoid.filter(o => o !== id && !n.parents.includes(o)).map(N);
+  const clear = () => ps.every(p => Math.hypot(mx + ux * t - p.x, my + uy * t - p.y) >= radius(p.id) + rj + MIN_EDGE)
+    && others.every(o => Math.hypot(mx + ux * t - o.x, my + uy * t - o.y) >= radius(o.id) + rj + GAP);
+  while (!clear() && t < 1e5) t += 4;
+  n.x = mx + ux * t; n.y = my + uy * t;
+}
+/** Arrange everything that stems from id, without undo or saving. */
+function tidyPositions(id) {
+  const region = new Set(subtreeIds(id));
+  const settled = new Set(), waiting = new Set(), queue = [id];
+  while (queue.length || waiting.size) {
+    if (queue.length) {
+      for (const p of fanOut(queue.shift())) {
+        settled.add(p);
+        for (const c of N(p).children) if (N(c).parents.length > 1 && !settled.has(c)) waiting.add(c);
+      }
+      continue;
+    }
+    // Next, a shared note whose parents inside this region are all in their final places.
+    const ready = [...waiting].find(j => N(j).parents.every(p => !region.has(p) || settled.has(p))) || waiting.values().next().value;
+    waiting.delete(ready);
+    if (ready !== id) placeBetweenParents(ready, [...settled, ...Object.keys(space.nodes).filter(k => !region.has(k))]);
+    settled.add(ready);
+    queue.push(ready);
   }
 }
 function tidy(id) {
@@ -738,8 +817,7 @@ function tidy(id) {
 /** A free spot for a new branch of pid: the middle of the widest gap around it. */
 function branchSpot(pid) {
   const p = N(pid);
-  const angles = p.children.map(c => Math.atan2(N(c).y - p.y, N(c).x - p.x));
-  if (p.parent) angles.push(directionInto(p) + Math.PI);   // the line back to p's own parent
+  const angles = [...p.children, ...p.parents].map(o => Math.atan2(N(o).y - p.y, N(o).x - p.x));   // every line at p
   let a = -Math.PI / 2;
   if (angles.length === 1) a = angles[0] + Math.PI;
   else if (angles.length > 1) {
@@ -749,7 +827,7 @@ function branchSpot(pid) {
       const a1 = i + 1 < angles.length ? angles[i + 1] : angles[0] + TAU;
       if (a1 - a0 > widest) { widest = a1 - a0; a = a0 + (a1 - a0) / 2; }
     });
-  } else if (p.parent) a = directionInto(p);
+  }
   const d = radius(pid) + 32 + MIN_EDGE + 24;
   return { x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d };
 }
@@ -782,8 +860,9 @@ function el(tag, attrs, parent) {
 
 function syncDom() {
   for (const [id, e] of els) if (!N(id)) { e.g.remove(); els.delete(id); }
-  for (const [id, e] of edgeEls) if (!N(id) || !N(id).parent) { e.g.remove(); edgeEls.delete(id); }
+  for (const [k, e] of edgeEls) if (!N(e.c) || !N(e.c).parents.includes(e.p)) { e.g.remove(); edgeEls.delete(k); }
   const main = mainRootId();
+  const attached = new Set(main ? subtreeIds(main) : []);
   for (const n of Object.values(space.nodes)) {
     let e = els.get(n.id);
     if (!e) {
@@ -806,14 +885,15 @@ function syncDom() {
       e.dot.setAttribute('cy', m.r - 9);
     }
     e.dot.style.display = n.text.trim() ? '' : 'none';
-    const top = topAncestor(n.id);
     e.g.classList.toggle('root', n.id === main);
-    e.g.classList.toggle('floating', top !== main);
+    e.g.classList.toggle('floating', !attached.has(n.id));
     e.g.classList.toggle('selected', n.id === selectedId);
 
-    if (n.parent && !edgeEls.has(n.id)) {
-      const g = el('g', { class: 'edge', 'data-id': n.id }, edgesG);
-      edgeEls.set(n.id, { g, vis: el('line', { class: 'vis' }, g), hit: el('line', { class: 'hit' }, g) });
+    for (const p of n.parents) {
+      const k = edgeKey(p, n.id);
+      if (edgeEls.has(k)) continue;
+      const g = el('g', { class: 'edge', 'data-p': p, 'data-c': n.id }, edgesG);
+      edgeEls.set(k, { p, c: n.id, g, vis: el('line', { class: 'vis' }, g), hit: el('line', { class: 'hit' }, g) });
     }
   }
   $('#empty').style.display = Object.keys(space.nodes).length ? 'none' : '';
@@ -832,13 +912,12 @@ function draw() {
     const d = disp.get(id);
     if (d) e.g.setAttribute('transform', `translate(${d.x},${d.y})`);
   }
-  for (const [id, e] of edgeEls) {
-    const n = N(id);
-    if (!n || !n.parent) continue;
-    const a = disp.get(n.parent), b = disp.get(id);
+  for (const e of edgeEls.values()) {
+    if (!N(e.p) || !N(e.c)) continue;
+    const a = disp.get(e.p), b = disp.get(e.c);
     if (!a || !b) continue;
     const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
-    const ra = radius(n.parent), rb = radius(id);
+    const ra = radius(e.p), rb = radius(e.c);
     const vis = len > ra + rb;
     const x1 = a.x + dx / len * ra, y1 = a.y + dy / len * ra;
     const x2 = b.x - dx / len * rb, y2 = b.y - dy / len * rb;
@@ -908,13 +987,13 @@ function createNote(x, y, parentId = null) {
   if (!editable()) return;
   discardFreshIfBlank();
   checkpoint();
-  const n = { id: uid(), title: '', text: '', parent: null, children: [], x, y, created: Date.now() };
+  const n = { id: uid(), title: '', text: '', parents: [], children: [], x, y, created: Date.now() };
   space.nodes[n.id] = n;
   if (!space.rootId || !N(space.rootId)) space.rootId = n.id;
   if (parentId) {
     const spot = branchSpot(parentId);   // before adding, so the new note doesn't count itself
     n.x = spot.x; n.y = spot.y;
-    n.parent = parentId;
+    n.parents.push(parentId);
     N(parentId).children.push(n.id);
     const pd = disp.get(parentId);
     disp.set(n.id, { x: pd.x, y: pd.y });   // grows out of its parent
@@ -926,12 +1005,18 @@ function createNote(x, y, parentId = null) {
   select(n.id, true);
 }
 
+/** Remove the single link parent -> child (no undo or saving). */
+function cutLink(p, c) {
+  N(p).children = N(p).children.filter(k => k !== c);
+  N(c).parents = N(c).parents.filter(k => k !== p);
+}
+
 function discardFreshIfBlank() {
   if (!freshId) return;
   const id = freshId; freshId = null;
   const n = N(id);
   if (!n || n.title.trim() || n.text.trim() || n.children.length) return;
-  if (n.parent) N(n.parent).children = N(n.parent).children.filter(c => c !== id);
+  for (const p of [...n.parents]) cutLink(p, id);
   delete space.nodes[id];
   disp.delete(id);
   if (space.rootId === id) space.rootId = Object.keys(space.nodes)[0] || null;
@@ -939,46 +1024,60 @@ function discardFreshIfBlank() {
   commit();
 }
 
+/** Make childId stem from parentId too. Any parents it already has are kept. */
 function connect(parentId, childId) {
   if (parentId === childId || !editable()) return;
   const c = N(childId);
-  if (c.parent === parentId) { toast('Already connected.'); return; }
+  if (c.parents.includes(parentId)) { toast('Already connected.'); return; }
   if (isAncestor(childId, parentId)) {
     toast('That would make a loop — “' + label(parentId) + '” already stems from “' + label(childId) + '”.');
     return;
   }
   checkpoint();
-  if (c.parent) N(c.parent).children = N(c.parent).children.filter(k => k !== childId);
-  c.parent = parentId;
+  c.parents.push(parentId);
   N(parentId).children.push(childId);
   if (freshId === childId || freshId === parentId) freshId = null;
   commit();
+  if (c.parents.length > 1) toast('“' + label(childId) + '” now stems from ' + c.parents.length + ' notes.');
 }
 
-function detach(id) {
-  if (!editable()) return;
-  const n = N(id);
-  if (!n.parent) return;
+/** Remove one line: childId no longer stems from parentId. */
+function unlink(parentId, childId) {
+  if (!editable() || !N(parentId) || !N(childId) || !N(childId).parents.includes(parentId)) return;
   checkpoint();
-  N(n.parent).children = N(n.parent).children.filter(k => k !== id);
-  n.parent = null;
+  cutLink(parentId, childId);
   commit();
 }
 
+/** Cut a note (and its branches) from all of its parents. */
+function detach(id) {
+  if (!editable()) return;
+  const n = N(id);
+  if (!n.parents.length) return;
+  checkpoint();
+  for (const p of [...n.parents]) cutLink(p, id);
+  commit();
+}
+
+/** Delete a note; its branches move up to stem from each of its parents. */
 function deleteNote(id) {
   if (!editable()) return;
   const n = N(id);
   if (!n) return;
   checkpoint();
-  if (n.parent) {
-    const p = N(n.parent);
-    p.children.splice(p.children.indexOf(id), 1, ...n.children);
-    for (const c of n.children) N(c).parent = p.id;
-  } else {
-    for (const c of n.children) N(c).parent = null;
+  for (const c of n.children) {
+    const k = N(c);
+    const at = k.parents.indexOf(id);
+    const add = n.parents.filter(p => !k.parents.includes(p));
+    k.parents.splice(at, 1, ...add);
+  }
+  for (const pid of n.parents) {
+    const p = N(pid);
+    const add = n.children.filter(c => !p.children.includes(c));
+    p.children.splice(p.children.indexOf(id), 1, ...add);
   }
   if (space.rootId === id) {
-    space.rootId = n.parent ? topAncestor(n.parent) : (n.children[0] || null);
+    space.rootId = n.parents.length ? topAncestor(n.parents[0]) : (n.children[0] || null);
   }
   delete space.nodes[id];
   disp.delete(id);
@@ -1035,16 +1134,21 @@ function refreshPanel() {
   // lineage
   const lin = $('#lineage');
   lin.textContent = '';
-  const chain = [];
-  for (let p = n.parent; p; p = N(p).parent) chain.unshift(p);
-  if (chain.length) {
-    lin.append('Stems from ');
-    chain.forEach((p, i) => {
-      if (i) { const s = document.createElement('span'); s.className = 'sep'; s.textContent = '›'; lin.append(s); }
-      const a = document.createElement('a');
-      a.textContent = label(p);
-      a.onclick = () => select(p);
-      lin.append(a);
+  if (n.parents.length) {
+    // One line per parent, each traced back to the top through first parents.
+    n.parents.forEach((pid, k) => {
+      const chain = [];
+      for (let p = pid; p && !chain.includes(p); p = N(p).parents[0]) chain.unshift(p);
+      const line = document.createElement('div');
+      line.append(k === 0 ? 'Stems from ' : 'and from ');
+      chain.forEach((p, i) => {
+        if (i) { const s = document.createElement('span'); s.className = 'sep'; s.textContent = '›'; line.append(s); }
+        const a = document.createElement('a');
+        a.textContent = label(p);
+        a.onclick = () => select(p);
+        line.append(a);
+      });
+      lin.append(line);
     });
   } else {
     const s = document.createElement('span');
@@ -1053,7 +1157,7 @@ function refreshPanel() {
       : 'Not connected yet — right-drag this bubble onto another to make it a branch of that one.';
     lin.append(s);
   }
-  $('#noteKind').textContent = n.id === main ? 'Starting note' : (n.parent ? 'Note' : 'Unconnected note');
+  $('#noteKind').textContent = n.id === main ? 'Starting note' : (n.parents.length > 1 ? 'Note · ' + n.parents.length + ' parents' : n.parents.length ? 'Note' : 'Unconnected note');
   // branches
   const br = $('#branches');
   br.textContent = '';
@@ -1071,7 +1175,9 @@ function refreshPanel() {
     }
     br.append(h, ul);
   }
-  $('#detachBtn').disabled = !n.parent;
+  $('#detachBtn').disabled = !n.parents.length;
+  $('#detachBtn').title = n.parents.length > 1 ? 'Cut this note (and its branches) from all of its parents'
+                                               : 'Cut this note (and its branches) from its parent';
   $('#tidyBtn').disabled = !n.children.length;
   $('#meta').textContent = 'Created ' + new Date(n.created).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
@@ -1179,7 +1285,7 @@ svg.addEventListener('pointerdown', e => {
   try { svg.setPointerCapture(e.pointerId); } catch (_) { /* synthetic or stale pointer */ }
   gesture = {
     button, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, shift: e.shiftKey,
-    id: nodeEl ? nodeEl.dataset.id : null, edgeId: edgeEl ? edgeEl.dataset.id : null,
+    id: nodeEl ? nodeEl.dataset.id : null, edge: edgeEl ? { p: edgeEl.dataset.p, c: edgeEl.dataset.c } : null,
   };
   e.preventDefault();
 });
@@ -1235,12 +1341,12 @@ function endGesture(e, cancelled) {
   if (cancelled) { clearConnect(); return; }
   if (!g.moved) {
     if (g.button === 0 && g.id) select(g.id);
-    else if (g.button === 0 && !g.edgeId) {
+    else if (g.button === 0 && !g.edge) {
       if (preview) { if (selectedId) closePanel(); }
       else { const w = toWorld(e.clientX, e.clientY); createNote(w.x, w.y); }
     }
     else if (g.button === 2 && g.id) nodeMenu(g.id, e.clientX, e.clientY);
-    else if (g.button === 2 && g.edgeId && !preview) edgeMenu(g.edgeId, e.clientX, e.clientY);
+    else if (g.button === 2 && g.edge && !preview) edgeMenu(g.edge.p, g.edge.c, e.clientX, e.clientY);
     else if (g.button === 2) canvasMenu(e.clientX, e.clientY);
     return;
   }
@@ -1318,16 +1424,16 @@ function nodeMenu(id, x, y) {
     { text: 'New branch from here', run: () => createNote(0, 0, id) },
     '-',
     { text: 'Tidy branches', hint: 'T', disabled: !n.children.length, run: () => tidy(id) },
-    { text: 'Detach from parent', disabled: !n.parent, run: () => detach(id) },
-    ...(!n.parent && id !== main ? [{ text: 'Make this the starting note', run: () => makeStartingNote(id) }] : []),
+    { text: n.parents.length > 1 ? 'Detach from all parents' : 'Detach from parent', disabled: !n.parents.length, run: () => detach(id) },
+    ...(!n.parents.length && id !== main ? [{ text: 'Make this the starting note', run: () => makeStartingNote(id) }] : []),
     '-',
     { text: 'Delete note', hint: 'Del', danger: true, run: () => deleteNote(id) },
   ], x, y);
 }
-function edgeMenu(childId, x, y) {
+function edgeMenu(parentId, childId, x, y) {
   showMenu([
-    { label: label(N(childId).parent) + ' → ' + label(childId) },
-    { text: 'Remove connection', danger: true, run: () => detach(childId) },
+    { label: label(parentId) + ' → ' + label(childId) },
+    { text: 'Remove connection', danger: true, run: () => unlink(parentId, childId) },
   ], x, y);
 }
 function canvasMenu(x, y) {
@@ -1470,7 +1576,7 @@ function showShared(shared, kind) {
   closePanel(true);
   if (!preview) saveNow();
   space = shared;
-  if (shared.needsTidy) for (const n of Object.values(shared.nodes)) if (!n.parent) tidyPositions(n.id);
+  if (shared.needsTidy) for (const n of Object.values(shared.nodes)) if (!n.parents.length) tidyPositions(n.id);
   setPreviewMode(true, kind);
   loadSpaceView();
 }
@@ -1538,10 +1644,10 @@ addEventListener('hashchange', () => {
    ===================================================================== */
 $('#loadExample').onclick = () => {
   checkpoint();
-  const add = (title, text, parent) => {
-    const n = { id: uid(), title, text, parent: parent || null, children: [], x: 0, y: 0, created: Date.now() };
+  const add = (title, text, ...parents) => {
+    const n = { id: uid(), title, text, parents, children: [], x: 0, y: 0, created: Date.now() };
     space.nodes[n.id] = n;
-    if (parent) N(parent).children.push(n.id);
+    for (const p of parents) N(p).children.push(n.id);
     return n.id;
   };
   const root = add('What is knowledge?', 'The guiding question. What separates knowing that p from merely believing it, or from guessing correctly?');
@@ -1549,8 +1655,9 @@ $('#loadExample').onclick = () => {
   const jtb = add('Justified true belief', 'The classical analysis: S knows that p if and only if p is true, S believes p, and S is justified in believing p.', root);
   const g = add('Gettier cases', 'Counterexamples in which someone has a justified true belief that is true only by luck. Intuitively, that is not knowledge.', jtb);
   add('No false lemmas', 'Add a fourth condition: the justification must not rest on any false belief.', g);
-  add('Reliabilism', 'Swap internal justification for belief formed by a reliable process.', g);
-  add('Virtue epistemology', 'Knowledge is true belief whose truth comes from the believer’s cognitive competence.', g);
+  const rel = add('Reliabilism', 'Swap internal justification for belief formed by a reliable process.', g);
+  const vir = add('Virtue epistemology', 'Knowledge is true belief whose truth comes from the believer’s cognitive competence.', g);
+  add('Safety condition', 'A belief is safe if it could not easily have been false. Both reliabilists and virtue theorists lean on some such modal condition.', rel, vir);
   add('Infallibilism', 'Raise the bar: justification must guarantee truth. The worry is that this leaves us knowing almost nothing.', jtb);
   add('Knowledge first', 'Perhaps knowledge cannot be analysed at all. Treat it as basic, and explain belief and evidence in terms of it.', root);
   add('Pragmatist account', 'Knowledge as warranted assertibility: whatever survives inquiry and guides successful action.', root);
