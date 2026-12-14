@@ -153,6 +153,10 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
   It visits the chosen note's neighbourhood first, always ranking parents before children.
   Opposition pairs point from earlier to later only during layout, so cycles are safe.
   Only positions are copied back. Use `N(id)` for the real graph.
+- When several shared groups are ready, `tidyPositions` breaks ties by the order of
+  `space.nodes`. Two groups can compete for the same hub and swap sides on every
+  Tidy if their current angles decide which goes first. Ordinary siblings still use
+  their angles so dragging a branch can change its place in the fan.
 - Old data with a single `parent` is converted by `normalizeSpace`. **Keep old saved data,
   links and files opening.**
 - File format: `{ format: 'arbor-space', version: 3, space }`. Versions 1 and 2 still open.

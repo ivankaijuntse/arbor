@@ -1144,6 +1144,7 @@ function placeGroup(group, rootId, region, settled, allowShape = true) {
 function tidyPositions(id) {
   const region = new Set(subtreeIds(id, T));
   const settled = new Set(), waiting = new Set(), queue = [id], heading = new Map();
+  let noteOrder;
   fanSkip = new Set();
   try {
     while (queue.length || waiting.size) {
@@ -1155,13 +1156,19 @@ function tidyPositions(id) {
         }
         continue;
       }
-      // Next, the shared notes whose parents in this region are placed already or in the same group.
-      const group = new Set(waiting);
+      // Equally ready groups can compete for the same hub. Their positions after
+      // Tidy may reverse their angular order, so break ties by stored note order.
+      const candidates = [...waiting];
+      if (candidates.length > 1) {
+        noteOrder ??= new Map(Object.keys(space.nodes).map((k, i) => [k, i]));
+        candidates.sort((a, b) => noteOrder.get(a) - noteOrder.get(b));
+      }
+      const group = new Set(candidates);
       for (let changed = true; changed;) {
         changed = false;
         for (const j of group) if (T(j).parents.some(p => region.has(p) && !settled.has(p) && !group.has(p))) { group.delete(j); changed = true; }
       }
-      if (!group.size) group.add(waiting.values().next().value);
+      if (!group.size) group.add(candidates[0]);
       // ...and of those, just the first and the ones linked to it, so that unrelated shared notes
       // are placed one at a time, each after the branches of the one before have been fanned out.
       const first = group.values().next().value, linkedGroup = new Set([first]), todo = [first];
