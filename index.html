@@ -357,7 +357,7 @@
 
 <div id="help" class="card edit-only">
   <button class="btn icon close" id="helpClose" aria-label="Hide help">×</button>
-  <b>Click</b> empty space — new note<br>
+  <b>Click</b> empty space — close the open note, or create one if none is open<br>
   <b>Click</b> a bubble — open its text<br>
   <b>Right-drag</b> a bubble onto another — make it a branch of that one <span style="opacity:.75">(or <kbd>Alt</kbd>+drag; do it again to give a note several parents)</span><br>
   <b>Right-click</b> a bubble or line — more actions<br>
@@ -2024,7 +2024,7 @@ $('#redoBtn').onclick = redo;
 
 /* =====================================================================
    Canvas gestures
-   left click empty -> new note        left click bubble -> open
+   left click empty -> close or create   left click bubble -> open
    left drag empty  -> pan             left drag bubble  -> move it and its branches (Shift: alone;
    Shift+drag empty -> select (box)                          a selected bubble: the whole selection)
    Shift+click bubble -> add to / remove from the selection
@@ -2164,9 +2164,9 @@ function endGesture(e, cancelled) {
     if (g.button === 0 && g.id && g.shift) togglePicked(g.id);
     else if (g.button === 0 && g.id) { if (picked.size) setPicked([]); select(g.id); }
     else if (g.button === 0 && !g.edge) {
-      if (picked.size) setPicked([]);   // a click on empty space first clears the selection
-      else if (preview) { if (selectedId) closePanel(); }
-      else { const w = toWorld(e.clientX, e.clientY); createNote(w.x, w.y); }
+      if (selectedId) closePanel();
+      else if (picked.size) setPicked([]);
+      else if (!preview) { const w = toWorld(e.clientX, e.clientY); createNote(w.x, w.y); }
     }
     else if (g.button === 2 && g.id) nodeMenu(g.id, e.clientX, e.clientY);
     else if (g.button === 2 && g.edge && !preview) edgeMenu(g.edge, e.clientX, e.clientY);

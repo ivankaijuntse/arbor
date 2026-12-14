@@ -44,7 +44,8 @@ The app opens with an example epistemology tree you can explore or delete.
 
 | Action | How |
 |---|---|
-| New note | Click empty space |
+| Close a note | Click empty space, press Esc, or click × |
+| New note | Click empty space with no note open or selected |
 | Open a note | Click its bubble |
 | Make a note a branch of another | Right-drag it onto the other (or Alt+drag) |
 | Show mutual opposition | Ctrl + right-drag, or choose **Oppose…** and select another bubble |

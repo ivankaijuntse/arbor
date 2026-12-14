@@ -18,7 +18,8 @@ purpose (the owner asked for no arrows or curves).
 ## Features (what the user sees)
 
 **Notes and links**
-- Click empty space to make a new note. A new note left blank is removed again.
+- Click empty space to close the open note or clear a selection. With neither active,
+  clicking empty space makes a new note. A new note left blank is removed on close.
 - Click a bubble to open its panel, which shows the title, text, "Stems from …" lines, a list
   of branches, and the buttons ＋ Branch, Tidy, Detach and Delete.
 - Right-drag (or Alt+drag) note A onto note B to make A a branch of B: **the dragged note
