@@ -198,6 +198,8 @@
   #menu .label { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-soft); padding: 6px 10px 3px; }
   #toast { position: fixed; left: 50%; top: 18px; transform: translate(-50%, -10px); opacity: 0; z-index: 30; padding: 9px 16px; font-size: 13.5px; transition: opacity .2s, transform .2s; pointer-events: none; }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #toast.show.has-action { pointer-events: auto; }
+  #toast button { margin-left: 12px; border: 1px solid var(--rule); background: var(--bubble); color: var(--ink); font: inherit; padding: 3px 10px; border-radius: 6px; cursor: pointer; }
 
   /* ---------- Sharing ---------- */
   #previewBar {
@@ -616,18 +618,20 @@ function loadStore() {
         return { spaces, order, currentId: spaces[raw.currentId] ? raw.currentId : order[0], views: raw.views || {}, helpHidden: !!raw.helpHidden,
                  theme: raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : null,   // null: follow the system
                  autoTidy: raw.autoTidy && typeof raw.autoTidy === 'object' ? raw.autoTidy : {},   // spaceId -> true
+                 backup: raw.backup && typeof raw.backup === 'object' ? raw.backup : {},   // see Automatic backup
                  panelPos: raw.panelPos && isFinite(raw.panelPos.x) && isFinite(raw.panelPos.y) ? { x: +raw.panelPos.x, y: +raw.panelPos.y } : null };   // null: docked right
       }
     }
   } catch (e) { console.warn('Could not read saved spaces', e); }
   const s = newSpace('First inquiry');
-  return { spaces: { [s.id]: s }, order: [s.id], currentId: s.id, views: {}, helpHidden: false, theme: null, autoTidy: {}, panelPos: null };
+  return { spaces: { [s.id]: s }, order: [s.id], currentId: s.id, views: {}, helpHidden: false, theme: null, autoTidy: {}, panelPos: null, backup: {} };
 }
 let saveTimer = null;
 function save() {
   if (preview) return;   // a shared space being previewed is never stored
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 250);
+  scheduleBackup();
 }
 function saveNow() {
   clearTimeout(saveTimer);
@@ -1962,6 +1966,8 @@ $('#spacesBtn').onclick = e => {
       nameEl.focus(); nameEl.select();
     } },
     { text: 'Open a file…', run: () => { fileInput.value = ''; fileInput.click(); } },
+    '-',
+    ...backupMenuItems(),
     ...(preview ? [] : [{ text: 'Delete this space…', danger: true, run: deleteSpace }]),
   ], r.left, r.bottom + 6);
 };
@@ -2084,6 +2090,9 @@ async function openSharedLink(url) {
   return true;
 }
 async function openSharedFile(file) {
+  let obj = null;
+  try { obj = JSON.parse(await file.text()); } catch (e) { /* reported below */ }
+  if (obj && obj.format === BACKUP_FORMAT) { restoreBackup(obj); return; }
   let shared;
   try { shared = await SpaceCodec.fromFile(file); }
   catch (e) { toast(`Could not open “${file.name}”: ${e.message}`); return; }
@@ -2218,6 +2227,185 @@ $('#autoTidyBtn').onclick = () => {
   saveNow();
 };
 
+/* ---------- Automatic backup ----------
+   Where the browser allows it (Chrome and Edge on a computer), you pick a
+   folder once and Arbor writes every space there a few seconds after each
+   change, as "<name> (<id>).arbor.json": the same format as a shared
+   file, so "Open a file…" brings one back. The folder handle is kept in
+   IndexedDB (localStorage can't hold it); after a restart the browser
+   may ask again before Arbor can write there. Every browser also gets
+   "Download all spaces": one "Arbor backup <date>.arbor.json" holding all
+   spaces, which "Open a file…" restores. Without automatic backup, a
+   reminder appears after a week without one.
+   store.backup = { folder, files: { spaceId: fileName }, last, since } */
+const BACKUP_FORMAT = 'arbor-backup';
+const canPickFolder = typeof showDirectoryPicker === 'function' && isSecureContext;
+var backupDir = null, backupState = 'off', backupTimer = null, backupBusy = false;   // var: save() may run before this point
+const backupWritten = new Map();   // spaceId -> file contents written this visit
+
+function arborDb(mode, fn) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('arbor', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('kv');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('kv', mode), req = fn(tx.objectStore('kv'));
+      tx.oncomplete = () => { open.result.close(); resolve(req && req.result); };
+      tx.onerror = () => { open.result.close(); reject(tx.error); };
+    };
+  });
+}
+const dbGet = k => arborDb('readonly', st => st.get(k));
+const dbSet = (k, v) => arborDb('readwrite', st => st.put(v, k));
+const dbDelete = k => arborDb('readwrite', st => st.delete(k));
+
+function backupFileName(s) {
+  const base = (s.name || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'Untitled space';
+  return `${base} (${String(s.id).replace(/[^\w-]/g, '').slice(0, 8)})${SpaceCodec.FILE_EXT}`;
+}
+function scheduleBackup() {
+  if (backupState !== 'on') return;
+  clearTimeout(backupTimer);
+  backupTimer = setTimeout(runBackup, 3000);
+}
+function pauseBackup() {
+  backupState = 'paused';
+  toast(`Backups to “${store.backup.folder}” are paused until you allow the folder again.`, { label: 'Resume', run: resumeBackup });
+}
+async function runBackup() {
+  if (backupState !== 'on' || !backupDir) return;
+  if (backupBusy) { scheduleBackup(); return; }
+  backupBusy = true;
+  try {
+    if (await backupDir.queryPermission({ mode: 'readwrite' }) !== 'granted') { pauseBackup(); return; }
+    const files = store.backup.files || (store.backup.files = {});
+    let wrote = false;
+    for (const id of store.order) {
+      const s = store.spaces[id], json = JSON.stringify(SpaceCodec.encode(s), null, 1), name = backupFileName(s);
+      if (backupWritten.get(id) === json && files[id] === name) continue;
+      const out = await (await backupDir.getFileHandle(name, { create: true })).createWritable();
+      await out.write(json);
+      await out.close();
+      if (files[id] && files[id] !== name) await backupDir.removeEntry(files[id]).catch(() => {});   // the space was renamed
+      files[id] = name;
+      backupWritten.set(id, json);
+      wrote = true;
+    }
+    for (const id of Object.keys(files)) if (!store.spaces[id]) delete files[id];   // deleted spaces keep their last file
+    if (wrote) { store.backup.last = Date.now(); saveNow(); }
+  } catch (e) {
+    if (e.name === 'NotAllowedError' || e.name === 'SecurityError') pauseBackup();
+    else if (e.name === 'NotFoundError') { backupState = 'error'; toast(`The backup folder “${store.backup.folder}” is gone. Choose another in the spaces menu.`); }
+    else toast('Backup failed: ' + e.message);
+  } finally {
+    backupBusy = false;
+  }
+}
+async function chooseBackupFolder() {
+  let dir;
+  try { dir = await showDirectoryPicker({ id: 'arbor-backup', mode: 'readwrite', startIn: 'documents' }); }
+  catch (e) { if (e.name !== 'AbortError') toast('Could not use that folder: ' + e.message); return; }
+  backupDir = dir;
+  backupState = 'on';
+  backupWritten.clear();
+  store.backup = { ...store.backup, folder: dir.name, files: {} };
+  saveNow();
+  dbSet('backupDir', dir).catch(() => toast('This browser could not remember the folder; you may need to choose it again next time.'));
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  await runBackup();
+  if (backupState === 'on') toast(`Backing up to “${dir.name}”. Each space is saved there a few seconds after you change it.`);
+}
+async function resumeBackup() {
+  if (!backupDir) return chooseBackupFolder();
+  try {
+    if (await backupDir.requestPermission({ mode: 'readwrite' }) !== 'granted') { toast('Backups stay paused.'); return; }
+  } catch (e) { toast('Could not reach the backup folder: ' + e.message); return; }
+  backupState = 'on';
+  await runBackup();
+  if (backupState === 'on') toast(`Backing up to “${store.backup.folder}” again.`);
+}
+function stopBackup() {
+  const folder = store.backup.folder;
+  backupDir = null;
+  backupState = 'off';
+  clearTimeout(backupTimer);
+  store.backup = { ...store.backup, folder: null, files: {}, since: Date.now() };
+  saveNow();
+  dbDelete('backupDir').catch(() => {});
+  toast(`Automatic backup is off. The files already in “${folder}” stay there.`);
+}
+function downloadAllSpaces() {
+  saveNow();
+  const obj = { format: BACKUP_FORMAT, version: 1, created: Date.now(), spaces: store.order.map(id => SpaceCodec.encode(store.spaces[id]).space) };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Arbor backup ${new Date().toISOString().slice(0, 10)}${SpaceCodec.FILE_EXT}`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  store.backup.last = Date.now();
+  saveNow();
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  const n = store.order.length;
+  toast(`Downloaded a backup of ${n === 1 ? 'your space' : `all ${n} spaces`}. Open it with “Open a file…” to restore.`);
+}
+/** A backup file: add its spaces, skipping ones that are already here unchanged. */
+function restoreBackup(obj) {
+  if (!Array.isArray(obj.spaces)) { toast('This backup file is damaged.'); return; }
+  if (obj.version > 1) { toast('This backup was made with a newer version of Arbor.'); return; }
+  let added = 0, same = 0;
+  for (const raw of obj.spaces) {
+    let s;
+    try { s = normalizeSpace(JSON.parse(JSON.stringify(raw))); } catch (e) { continue; }
+    if (!s || !s.nodes) continue;
+    const mine = store.spaces[s.id];
+    if (mine && JSON.stringify(mine.nodes) === JSON.stringify(s.nodes) && mine.name === s.name) { same++; continue; }
+    if (mine || !s.id) { s.id = uid(); s.name = (s.name || 'Untitled space') + ' (from backup)'; }
+    store.spaces[s.id] = s;
+    store.order.push(s.id);
+    added++;
+  }
+  saveNow();
+  scheduleBackup();
+  if (!added) toast(same ? 'Everything in this backup is already here.' : 'This backup has no spaces in it.');
+  else toast(`Restored ${added === 1 ? 'a space' : added + ' spaces'} from the backup; find ${added === 1 ? 'it' : 'them'} in the spaces menu.` + (same ? ` ${same} already matched.` : ''));
+}
+function backupMenuItems() {
+  const items = [];
+  if (canPickFolder) {
+    if (backupState === 'on') items.push({ text: `Backing up to “${store.backup.folder}”`, hint: 'change', run: chooseBackupFolder }, { text: 'Stop backing up', run: stopBackup });
+    else if (backupState === 'paused') items.push({ text: `Resume backup to “${store.backup.folder}”`, run: resumeBackup }, { text: 'Stop backing up', run: stopBackup });
+    else items.push({ text: 'Back up automatically…', run: chooseBackupFolder });
+  }
+  items.push({ text: 'Download all spaces', run: downloadAllSpaces });
+  return items;
+}
+async function initBackup() {
+  if (!store.backup.since) { store.backup.since = Date.now(); saveNow(); }
+  if (canPickFolder && store.backup.folder) {
+    try { backupDir = await dbGet('backupDir'); } catch (e) { backupDir = null; }
+    if (backupDir) {
+      let p = 'denied';
+      try { p = await backupDir.queryPermission({ mode: 'readwrite' }); } catch (e) { /* treated as paused */ }
+      if (p === 'granted') { backupState = 'on'; runBackup(); }
+      else pauseBackup();
+      return;
+    }
+    store.backup.folder = null;   // the browser forgot the folder
+  }
+  // No automatic backup: remind once a week if there is something to lose.
+  const quiet = Date.now() - Math.max(store.backup.last || 0, store.backup.since || 0);
+  const notes = store.order.reduce((k, id) => k + Object.keys(store.spaces[id].nodes).length, 0);
+  if (quiet > 7 * 864e5 && notes > 0 && !location.hash.startsWith(SpaceCodec.LINK_PREFIX)) {   // not over a shared link
+    store.backup.since = Date.now();   // once a week at most
+    saveNow();
+    toast('Your notes live only in this browser and haven’t been backed up for a week.',
+      canPickFolder ? { label: 'Back up automatically', run: chooseBackupFolder } : { label: 'Download backup', run: downloadAllSpaces });
+  }
+}
+
 /* ---------- Theme ----------
    Follows the system's light or dark setting until the button is used;
    after that the choice is remembered. */
@@ -2240,12 +2428,19 @@ $('#helpClose').onclick = () => setHelp(true);
 $('#helpToggle').onclick = () => setHelp(false);
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, action) {   // action: { label, run } adds a button and keeps the message up longer
   const t = $('#toast');
   t.textContent = msg;
+  t.classList.toggle('has-action', !!action);
+  if (action) {
+    const b = document.createElement('button');
+    b.textContent = action.label;
+    b.onclick = () => { t.classList.remove('show'); action.run(); };
+    t.append(b);
+  }
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+  toastTimer = setTimeout(() => t.classList.remove('show'), action ? 12000 : 3200);
 }
 
 addEventListener('beforeunload', saveNow);
@@ -2258,6 +2453,7 @@ if (location.hash.startsWith(SpaceCodec.LINK_PREFIX)) {
 } else {
   loadSpaceView();
 }
+initBackup();
 
 // Exposed for future sharing work and for debugging.
 window.Arbor = { SpaceCodec, get space() { return space; } };

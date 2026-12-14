@@ -63,7 +63,13 @@ Notes are saved in your browser's local storage on this device only.
 
 - Clearing your browser's site data deletes them.
 - They don't sync between devices or browsers.
-- To keep a backup or move a space elsewhere, download it as a file.
+- **Automatic backup** (Chrome or Edge on a computer): in the spaces menu, choose
+  **Back up automatically…** and pick a folder. A folder inside OneDrive or Google Drive also
+  syncs it to the cloud. Arbor then saves every space there a few seconds after each change.
+- **Any browser:** **Download all spaces** in the spaces menu saves one backup file. If you
+  haven't backed up for a week, Arbor reminds you.
+- **Restoring:** open a backup file with **Open a file…**, or drop it onto Arbor. Spaces that
+  aren't already there are added back.
 
 ## Running it locally
 

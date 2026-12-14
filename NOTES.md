@@ -60,6 +60,23 @@ purpose (the owner asked for no arrows or curves).
 - **Share file:** `<name>.arbor.json` can be downloaded, or opened by drag-and-drop or the file
   picker. Files have no size limit.
 
+**Backup** (spaces menu)
+- **Back up automatically…** (Chrome and Edge on a computer, via the File System Access API):
+  - You pick a folder once, ideally one synced by OneDrive or Google Drive.
+  - Arbor writes every space there 3 seconds after a change, as
+    `<name> (<id8>).arbor.json`, in the normal space-file format.
+  - Renaming a space replaces its file. Deleted spaces keep their last file.
+  - The folder handle is stored in IndexedDB (`arbor` db, `kv` store, key `backupDir`).
+  - After a browser restart, the browser may ask again: a toast offers **Resume**.
+- **Download all spaces** works in every browser. It saves one file,
+  `Arbor backup <date>.arbor.json`, as `{ format: 'arbor-backup', version: 1, created, spaces: [...] }`.
+- Opening a backup file with "Open a file…" or by dropping it **restores** it:
+  - Spaces not already present are added.
+  - Unchanged ones are skipped.
+  - A changed one comes back as "<name> (from backup)".
+- **Reminder:** without automatic backup, a toast with a backup button appears after 7 days
+  without one, if there are notes.
+
 **Other**
 - **Undo/redo:** Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z.
 - **Dark mode:** sun/moon button. It follows the system until it's clicked once, and is set
@@ -97,6 +114,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | Moving the note panel | `placePanel`, `togglePanelDock`, drag on `.panel-head` |
 | View helpers | `visibleWidth`, `zoomAt`, `fit`, `ensureVisible`, `nodeAt` |
 | Canvas gestures | pointer handling: click, drag, right-drag linking, pan, box select |
+| Automatic backup | `chooseBackupFolder`, `runBackup`, `downloadAllSpaces`, `restoreBackup`, `initBackup` |
 | Menus / Spaces / Sharing / Example / Keyboard / Theme / Boot | as named |
 
 **Data shapes**
@@ -105,7 +123,8 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 space = { id, name, created, updated, rootId,
           nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created } } }
 store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}},
-          helpHidden, theme: 'dark'|'light'|null, autoTidy: {spaceId: true}, panelPos: {x,y}|null }
+          helpHidden, theme: 'dark'|'light'|null, autoTidy: {spaceId: true}, panelPos: {x,y}|null,
+          backup: { folder, files: {spaceId: fileName}, last, since } }
 ```
 
 - The data is a DAG, not a strict tree. `parents[0]` is the first parent.
@@ -142,6 +161,10 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
     `7aa8e9f`.
   - In testing, desktop Chromium's built-in autocorrect changed nothing; it only underlines.
 - **No cap on the number of parents.** Offered, not requested.
+- **Backup goes to a folder the owner picks.** There is no server, so cloud sync isn't
+  possible. The owner chose the folder option over a daily download or reminders only. It only
+  works in Chrome and Edge on a computer; other browsers get "Download all spaces" and the
+  weekly reminder.
 
 ## Known limits / possible next steps
 
