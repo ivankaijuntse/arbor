@@ -57,7 +57,7 @@ The app opens with an example epistemology tree you can explore or delete.
 | Delete | Delete key, or Delete in the panel |
 | Undo / redo | Ctrl+Z / Ctrl+Y |
 | Pan / zoom | Drag empty space / scroll |
-| Move the note panel | Drag its top bar, or use the button next to × |
+| Float the note panel | Click **Float on the right** next to ×, then drag the top bar anywhere. Click **Dock to the right** to restore full height. |
 
 ## More features
 
