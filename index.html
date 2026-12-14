@@ -84,6 +84,9 @@
   .node.floating .body { stroke-dasharray: 5 4; stroke: var(--ink-soft); }
   .node.selected .halo { fill: var(--accent-soft); }
   .node.selected .body { stroke: var(--accent); stroke-width: 2.6; stroke-dasharray: none; }
+  .node.picked .halo { fill: var(--accent-soft); }
+  .node.picked .body { stroke: var(--accent); stroke-width: 2.2; stroke-dasharray: none; }
+  #temp rect.box { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
   .node.drop-ok .body { stroke: var(--accent); stroke-width: 3; fill: var(--drop-fill); }
   .node.drop-bad .body { stroke: var(--danger); stroke-width: 3; stroke-dasharray: 3 3; }
   .node text { font-family: var(--serif); font-size: 15px; fill: var(--ink); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
@@ -193,6 +196,12 @@
     background: var(--preview-bg); border-color: var(--preview-border);
   }
   body.previewing #previewBar { display: flex; }
+  #pickBar {
+    position: fixed; top: 14px; right: 14px; z-index: 6;   /* the note panel's corner, free while selecting */
+    display: none; align-items: center; gap: 2px; padding: 4px 4px 4px 14px; font-size: 13.5px;
+  }
+  body.picking #pickBar { display: flex; }
+  #pickCount { margin-right: 8px; color: var(--ink-soft); white-space: nowrap; }
   body.previewing #toast { top: 66px; }
   @media (max-width: 1180px) and (min-width: 761px) {
     #previewBar { top: 64px; left: 14px; transform: none; }
@@ -233,6 +242,7 @@
     #help, #helpToggle { display: none !important; }
     #previewBar { top: auto; bottom: 66px; max-width: calc(100% - 20px); }
     body.previewing #toast { top: 18px; }
+    #pickBar { top: 66px; right: 10px; }
   }
 </style>
 <script>
@@ -303,6 +313,8 @@
   <b>Right-click</b> a bubble or line — more actions<br>
   <b>Drag</b> a bubble — move it with its branches <span style="opacity:.75">(<kbd>Shift</kbd>: just the bubble)</span><br>
   <b>Tidy</b> a bubble — fan out its branches <span style="opacity:.75">(panel, right-click or <kbd>T</kbd>)</span><br>
+  <b>Shift+drag</b> space — select several <span style="opacity:.75">(<kbd>Shift</kbd>+click: one more)</span><br>
+  <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> — copy, paste unconnected copies at the pointer<br>
   <b>Drag</b> space — pan · <b>Scroll</b> — zoom
 </div>
 <button class="btn card edit-only" id="helpToggle" title="Show controls">? Controls</button>
@@ -325,6 +337,14 @@
   </div>
   <div class="meta" id="meta" style="padding-bottom:12px"></div>
 </aside>
+
+<div id="pickBar" class="card" role="toolbar" aria-label="Selected notes">
+  <span id="pickCount"></span>
+  <button class="btn edit-only" id="pickDuplicate" title="Put unconnected copies beside them">Duplicate</button>
+  <button class="btn" id="pickCopy" title="Copy (Ctrl+C), then paste with Ctrl+V where the pointer is">Copy</button>
+  <button class="btn danger edit-only" id="pickDelete" title="Delete these notes (Del)">Delete</button>
+  <button class="btn icon" id="pickClear" title="Clear the selection (Esc)" aria-label="Clear the selection">×</button>
+</div>
 
 <div id="previewBar" class="card" role="status">
   <span><span class="muted" id="previewKind">Shared space:</span> <b id="previewName"></b> <span class="muted">· read-only</span></span>
@@ -1125,6 +1145,7 @@ function syncDom() {
     e.g.classList.toggle('root', n.id === main);
     e.g.classList.toggle('floating', !attached.has(n.id));
     e.g.classList.toggle('selected', n.id === selectedId);
+    e.g.classList.toggle('picked', picked.has(n.id));
 
     for (const p of n.parents) {
       const k = edgeKey(p, n.id);
@@ -1211,6 +1232,7 @@ function commit() {
   syncDom();
   syncPositions();
   refreshPanel();
+  updatePickBar();   // undo can remove selected notes
   save();
 }
 
@@ -1301,12 +1323,10 @@ function detach(id) {
   commit();
 }
 
-/** Delete a note; its branches move up to stem from each of its parents. */
-function deleteNote(id) {
-  if (!editable()) return;
+/** Remove a note (no undo or saving); its branches move up to stem from each of its parents. */
+function removeNote(id) {
   const n = N(id);
   if (!n) return;
-  checkpoint();
   for (const c of n.children) {
     const k = N(c);
     const at = k.parents.indexOf(id);
@@ -1323,11 +1343,102 @@ function deleteNote(id) {
   }
   delete space.nodes[id];
   disp.delete(id);
+  picked.delete(id);
   if (!space.rootId || !N(space.rootId)) space.rootId = Object.keys(space.nodes)[0] || null;
   if (freshId === id) freshId = null;
   if (selectedId === id) closePanel(true);
+}
+/** Delete notes as one undo step. */
+function deleteNotes(ids) {
+  ids = [...ids].filter(id => N(id));
+  if (!editable() || !ids.length) return;
+  checkpoint();
+  for (const id of ids) removeNote(id);
   autoTidy();
   commit();
+  updatePickBar();
+  if (ids.length > 1) toast(`Deleted ${ids.length} notes.`);
+}
+const deleteNote = id => deleteNotes([id]);
+
+/* ---------- Selecting several notes ----------
+   Shift+drag on empty space draws a box; Shift+click adds or removes
+   one bubble. Selected notes can be dragged together, deleted, or copied
+   and pasted (Ctrl+C, Ctrl+V). Copies are new, unconnected notes: no
+   lines are copied, not even between the copied notes themselves. The
+   clipboard lives in this tab, so notes can be pasted into another space. */
+const picked = new Set();
+let clipboard = null;           // { notes: [{ title, text, dx, dy }] }, offsets from the copied group's centre
+let lastPaste = null;           // { x, y, n }: repeated pastes at one spot step down and right
+const pointer = { x: innerWidth / 2, y: innerHeight / 2 };   // last pointer position over the canvas
+
+function setPicked(ids) {
+  picked.clear();
+  for (const id of ids) if (N(id)) picked.add(id);
+  syncDom();
+  updatePickBar();
+}
+function togglePicked(id) {
+  if (selectedId && selectedId !== id && !picked.size) picked.add(selectedId);   // extend from the open note
+  if (selectedId) closePanel(true);
+  picked.has(id) ? picked.delete(id) : picked.add(id);
+  syncDom();
+  updatePickBar();
+}
+function updatePickBar() {
+  for (const id of [...picked]) if (!N(id)) picked.delete(id);
+  const n = picked.size;
+  $('#pickCount').textContent = n === 1 ? '1 note selected' : n + ' notes selected';
+  document.body.classList.toggle('picking', n > 0);
+}
+/** The notes Ctrl+C or Delete act on: the selection, else the open note. */
+const actingOn = () => picked.size ? [...picked] : selectedId && N(selectedId) ? [selectedId] : [];
+
+function copyNotes(ids) {
+  ids = ids.filter(id => N(id));
+  if (!ids.length) return false;
+  const cx = ids.reduce((a, id) => a + N(id).x, 0) / ids.length, cy = ids.reduce((a, id) => a + N(id).y, 0) / ids.length;
+  clipboard = { notes: ids.map(id => ({ title: N(id).title, text: N(id).text, dx: N(id).x - cx, dy: N(id).y - cy })) };
+  lastPaste = null;
+  return true;
+}
+/** Add copies of the clipboard's notes, centred on (x, y), and select them. */
+function placeCopies(x, y, verb = 'Pasted') {
+  if (!clipboard || !editable()) return;
+  discardFreshIfBlank();
+  closePanel(true);
+  checkpoint();
+  const ids = [];
+  for (const c of clipboard.notes) {
+    const n = { id: uid(), title: c.title, text: c.text, parents: [], children: [], x: x + c.dx, y: y + c.dy, created: Date.now() };
+    space.nodes[n.id] = n;
+    disp.set(n.id, { x: n.x, y: n.y });
+    ids.push(n.id);
+  }
+  if (!space.rootId || !N(space.rootId)) space.rootId = ids[0];
+  commit();
+  setPicked(ids);
+  toast(ids.length === 1 ? verb + ' a copy of the note.' : `${verb} copies of ${ids.length} notes.`);
+}
+/** Paste at the pointer; pasting again without moving steps each batch down and to the right. */
+function paste() {
+  if (!clipboard) { toast('Nothing copied yet. Select notes and press Ctrl+C.'); return; }
+  const w = toWorld(pointer.x, pointer.y);
+  if (lastPaste && Math.hypot(lastPaste.x - w.x, lastPaste.y - w.y) < 1) lastPaste.n++;
+  else lastPaste = { x: w.x, y: w.y, n: 0 };
+  const step = 36 * lastPaste.n;
+  placeCopies(w.x + step, w.y + step);
+}
+/** Copy notes and put the copies just to the right of the originals. */
+function duplicateNotes(ids) {
+  ids = ids.filter(id => N(id));
+  if (!ids.length || !editable()) return;
+  const left = Math.min(...ids.map(id => N(id).x - radius(id))), right = Math.max(...ids.map(id => N(id).x + radius(id)));
+  const cx = ids.reduce((a, id) => a + N(id).x, 0) / ids.length, cy = ids.reduce((a, id) => a + N(id).y, 0) / ids.length;
+  const saved = clipboard;
+  copyNotes(ids);
+  placeCopies(cx + (right - left) + 40, cy, 'Made');
+  clipboard = saved;   // duplicating leaves the clipboard as it was
 }
 
 function makeStartingNote(id) {
@@ -1449,6 +1560,10 @@ textEl.addEventListener('input', () => {
   save();
 });
 $('#panelClose').onclick = () => closePanel();
+$('#pickDuplicate').onclick = () => duplicateNotes([...picked]);
+$('#pickCopy').onclick = () => { const k = picked.size; copyNotes([...picked]); toast((k === 1 ? 'Copied the note.' : `Copied ${k} notes.`) + ' Paste with Ctrl+V where the pointer is.'); };
+$('#pickDelete').onclick = () => deleteNotes([...picked]);
+$('#pickClear').onclick = () => setPicked([]);
 $('#addBranch').onclick = () => selectedId && createNote(0, 0, selectedId);
 $('#detachBtn').onclick = () => selectedId && detach(selectedId);
 $('#tidyBtn').onclick = () => selectedId && tidy(selectedId);
@@ -1514,7 +1629,9 @@ $('#redoBtn').onclick = redo;
 /* =====================================================================
    Canvas gestures
    left click empty -> new note        left click bubble -> open
-   left drag empty  -> pan             left drag bubble  -> move it and its branches (Shift: alone)
+   left drag empty  -> pan             left drag bubble  -> move it and its branches (Shift: alone;
+   Shift+drag empty -> select (box)                          a selected bubble: the whole selection)
+   Shift+click bubble -> add to / remove from the selection
    right drag bubble -> connect        right click bubble/line -> menu
    ===================================================================== */
 let gesture = null, tempLine = null, dropTarget = null;
@@ -1543,11 +1660,18 @@ svg.addEventListener('pointermove', e => {
     g.moved = true;
     // In a read-only preview every drag pans.
     if (g.button === 2 && g.id && !preview) { g.mode = 'connect'; startConnect(g.id); }
+    else if (g.button === 0 && !g.id && g.shift) {
+      g.mode = 'box';
+      g.base = new Set(picked);
+      if (selectedId) { if (!picked.size) g.base.add(selectedId); closePanel(true); }
+      g.box = el('rect', { class: 'box' }, tempG);
+    }
     else if (g.button === 0 && g.id && !preview) {
-      // Drag moves the bubble with its branches; Shift+drag moves just the bubble.
+      // Drag moves the bubble with its branches; Shift+drag moves just the bubble; dragging a
+      // selected bubble moves the whole selection.
       g.mode = 'move';
       checkpoint();
-      g.moving = g.shift ? [g.id] : subtreeIds(g.id);
+      g.moving = picked.has(g.id) ? [...picked] : g.shift ? [g.id] : subtreeIds(g.id);
       els.get(g.id).g.classList.add('dragging');
     }
     else { g.mode = 'pan'; svg.classList.add('panning'); }
@@ -1564,6 +1688,21 @@ svg.addEventListener('pointermove', e => {
     tempLine.setAttribute('x2', w.x); tempLine.setAttribute('y2', w.y);
     const t = nodeAt(w.x, w.y);
     setDropTarget(t && t !== g.id ? t : null, g.id);
+  } else if (g.mode === 'box') {
+    const a = toWorld(g.sx, g.sy), b = toWorld(e.clientX, e.clientY);
+    const x0 = Math.min(a.x, b.x), y0 = Math.min(a.y, b.y), x1 = Math.max(a.x, b.x), y1 = Math.max(a.y, b.y);
+    g.box.setAttribute('x', x0); g.box.setAttribute('y', y0);
+    g.box.setAttribute('width', x1 - x0); g.box.setAttribute('height', y1 - y0);
+    // Every bubble the box touches.
+    picked.clear();
+    for (const id of g.base) picked.add(id);
+    for (const [id, d] of disp) {
+      if (!N(id)) continue;
+      const nx = Math.max(x0, Math.min(d.x, x1)), ny = Math.max(y0, Math.min(d.y, y1));
+      if (Math.hypot(d.x - nx, d.y - ny) <= radius(id)) picked.add(id);
+    }
+    for (const [id, e2] of els) e2.g.classList.toggle('picked', picked.has(id));
+    updatePickBar();
   } else if (g.mode === 'move') {
     const wdx = dx / view.k, wdy = dy / view.k;
     for (const id of g.moving) {
@@ -1584,11 +1723,14 @@ function endGesture(e, cancelled) {
   const g = gesture;
   gesture = null;
   svg.classList.remove('panning');
+  if (g.box) { g.box.remove(); g.box = null; }
   if (cancelled) { clearConnect(); return; }
   if (!g.moved) {
-    if (g.button === 0 && g.id) select(g.id);
+    if (g.button === 0 && g.id && g.shift) togglePicked(g.id);
+    else if (g.button === 0 && g.id) { if (picked.size) setPicked([]); select(g.id); }
     else if (g.button === 0 && !g.edge) {
-      if (preview) { if (selectedId) closePanel(); }
+      if (picked.size) setPicked([]);   // a click on empty space first clears the selection
+      else if (preview) { if (selectedId) closePanel(); }
       else { const w = toWorld(e.clientX, e.clientY); createNote(w.x, w.y); }
     }
     else if (g.button === 2 && g.id) nodeMenu(g.id, e.clientX, e.clientY);
@@ -1600,6 +1742,9 @@ function endGesture(e, cancelled) {
     const t = dropTarget;
     clearConnect();
     if (t) connect(t, g.id);   // the dragged note becomes a branch (child) of the one it's dropped on
+  } else if (g.mode === 'box') {
+    syncDom();
+    updatePickBar();
   } else if (g.mode === 'move') {
     els.get(g.id)?.g.classList.remove('dragging');
     autoTidy();   // a dragged bubble settles into its new place among its siblings
@@ -1609,6 +1754,7 @@ function endGesture(e, cancelled) {
   }
 }
 svg.addEventListener('pointerup', e => endGesture(e, false));
+svg.addEventListener('pointermove', e => { pointer.x = e.clientX; pointer.y = e.clientY; });   // where Ctrl+V pastes
 svg.addEventListener('pointercancel', e => endGesture(e, true));
 
 function startConnect(id) {
@@ -1664,6 +1810,16 @@ function hideMenu() { menu.classList.remove('open'); }
 addEventListener('pointerdown', e => { if (!menu.contains(e.target) && !e.target.closest('#spacesBtn')) hideMenu(); });
 
 function nodeMenu(id, x, y) {
+  if (picked.has(id) && picked.size > 1) {
+    const ids = [...picked], k = ids.length;
+    showMenu([
+      { label: k + ' notes selected' },
+      ...(preview ? [] : [{ text: 'Duplicate', run: () => duplicateNotes(ids) }]),
+      { text: 'Copy', hint: 'Ctrl+C', run: () => { copyNotes(ids); toast(`Copied ${k} notes. Paste with Ctrl+V.`); } },
+      ...(preview ? [] : ['-', { text: `Delete ${k} notes`, hint: 'Del', danger: true, run: () => deleteNotes(ids) }]),
+    ], x, y);
+    return;
+  }
   if (preview) { showMenu([{ text: 'Open', run: () => select(id) }], x, y); return; }
   const n = N(id), main = mainRootId();
   showMenu([
@@ -1751,6 +1907,7 @@ function loadSpaceView() {
   els.clear(); edgeEls.clear(); disp.clear();
   undoStack = []; redoStack = [];
   selectedId = null; freshId = null;
+  picked.clear(); updatePickBar();
   nameEl.value = space.name;
   document.title = (space.name || 'Untitled') + ' — Arbor';
   syncDom();
@@ -1927,13 +2084,21 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && shareBackdrop.classList.contains('open')) { closeShare(); return; }
   if (e.key === 'Escape') {
     if (menu.classList.contains('open')) hideMenu();
+    else if (picked.size) setPicked([]);
     else if (selectedId) closePanel();
     return;
   }
   if (typing) return;
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
-  else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) { e.preventDefault(); deleteNote(selectedId); }
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && (picked.size || selectedId)) { e.preventDefault(); deleteNotes(actingOn()); }
+  else if (mod && e.key.toLowerCase() === 'c' && actingOn().length && !String(getSelection())) {
+    e.preventDefault();
+    const k = actingOn().length;
+    copyNotes(actingOn());
+    toast((k === 1 ? 'Copied the note.' : `Copied ${k} notes.`) + ' Paste with Ctrl+V where the pointer is.');
+  }
+  else if (mod && e.key.toLowerCase() === 'v') { e.preventDefault(); paste(); }
   else if (!mod && e.key.toLowerCase() === 'f') fit();
   else if (!mod && e.key.toLowerCase() === 't' && selectedId) tidy(selectedId);
   else if (!mod && (e.key === '+' || e.key === '=')) zoomAt(visibleWidth() / 2, innerHeight / 2, 1.25);
