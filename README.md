@@ -1,0 +1,85 @@
+# Arbor
+
+**A notes app for philosophy where ideas grow like a tree.**
+
+Each note is a bubble on an open canvas. A note can branch from another, and one note can
+stem from several. The canvas shows only titles; click a bubble to read and write its text.
+
+**Open it:** https://ivankaijuntse.github.io/arbor/
+
+It runs entirely in your browser. There's no account or sign-up, and nothing is uploaded.
+
+## Getting started
+
+1. Click empty space to make a note and give it a title.
+2. Click a note, then **＋ Branch** to grow a new note from it.
+3. To connect notes you already have, **right-drag** one note onto another. The note you drag
+   becomes a branch of the one you drop it on. Do it again onto a different note to give it a
+   second parent.
+4. Press **Tidy** to fan a note's branches out evenly. Notes otherwise stay where you put them.
+
+The app opens with an example epistemology tree you can explore or delete.
+
+## Controls
+
+| Action | How |
+|---|---|
+| New note | Click empty space |
+| Open a note | Click its bubble |
+| Make a note a branch of another | Right-drag it onto the other (or Alt+drag) |
+| More actions (unlink, detach, tidy, delete…) | Right-click a bubble or a line |
+| Move a note with its branches | Drag it (hold Shift to move only that note) |
+| Tidy a note's branches | Tidy in the panel, right-click menu, or T |
+| Select several notes | Shift+drag on empty space, or Shift+click |
+| Copy / paste notes | Ctrl+C / Ctrl+V (pasted at the pointer, without links) |
+| Delete | Delete key, or Delete in the panel |
+| Undo / redo | Ctrl+Z / Ctrl+Y |
+| Pan / zoom | Drag empty space / scroll |
+| Move the note panel | Drag its top bar, or use the button next to × |
+
+## More features
+
+- **Spaces:** keep separate trees, switch between them, and rename them from the top bar.
+- **Auto tidy:** a switch in the bottom bar, set separately for each space. While it's on, the
+  space re-arranges itself after every change.
+- **Notes with several parents:** these sit between their parents. A group of notes all linked
+  to each other is laid out as an even shape, such as a triangle or a star.
+- **Dark mode:** follows your system setting until you click the sun/moon button.
+- **Phones and tablets:** the note panel becomes a sheet at the bottom, and your device's own
+  autocorrect works in notes.
+
+## Sharing
+
+Click **Share** in the top bar:
+
+- **Copy link:** the whole space is packed into the link itself, so it isn't stored on any
+  server. Whoever opens it sees a read-only preview and can save their own copy.
+- **Download file:** saves the space as `<name>.arbor.json`. Files have no size limit, unlike
+  links. Open a file by dropping it onto Arbor, or with **Open a file…** in the spaces menu.
+
+## Your data
+
+Notes are saved in your browser's local storage on this device only.
+
+- Clearing your browser's site data deletes them.
+- They don't sync between devices or browsers.
+- To keep a backup or move a space elsewhere, download it as a file.
+
+## Running it locally
+
+Arbor is a single file, `index.html`, with no dependencies or build step. You can open it
+directly, but sharing links work best when it's served:
+
+```sh
+python -m http.server 8765
+```
+
+Then open http://localhost:8765/.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `index.html` | The whole app: HTML, CSS and JavaScript |
+| `NOTES.md` | Detailed notes for developers: code layout, data formats, past decisions |
+| `AGENTS.md`, `CLAUDE.md` | Instructions for AI coding assistants (Codex, Claude Code) |
