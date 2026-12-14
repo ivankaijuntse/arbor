@@ -16,12 +16,17 @@ It runs entirely in your browser. There's no account or sign-up, and nothing is 
 3. To connect notes you already have, **right-drag** one note onto another. The note you drag
    becomes a branch of the one you drop it on. Do it again onto a different note to give it a
    second parent.
-4. Press **Tidy** to fan a note's branches out evenly. Notes otherwise stay where you put them.
+4. Press **Tidy** to arrange a note's branches and opposing notes. Notes otherwise stay where you put them.
 
 ### Show opposition
 
-Open a note, choose **Oppose…**, then click or tap another bubble. A dashed red line shows
-that the two ideas oppose each other. Either note can still be a branch of the other.
+Hold **Ctrl** and **right-drag** one bubble onto another to draw a dashed red opposition tie.
+You can also open a note, choose **Oppose…**, then click or tap another bubble.
+
+**Tidy** and **Auto tidy** count an opposition tie like a branch when arranging notes.
+For example, if two branches of a note oppose each other, tidying that note makes a
+triangle. Opposition is mutual and doesn't change which notes move together when dragged.
+Two notes can share both kinds of line. Tidy counts that pair once.
 
 In either note's **Opposes** list, select a title to open that note or **×** to remove the
 tie. You can also right-click the dashed line and choose **Remove opposition**.
@@ -35,10 +40,10 @@ The app opens with an example epistemology tree you can explore or delete.
 | New note | Click empty space |
 | Open a note | Click its bubble |
 | Make a note a branch of another | Right-drag it onto the other (or Alt+drag) |
-| Show mutual opposition | Choose **Oppose…** in a note, then select another bubble |
+| Show mutual opposition | Ctrl + right-drag, or choose **Oppose…** and select another bubble |
 | More actions (unlink, detach, tidy, delete…) | Right-click a bubble or a line |
 | Move a note with its branches | Drag it (hold Shift to move only that note) |
-| Tidy a note's branches | Tidy in the panel, right-click menu, or T |
+| Arrange branches and opposition ties | Tidy in the panel, right-click menu, or T |
 | Select several notes | Shift+drag on empty space, or Shift+click |
 | Copy / paste notes | Ctrl+C / Ctrl+V (pasted at the pointer, without links) |
 | Delete | Delete key, or Delete in the panel |
