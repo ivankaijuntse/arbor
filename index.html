@@ -637,7 +637,8 @@ const radius = id => metrics(N(id).title).r;
 const GAP = 16, MIN_EDGE = 44;
 const FAN_ARC = 150 * Math.PI / 180;    // widest fan for a non-root note
 const MAX_STEP = 50 * Math.PI / 180;    // widest angle between two siblings
-const fanChildren = id => N(id).children.filter(c => N(c).parents.length === 1);
+let fanSkip = null;   // during Tidy: notes already placed with their group, which fans leave alone
+const fanChildren = id => N(id).children.filter(c => N(c).parents.length === 1 && !(fanSkip && fanSkip.has(c)));
 
 function layoutSubtree(id, isRoot) {
   const r = radius(id);
@@ -721,9 +722,12 @@ function syncPositions() {
    Layout is only applied on request. Tidying a note arranges everything
    that stems from it, keeping the note itself in place:
    - notes with one parent fan out from it (the layout above);
-   - a note with several parents goes between them, as near their
-     midpoint as there is room for, and its own branches are then tidied
-     from there.
+   - notes with several parents are placed as a group. If the group and
+     the single-parent notes it stems from hang from one note, they are
+     spread out evenly as one shape (five notes all linked to each other
+     make a pentagon, whose lines draw a star), and their ordinary
+     branches fan outwards, away from it. A group that joins separate
+     parts of the tree just sits between its parents.
    Siblings keep the order in which they currently sit around their
    parent, so tidying evens out the user's arrangement rather than
    reshuffling it. */
@@ -737,10 +741,10 @@ function directionInto(n) {
   }
   return x || y ? Math.atan2(y, x) : 0;
 }
-function sortChildrenByPlacement(id) {
+function sortChildrenByPlacement(id, heading) {
   const n = N(id);
   if (n.children.length > 1) {
-    const ref = n.parents.length ? directionInto(n) : -Math.PI / 2;
+    const ref = heading !== undefined ? heading : n.parents.length ? directionInto(n) : -Math.PI / 2;
     const rel = c => {
       const a = Math.atan2(N(c).y - n.y, N(c).x - n.x) - ref;
       return n.parents.length ? ((a + Math.PI) % TAU + TAU) % TAU - Math.PI   // -180°..180° around "straight on"
@@ -749,13 +753,14 @@ function sortChildrenByPlacement(id) {
     const angle = new Map(n.children.map(c => [c, rel(c)]));
     n.children.sort((a, b) => angle.get(a) - angle.get(b));
   }
-  fanChildren(id).forEach(sortChildrenByPlacement);
+  for (const c of fanChildren(id)) sortChildrenByPlacement(c);
 }
-/** Fan out id's single-parent descendants around it. Returns the notes it placed. */
-function fanOut(id) {
+/** Fan out id's single-parent descendants around it, heading in its own direction unless told
+    otherwise. Returns the notes it placed. */
+function fanOut(id, heading) {
   const n = N(id);
-  sortChildrenByPlacement(id);
-  const base = directionInto(n), c = Math.cos(base), s = Math.sin(base);
+  sortChildrenByPlacement(id, heading);
+  const base = heading !== undefined ? heading : directionInto(n), c = Math.cos(base), s = Math.sin(base);
   const placed = [];
   for (const p of layoutSubtree(id, !n.parents.length).pts) {
     placed.push(p.id);
@@ -795,27 +800,173 @@ function placeBetweenParents(id, avoid = []) {
   const t = tn * (1 + lean) < tp ? -tn : tp;
   n.x = mx + ax * t; n.y = my + ay * t;
 }
+/** The direction pointing away from every line at a note that is already in place. */
+function awayFromLinks(id, placed) {
+  const n = N(id);
+  let x = 0, y = 0;
+  for (const k of [...n.parents, ...n.children]) {
+    if (!placed(k)) continue;
+    const o = N(k), d = Math.hypot(n.x - o.x, n.y - o.y) || 1;
+    x += (n.x - o.x) / d; y += (n.y - o.y) / d;
+  }
+  return Math.hypot(x, y) > 0.2 ? Math.atan2(y, x) : directionInto(n);
+}
+/** Place a group of notes with several parents. When the group, together with the single-parent
+    notes it stems from ("hubs"), hangs from one note in place, they are all arranged as one shape
+    in which notes k lines apart sit k lengths apart, so that notes all linked to each other spread
+    round a circle. When the group joins separate parts of the tree, only its own notes move: each
+    goes between its parents, and nothing else is disturbed. The same happens when the shape
+    would leave the hubs' own branches overlapping other notes. Returns the notes it moved. */
+function placeGroup(group, rootId, region, settled, allowShape = true) {
+  const inGroup = new Set(group);
+  const hubs = new Set();
+  for (const j of group) for (const p of N(j).parents)
+    if (p !== rootId && region.has(p) && settled.has(p) && N(p).parents.length === 1 && !fanSkip.has(p)) hubs.add(p);
+  const hangsFrom = new Set();
+  for (const k of [...hubs, ...group]) for (const p of N(k).parents) if (!hubs.has(p) && !inGroup.has(p)) hangsFrom.add(p);
+  const shape = allowShape && hangsFrom.size === 1;
+  if (!shape) hubs.clear();
+  const saved = shape ? new Map([...region].map(k => [k, [N(k).x, N(k).y]])) : null;
+  const free = [...hubs];
+  const avoid = [...settled, ...Object.keys(space.nodes).filter(k => !region.has(k))];
+  if (!shape) {
+    // Just one note, between its parents; the rest wait until its branches are fanned out.
+    const j = group.find(j => N(j).parents.every(p => !inGroup.has(p))) || group[0];
+    placeBetweenParents(j, avoid);
+    fanSkip.add(j);
+    return [j];
+  }
+  // Start each shared note between its parents, parents first.
+  const left = new Set(group);
+  while (left.size) {
+    const j = [...left].find(j => N(j).parents.every(p => !left.has(p))) || left.values().next().value;
+    left.delete(j);
+    placeBetweenParents(j, avoid);
+    avoid.push(j); free.push(j);
+  }
+  const freeSet = new Set(free);
+  // Ordinary branches of the hubs are fanned out again afterwards, so they are not in the way.
+  const tails = new Set(), stack = [...hubs].flatMap(h => fanChildren(h).filter(c => !freeSet.has(c)));
+  while (stack.length) { const t = stack.pop(); tails.add(t); stack.push(...fanChildren(t).filter(c => !freeSet.has(c))); }
+  const fixed = k => !freeSet.has(k) && !tails.has(k) && (settled.has(k) || !region.has(k));
+  const obstacles = Object.keys(space.nodes).filter(fixed);
+  const links = k => [...N(k).parents, ...N(k).children];
+  const linked = (a, b) => N(a).parents.includes(b) || N(b).parents.includes(a);
+  const edgeLen = (a, b) => radius(a) + radius(b) + MIN_EDGE;
+  // The group's notes and the notes in place that they link to ("anchors").
+  const anchors = [...new Set(free.flatMap(k => links(k).filter(fixed)))];
+  const members = free.concat(anchors), memberSet = new Set(members);
+  // Steps between notes, counting lines among the group's notes.
+  const steps = new Map(free.map(i => {
+    const d = new Map([[i, 0]]), q = [i];
+    while (q.length) { const a = q.shift(); for (const b of links(a)) if (memberSet.has(b) && !d.has(b)) { d.set(b, d.get(a) + 1); q.push(b); } }
+    return [i, d];
+  }));
+  let unit = 0, count = 0;
+  for (const a of members) for (const b of links(a)) if (memberSet.has(b)) { unit += edgeLen(a, b); count++; }
+  unit = count ? unit / count : 100;
+  const pos = k => N(k);
+  // Each note in turn moves to the weighted average of the spots its constraints want it at.
+  const relax = (rounds, constraints) => {
+    for (let it = 0; it < rounds; it++) for (const i of free) {
+      const n = N(i);
+      let sx = 0, sy = 0, sw = 0;
+      constraints(i, (k, d, w) => {
+        const o = pos(k);
+        let dx = n.x - o.x, dy = n.y - o.y, l = Math.hypot(dx, dy);
+        if (l < 1e-6) { dx = Math.cos(it + radius(i)); dy = Math.sin(it + radius(i)); l = 1; }
+        sx += w * (o.x + d * dx / l); sy += w * (o.y + d * dy / l); sw += w;
+      });
+      if (sw) { n.x = sx / sw; n.y = sy / sw; }
+    }
+  };
+  // 1. Shape: notes k steps apart want to be k units apart (a "stress" layout), so notes all
+  //    linked to one another spread round a circle.
+  if (shape) relax(400, (i, want) => {
+    for (const k of members) {
+      const h = steps.get(i).get(k);
+      if (k !== i && h) want(k, h * unit, 1 / (h * h));
+    }
+  });
+  // 2. Size: scale the group about its anchors until no line in it is shorter than usual.
+  let grow = 0;
+  if (shape)
+  for (const i of free) for (const k of links(i)) if (memberSet.has(k)) {
+    grow = Math.max(grow, edgeLen(i, k) / (Math.hypot(N(i).x - N(k).x, N(i).y - N(k).y) || 1));
+  }
+  if (grow) {
+    const c = anchors.length ? anchors : free;
+    const cx = c.reduce((a, k) => a + N(k).x, 0) / c.length, cy = c.reduce((a, k) => a + N(k).y, 0) / c.length;
+    for (const i of free) { const n = N(i); n.x = cx + (n.x - cx) * grow; n.y = cy + (n.y - cy) * grow; }
+  }
+  // 3. Room: push apart anything still too close, without otherwise changing the shape.
+  relax(150, (i, want) => {
+    const n = N(i);
+    for (const k of free.concat(obstacles)) {
+      if (k === i) continue;
+      const m = linked(i, k) ? edgeLen(i, k) : radius(i) + radius(k) + 2 * GAP;
+      if (Math.hypot(n.x - N(k).x, n.y - N(k).y) < m) want(k, m, 1);
+    }
+  });
+  for (const k of free) fanSkip.add(k);
+  if (shape) {
+    // Try fanning out the hubs' own branches; if they would land on other notes, give up the shape.
+    const placed = k => settled.has(k) || !region.has(k) || inGroup.has(k);
+    const fanned = [];
+    for (const k of free) for (const p of fanOut(k, awayFromLinks(k, placed))) if (p !== k) fanned.push(p);
+    const moved = [...new Set(free.concat(fanned))], movedSet = new Set(moved);
+    const everyone = obstacles.filter(k => !movedSet.has(k)).concat(moved);
+    const clash = moved.some(a => everyone.some(b => a !== b &&
+      Math.hypot(N(a).x - N(b).x, N(a).y - N(b).y) < radius(a) + radius(b)));
+    if (clash) {
+      for (const [k, [x, y]] of saved) { N(k).x = x; N(k).y = y; }
+      for (const k of free) fanSkip.delete(k);
+      return placeGroup(group, rootId, region, settled, false);
+    }
+  }
+  return free;
+}
 /** Arrange everything that stems from id, without undo or saving. */
 function tidyPositions(id) {
   const region = new Set(subtreeIds(id));
-  const settled = new Set(), waiting = new Set(), queue = [id];
-  while (queue.length || waiting.size) {
-    if (queue.length) {
-      for (const p of fanOut(queue.shift())) {
-        settled.add(p);
-        for (const c of N(p).children) if (N(c).parents.length > 1 && !settled.has(c)) waiting.add(c);
+  const settled = new Set(), waiting = new Set(), queue = [id], heading = new Map();
+  fanSkip = new Set();
+  try {
+    while (queue.length || waiting.size) {
+      if (queue.length) {
+        const q = queue.shift();
+        for (const p of fanOut(q, heading.get(q))) {
+          settled.add(p);
+          for (const c of N(p).children) if (N(c).parents.length > 1 && !settled.has(c)) waiting.add(c);
+        }
+        continue;
       }
-      continue;
+      // Next, the shared notes whose parents in this region are placed already or in the same group.
+      const group = new Set(waiting);
+      for (let changed = true; changed;) {
+        changed = false;
+        for (const j of group) if (N(j).parents.some(p => region.has(p) && !settled.has(p) && !group.has(p))) { group.delete(j); changed = true; }
+      }
+      if (!group.size) group.add(waiting.values().next().value);
+      // ...and of those, just the first and the ones linked to it, so that unrelated shared notes
+      // are placed one at a time, each after the branches of the one before have been fanned out.
+      const first = group.values().next().value, linkedGroup = new Set([first]), todo = [first];
+      while (todo.length) {
+        const a = todo.pop();
+        for (const b of [...N(a).parents, ...N(a).children]) if (group.has(b) && !linkedGroup.has(b)) { linkedGroup.add(b); todo.push(b); }
+      }
+      for (const j of [...group]) if (!linkedGroup.has(j)) group.delete(j);
+      for (const j of group) { waiting.delete(j); }
+      const moved = placeGroup([...group], id, region, settled);
+      for (const j of group) if (moved.includes(j)) settled.add(j); else waiting.add(j);
+      const placed = k => settled.has(k) || !region.has(k);
+      for (const m of moved) heading.set(m, awayFromLinks(m, placed));
+      queue.push(...moved);   // fan out their ordinary branches, away from the group
     }
-    // Next, a shared note whose parents inside this region are all in their final places.
-    const ready = [...waiting].find(j => N(j).parents.every(p => !region.has(p) || settled.has(p))) || waiting.values().next().value;
-    waiting.delete(ready);
-    if (ready !== id) placeBetweenParents(ready, [...settled, ...Object.keys(space.nodes).filter(k => !region.has(k))]);
-    settled.add(ready);
-    queue.push(ready);
+  } finally {
+    fanSkip = null;
   }
-}
-function tidy(id) {
+}function tidy(id) {
   if (!editable() || !N(id) || !N(id).children.length) return;
   checkpoint();
   tidyPositions(id);
