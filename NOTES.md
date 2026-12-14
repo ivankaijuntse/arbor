@@ -1,0 +1,176 @@
+# Arbor: notes for whoever works on this next
+
+Read this first. It covers what Arbor is, how the code is laid out, what has been decided and
+why, and how the owner likes to work.
+
+## What Arbor is
+
+Arbor is a philosophy notes app where notes grow like a tree. Each note is a round **bubble**
+on an endless canvas that shows only its title. Clicking a bubble opens a **panel** with the
+note's text. Notes branch from other notes, and the lines between them are plain lines, on
+purpose (the owner asked for no arrows or curves).
+
+- Live site: https://ivankaijuntse.github.io/arbor/ (GitHub Pages, served from `main`, root folder)
+- Repo: https://github.com/ivankaijuntse/arbor
+- No build step, no dependencies, no server. Everything is in **`index.html`** (about 2,300
+  lines of HTML, CSS and vanilla JS, drawn with SVG).
+
+## Features (what the user sees)
+
+**Notes and links**
+- Click empty space to make a new note. A new note left blank is removed again.
+- Click a bubble to open its panel, which shows the title, text, "Stems from …" lines, a list
+  of branches, and the buttons ＋ Branch, Tidy, Detach and Delete.
+- Right-drag (or Alt+drag) note A onto note B to make A a branch of B: **the dragged note
+  becomes the child**.
+  - Doing it again onto another note gives A **several parents**.
+  - Dropping onto a note that's already a parent shows "Already connected".
+  - A drop that would make a loop is refused.
+- Right-click a bubble or a line for more actions. Right-clicking a single line offers
+  "Remove connection".
+- Detach cuts a note from its parent. With several parents, it becomes "Detach from all
+  parents".
+- Deleting a note moves its branches up to every one of its parents.
+- Drag a bubble to move it together with everything that stems from it. Shift-drag moves just
+  that bubble.
+
+**Layout**
+- Notes stay where you put them. Layout is **optional**.
+- **Tidy** (panel button, right-click, or the T key) fans a note's branches out evenly by
+  angle, and recursively does the same for their branches.
+- A note with two or more parents goes **between its parents**: the same distance from each,
+  on one side of the line joining them, as close as it can get without overlapping.
+- A group of notes that are all linked to one another, hanging from one note, is laid out as a
+  **regular shape**: 3 make a triangle and 5 make a pentagon/star. This uses a stress layout in
+  which notes k links apart sit about k lengths apart. If the shape would overlap other notes,
+  it falls back to placing each note between its parents.
+- **Auto tidy** is a switch in the bottom bar, set **per space** and off by default. While it's
+  on, every change re-tidies, and the re-tidy is part of the same undo step.
+
+**Selecting several notes**
+- Shift + left-drag on empty space draws a box, and Shift+click adds or removes one note.
+- A bar at the top right offers Duplicate, Copy, Delete and ×.
+- Ctrl+C copies and Ctrl+V pastes at the pointer.
+- **Copies keep no links at all**, not even between the copied notes. The owner asked for this.
+
+**Spaces and sharing**
+- Several **spaces** (separate trees) can be switched and renamed from the top bar.
+- **Share link:** the whole space travels in the URL after `#s=`, so nothing is uploaded.
+  Opening a link shows a read-only **preview** with "Save a copy".
+- **Share file:** `<name>.arbor.json` can be downloaded, or opened by drag-and-drop or the file
+  picker. Files have no size limit.
+
+**Other**
+- **Undo/redo:** Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z.
+- **Dark mode:** sun/moon button. It follows the system until it's clicked once, and is set
+  early in `<head>` so the page doesn't flash light first.
+- **Note panel:** docked on the right by default.
+  - Drag its top bar to float it anywhere. The spot is remembered.
+  - The button next to × (or double-clicking the bar) moves it to the middle or docks it again.
+  - On phones it is a bottom sheet.
+- **Help card:** at the bottom left, with "? Controls" to bring it back.
+- **Example space:** an epistemology tree ("Safety condition" stems from both Reliabilism and
+  Virtue epistemology).
+- **Autocorrect:** Arbor relies on the **device's own autocorrect** (`autocorrect="on"`,
+  `autocapitalize="sentences"`, `spellcheck`).
+  - An in-app autocorrect was built, then removed at the owner's request; see Decisions.
+  - On desktop Chrome/Edge this means misspellings are only underlined.
+
+## Code map (`index.html`)
+
+The JS is one IIFE in the second `<script>`. Section banners in the code (search for them):
+
+| Section | What's there |
+|---|---|
+| `<head>` script | sets `data-theme` before first paint |
+| CSS | colours are variables on `:root`; dark palette under `:root[data-theme="dark"]`; phone rules in `@media (max-width: 760px)` |
+| Data model | `space` shape, `uid`, `SpaceCodec` (files and links), `normalizeSpace` |
+| Local persistence | `STORE_KEY = 'arbor.store.v1'`, `loadStore`, `save` (debounced), `saveNow` |
+| State | `store`, `space`, `view {x,y,k}`, `selectedId`, `preview`, undo stacks |
+| Graph helpers / Bubble measuring | parents/children helpers, bubble radius from the title |
+| Tidy | `layoutSubtree`, `fanChildren`, `placeBetweenParents`, `placeGroup` (shapes) |
+| Auto tidy | `autoTidyOn`, `autoTidy`, `tidy(id)` |
+| Rendering | `syncDom` (creates/updates SVG), `draw` (positions, animation) |
+| Mutations | `checkpoint`/`restore`/`commit` (undo), link/unlink/detach/delete |
+| Selecting several notes | box select, `copyNotes`, `pasteNotes`, `duplicateNotes`, `deleteNotes` |
+| Panel | `select`, `closePanel`, `fillPanel`, field listeners |
+| Moving the note panel | `placePanel`, `togglePanelDock`, drag on `.panel-head` |
+| View helpers | `visibleWidth`, `zoomAt`, `fit`, `ensureVisible`, `nodeAt` |
+| Canvas gestures | pointer handling: click, drag, right-drag linking, pan, box select |
+| Menus / Spaces / Sharing / Example / Keyboard / Theme / Boot | as named |
+
+**Data shapes**
+
+```
+space = { id, name, created, updated, rootId,
+          nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created } } }
+store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}},
+          helpHidden, theme: 'dark'|'light'|null, autoTidy: {spaceId: true}, panelPos: {x,y}|null }
+```
+
+- The data is a DAG, not a strict tree. `parents[0]` is the first parent.
+- Old data with a single `parent` is converted by `normalizeSpace`. **Keep old saved data,
+  links and files opening.**
+- File format: `{ format: 'arbor-space', version: 2, space }`.
+- Link format: `#s=` + `z` + base64url(deflate-raw(JSON)), or `j` + base64url(JSON) where
+  compression isn't available.
+  - The JSON is `{ f:'arbor', v:3, n:name, r:rootIndex, d:[[title, text, parents, x, y], ...] }`.
+  - `parents` is -1, an index, or an array of indexes.
+  - v1 and v2 links still open.
+
+**Gotchas**
+- `restore()` rebuilds node objects. Re-fetch nodes with `N(id)` after an undo; don't hold on
+  to old references.
+- `preview` (a shared link being viewed) must never be saved. `save()` checks this, and
+  `.edit-only` elements are hidden in preview.
+- Undo is snapshot-based: call `checkpoint()` before a change and `commit()` after it.
+
+## Decisions and why
+
+- **Plain straight lines** between notes, at the owner's request.
+- **The dragged note becomes the child** when linking. This was reversed from the first version
+  at the owner's request.
+- **Layout is optional.** Automatic layout was removed because it moved notes the owner had
+  placed. Tidy is manual, with an opt-in auto tidy per space.
+- **Shared notes sit between their parents.** Groups of linked notes form even shapes, as the
+  owner wanted for their example (a, n, b, test7, "this one" forming a star).
+- **Duplicates have no links.**
+- **No in-app autocorrect.**
+  - A typo list, and later a dictionary corrector, were built: a 460 KB `words.txt` made from
+    wordfreq (CC BY-SA) and Hunspell/SCOWL.
+  - The owner then chose the system autocorrect instead, and all of it was removed in
+    `7aa8e9f`.
+  - In testing, desktop Chromium's built-in autocorrect changed nothing; it only underlines.
+- **No cap on the number of parents.** Offered, not requested.
+
+## Known limits / possible next steps
+
+- When a note in a shaped group is pulled into the shape, its old parent's other branches
+  aren't re-spread, so a gap may be left.
+- A shared note moves whenever either parent is dragged.
+- Tidy keeps a shared note clear of other notes, but its own branches may overlap them in
+  crowded areas.
+- The floating panel can't be resized (386 × up to 600 px).
+- The top bar is slightly too wide on very narrow phones.
+
+## How the owner likes to work
+
+- **Ask** when a feature has a choice the owner didn't anticipate. Offer 2–3 options with a
+  recommended one. Don't ask about things you can decide or look up.
+- **Test in a real browser** before committing. Serve the folder locally with
+  `py -m http.server 8765` and open http://localhost:8765/.
+  - Back up `localStorage['arbor.store.v1']` before testing and restore it afterwards.
+  - To simulate typing, insert one character at a time with
+    `document.execCommand('insertText', …)`.
+- **Commit, then ask "Push it to GitHub Pages?"** The usual answer is "Yes, push it". After
+  pushing, wait for the Pages build:
+  - `gh api repos/ivankaijuntse/arbor/pages/builds/latest` should show `built` for the new
+    commit.
+  - Then fetch the live page with a cache-busting query and check that the new code is there.
+- After a push, remind the owner that a browser which loaded the site in the last 10 minutes
+  may need **Ctrl+F5**.
+- Shared links open with their saved positions; only Tidy moves notes. To see a layout
+  change on a link, use "Save a copy", then Tidy.
+- Explain results in plain language, with what was tested and what wasn't.
+- The owner works on Windows with PowerShell. The GitHub CLI is at
+  `C:\Program Files\GitHub CLI\gh.exe`.
