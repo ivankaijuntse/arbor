@@ -721,9 +721,9 @@ function syncPositions() {
    Layout is only applied on request. Tidying a note arranges everything
    that stems from it, keeping the note itself in place:
    - notes with one parent fan out from it (the layout above);
-   - a note with several parents goes just beyond the midpoint of its
-     parents, heading the way they point, and its own branches are then
-     tidied from there.
+   - a note with several parents goes between them, as near their
+     midpoint as there is room for, and its own branches are then tidied
+     from there.
    Siblings keep the order in which they currently sit around their
    parent, so tidying evens out the user's arrangement rather than
    reshuffling it. */
@@ -766,26 +766,34 @@ function fanOut(id) {
   }
   return placed;
 }
-/** Put a note with several parents just beyond their midpoint, clear of each parent and of the notes in avoid. */
+/** Put a note with several parents between them: as close to their midpoint as it can sit while
+    staying clear of each parent and of the notes in avoid. With two parents it stays the same
+    distance from both, on whichever side of the line joining them has room, preferring the side
+    the parents point towards. */
 function placeBetweenParents(id, avoid = []) {
   const n = N(id), ps = n.parents.map(N), rj = radius(id);
   const mx = ps.reduce((a, p) => a + p.x, 0) / ps.length, my = ps.reduce((a, p) => a + p.y, 0) / ps.length;
-  // Head the way the parents themselves point; failing that, away from the parents' own parents, or down.
-  let ux = 0, uy = 0;
-  for (const p of ps) if (p.parents.length) { const a = directionInto(p); ux += Math.cos(a); uy += Math.sin(a); }
-  if (Math.hypot(ux, uy) < 0.3) {
-    const [a, b] = ps;
-    ux = -(b.y - a.y); uy = b.x - a.x;                      // perpendicular to the first two parents
-    if (uy < 0 || (uy === 0 && ux < 0)) { ux = -ux; uy = -uy; }
-  }
-  const len = Math.hypot(ux, uy) || 1;
-  ux /= len; uy /= len;
-  let t = 0;
+  // The way the parents themselves point (zero if they don't agree or have no parents).
+  let hx = 0, hy = 0;
+  for (const p of ps) if (p.parents.length) { const a = directionInto(p); hx += Math.cos(a); hy += Math.sin(a); }
+  const hl = Math.hypot(hx, hy);
+  if (hl) { hx /= hl; hy /= hl; }
+  // The axis to search along: across the line between two parents, or the parents' heading for more.
+  let ax, ay;
+  if (ps.length === 2 || !hl) { ax = -(ps[1].y - ps[0].y); ay = ps[1].x - ps[0].x; }
+  else { ax = hx; ay = hy; }
+  const al = Math.hypot(ax, ay);
+  if (al) { ax /= al; ay /= al; } else { ax = 0; ay = 1; }
+  if (ax * hx + ay * hy < 0 || (!hl && ay < 0)) { ax = -ax; ay = -ay; }   // + is the preferred side
   const others = avoid.filter(o => o !== id && !n.parents.includes(o)).map(N);
-  const clear = () => ps.every(p => Math.hypot(mx + ux * t - p.x, my + uy * t - p.y) >= radius(p.id) + rj + MIN_EDGE)
-    && others.every(o => Math.hypot(mx + ux * t - o.x, my + uy * t - o.y) >= radius(o.id) + rj + GAP);
-  while (!clear() && t < 1e5) t += 4;
-  n.x = mx + ux * t; n.y = my + uy * t;
+  const clearAt = (x, y) => ps.every(p => Math.hypot(x - p.x, y - p.y) >= radius(p.id) + rj + MIN_EDGE)
+    && others.every(o => Math.hypot(x - o.x, y - o.y) >= radius(o.id) + rj + GAP);
+  // Nearest clear spot on each side; the preferred side wins unless the other is much closer.
+  const nearest = sign => { let t = 0; while (t < 1e5 && !clearAt(mx + sign * ax * t, my + sign * ay * t)) t += 4; return t; };
+  const tp = nearest(1), tn = nearest(-1);
+  const lean = hl ? Math.abs(ax * hx + ay * hy) : 0;   // how strongly the parents favour the + side
+  const t = tn * (1 + lean) < tp ? -tn : tp;
+  n.x = mx + ax * t; n.y = my + ay * t;
 }
 /** Arrange everything that stems from id, without undo or saving. */
 function tidyPositions(id) {
