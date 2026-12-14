@@ -117,7 +117,8 @@ purpose (the owner asked for no arrows or curves).
     against the right edge, leaving the canvas still. It follows the edge on resize until
     dragged. **Dock to the right** restores full height.
   - On phones it is a bottom sheet.
-- **Help card:** at the bottom left, with "? Controls" to bring it back.
+- **Help card:** at the bottom left, with “Controls” to bring it back.
+- **Browser icon:** the inline SVG tree in `<head>` uses Arbor's green and ivory palette.
 - **Example space:** an epistemology tree ("Safety condition" stems from both Reliabilism and
   Virtue epistemology).
 - **Autocorrect:** Arbor relies on the **device's own autocorrect** (`autocorrect="on"`,
