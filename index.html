@@ -167,6 +167,17 @@
   #shareLink:focus { outline: none; border-color: var(--accent); }
   #shareMeta { font-size: 12px; color: var(--ink-soft); margin-top: 8px; }
   #shareMeta.warn { color: var(--danger); }
+  .share-section { font-size: 11px; letter-spacing: .09em; text-transform: uppercase; color: var(--ink-soft); margin: 0 0 6px; }
+  .share-rule { border: 0; border-top: 1px solid var(--paper-2); margin: 16px 0 14px; }
+  .file-row { display: flex; gap: 14px; align-items: center; }
+  .file-row p { flex: 1; margin: 0 !important; }
+  .file-row .btn { border: 1px solid var(--rule); background: var(--bubble); }
+  #dropHint {
+    position: fixed; inset: 10px; z-index: 40; display: none; place-items: center; pointer-events: none;
+    border: 2px dashed var(--accent); border-radius: 16px; background: rgba(245, 240, 230, .82);
+    font: 22px var(--serif); color: var(--ink);
+  }
+  body.file-over #dropHint { display: grid; }
 
   @media (max-width: 760px) {
     #panel { left: 10px; right: 10px; width: auto; top: auto; height: 62%; }
@@ -252,7 +263,7 @@
 </aside>
 
 <div id="previewBar" class="card" role="status">
-  <span><span class="muted">Shared space:</span> <b id="previewName"></b> <span class="muted">· read-only</span></span>
+  <span><span class="muted" id="previewKind">Shared space:</span> <b id="previewName"></b> <span class="muted">· read-only</span></span>
   <button class="btn solid" id="saveCopyBtn">Save a copy</button>
   <button class="btn" id="closePreviewBtn">Close</button>
 </div>
@@ -261,14 +272,24 @@
   <div id="shareDialog" class="card" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
     <button class="btn icon close" id="shareClose" aria-label="Close">×</button>
     <h3 id="shareTitle">Share this space</h3>
-    <p>Anyone with this link can open a read-only copy of this space as it is right now, and save their own copy to edit. Changes you make later won't reach them, so share a new link if you update the space.</p>
+    <p>Whoever opens what you share sees a read-only copy of this space as it is right now, and can save their own copy to edit. Changes you make later won't reach them, so share again if you update the space.</p>
+    <div class="share-section">As a link</div>
     <div class="link-row">
       <input id="shareLink" readonly aria-label="Share link">
       <button class="btn solid" id="copyLinkBtn">Copy link</button>
     </div>
     <div id="shareMeta"></div>
+    <hr class="share-rule">
+    <div class="share-section">As a file</div>
+    <div class="file-row">
+      <p id="fileInfo">Send it by email, chat or a shared drive. Any size works. To open it, use “Open a file…” in the spaces menu, or drop it onto Arbor.</p>
+      <button class="btn" id="downloadBtn">Download file</button>
+    </div>
   </div>
 </div>
+
+<input type="file" id="fileInput" accept=".json,application/json" hidden>
+<div id="dropHint">Drop an Arbor file to open it</div>
 
 <div id="menu" class="card" role="menu"></div>
 <div id="toast" class="card" role="status"></div>
@@ -297,15 +318,35 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID()
 const SpaceCodec = {
   FORMAT: 'arbor-space',
   VERSION: 1,
-  /** Space -> portable plain object (what a file or link will carry). */
+  /** Space -> portable plain object (what a space file carries). */
   encode(space) {
     return { format: this.FORMAT, version: this.VERSION, space: JSON.parse(JSON.stringify(space)) };
   },
   /** Portable object -> validated space. */
   decode(obj) {
-    if (!obj || obj.format !== this.FORMAT) throw new Error('This is not an Arbor space.');
+    if (!obj || obj.format !== this.FORMAT) throw new Error('This file is not an Arbor space.');
     if (obj.version > this.VERSION) throw new Error('This space was made with a newer version of Arbor.');
     return normalizeSpace(obj.space);
+  },
+
+  /* ---------- Space files ----------
+     A file is the full encode() object as readable JSON, saved as
+     "<space name>.arbor.json". It has no size limit, unlike a link. */
+  FILE_EXT: '.arbor.json',
+  /** Space -> { blob, name } ready to download. */
+  toFile(space) {
+    const json = JSON.stringify(this.encode(space), null, 1);
+    const base = (space.name || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+    return { blob: new Blob([json], { type: 'application/json' }), name: (base || 'Arbor space') + this.FILE_EXT };
+  },
+  /** File (or Blob) -> space with a fresh id, so it never replaces an existing space. */
+  async fromFile(file) {
+    let obj;
+    try { obj = JSON.parse(await file.text()); }
+    catch (e) { throw new Error('This file is not an Arbor space.'); }
+    const space = this.decode(obj);
+    space.id = uid();
+    return space;
   },
 
   /* ---------- Share links ----------
@@ -317,7 +358,7 @@ const SpaceCodec = {
        { f: "arbor", v: 1, n: name, r: rootIndex,
          d: [[title, text, parentIndex], ...]   // parentless: [title, text, -1, x, y]
        }
-     Not implemented yet: toFile(space) / fromFile(file). */
+  */
   LINK_PREFIX: '#s=',
   pack(space) {
     const N = space.nodes, order = [], index = new Map();
@@ -1269,6 +1310,7 @@ $('#spacesBtn').onclick = e => {
       switchSpace(s.id);
       nameEl.focus(); nameEl.select();
     } },
+    { text: 'Open a file…', run: () => { fileInput.value = ''; fileInput.click(); } },
     ...(preview ? [] : [{ text: 'Delete this space…', danger: true, run: deleteSpace }]),
   ], r.left, r.bottom + 6);
 };
@@ -1313,7 +1355,7 @@ function loadSpaceView() {
 }
 
 /* =====================================================================
-   Sharing by link
+   Sharing by link or file
    ===================================================================== */
 const shareBackdrop = $('#shareBackdrop');
 
@@ -1328,9 +1370,11 @@ $('#shareBtn').onclick = async () => {
   const input = $('#shareLink'), meta = $('#shareMeta'), long = link.length > 8000;
   input.value = link;
   meta.textContent = `${count} note${count === 1 ? '' : 's'} · ${link.length.toLocaleString()} characters` +
-    (long ? ' — some chat and email apps cut off very long links. If it won’t open for someone, try sending it another way.' : '');
+    (long ? ' — some chat and email apps cut off very long links. If it won’t open for someone, send it as a file instead.' : '');
   meta.classList.toggle('warn', long);
   $('#copyLinkBtn').textContent = 'Copy link';
+  $('#downloadBtn').textContent = 'Download file';
+  $('#downloadBtn').title = 'Save as “' + SpaceCodec.toFile(space).name + '”';
   shareBackdrop.classList.add('open');
   input.focus();
   input.select();
@@ -1341,35 +1385,77 @@ $('#copyLinkBtn').onclick = async () => {
   catch (_) { input.select(); document.execCommand('copy'); }
   $('#copyLinkBtn').textContent = 'Copied';
 };
+$('#downloadBtn').onclick = () => {
+  const { blob, name } = SpaceCodec.toFile(space);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  $('#downloadBtn').textContent = 'Downloaded';
+};
 function closeShare() { shareBackdrop.classList.remove('open'); }
 $('#shareClose').onclick = closeShare;
 shareBackdrop.addEventListener('pointerdown', e => { if (e.target === shareBackdrop) closeShare(); });
 
-function setPreviewMode(on) {
+function setPreviewMode(on, kind = 'space') {
   preview = on;
   document.body.classList.toggle('previewing', on);
   nameEl.readOnly = on;
+  $('#previewKind').textContent = kind === 'file' ? 'Opened file:' : 'Shared space:';
   $('#previewName').textContent = on ? (space.name || 'Untitled space') : '';
 }
 function clearShareHash() {
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 }
-/** Show the space inside a share link as a read-only preview. */
-async function openSharedLink(url) {
-  let shared;
-  try { shared = await SpaceCodec.fromLink(url); }
-  catch (e) { toast(e.message); clearShareHash(); return false; }
+/** Show a shared space (from a link or a file) as a read-only preview. */
+function showShared(shared, kind) {
   closeShare();
   discardFreshIfBlank();
   closePanel(true);
   if (!preview) saveNow();
   space = shared;
-  setPreviewMode(true);
+  setPreviewMode(true, kind);
   loadSpaceView();
+}
+async function openSharedLink(url) {
+  let shared;
+  try { shared = await SpaceCodec.fromLink(url); }
+  catch (e) { toast(e.message); clearShareHash(); return false; }
+  showShared(shared, 'link');
   return true;
 }
+async function openSharedFile(file) {
+  let shared;
+  try { shared = await SpaceCodec.fromFile(file); }
+  catch (e) { toast(`Could not open “${file.name}”: ${e.message}`); return; }
+  clearShareHash();
+  showShared(shared, 'file');
+}
+const fileInput = $('#fileInput');
+fileInput.addEventListener('change', () => { if (fileInput.files[0]) openSharedFile(fileInput.files[0]); });
+
+// Drop a file anywhere on the page to open it.
+let dragDepth = 0;
+const draggingFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+addEventListener('dragenter', e => { if (!draggingFiles(e)) return; e.preventDefault(); dragDepth++; document.body.classList.add('file-over'); });
+addEventListener('dragover', e => { if (draggingFiles(e)) e.preventDefault(); });
+addEventListener('dragleave', e => { if (!draggingFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('file-over'); } });
+addEventListener('drop', e => {
+  if (!draggingFiles(e)) return;
+  e.preventDefault();
+  dragDepth = 0;
+  document.body.classList.remove('file-over');
+  const file = e.dataTransfer.files[0];
+  if (file) openSharedFile(file);
+});
+
 $('#saveCopyBtn').onclick = () => {
   const copy = normalizeSpace(JSON.parse(JSON.stringify(space)));
+  copy.id = uid();
   copy.created = copy.updated = Date.now();
   if (Object.values(store.spaces).some(s => s.name === copy.name)) copy.name += ' (shared copy)';
   store.spaces[copy.id] = copy;
