@@ -174,6 +174,8 @@
   .panel-foot { display: flex; gap: 4px; padding: 10px 12px 12px; border-top: 1px solid var(--paper-2); margin-top: 10px; align-items: center; }
   .panel-foot .spacer { flex: 1; }
   .meta { font-size: 11.5px; color: var(--ink-soft); padding: 0 18px; }
+  .meta-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px 8px 0; }
+  .btn.small { font-size: 11.5px; color: var(--ink-soft); padding: 3px 8px; gap: 6px; }
 
   /* ---------- Menu & toast ---------- */
   #menu { position: fixed; z-index: 20; min-width: 200px; padding: 5px; display: none; }
@@ -326,7 +328,7 @@
   </div>
   <div class="lineage" id="lineage"></div>
   <textarea id="noteTitle" rows="1" placeholder="Untitled" spellcheck="true" aria-label="Title"></textarea>
-  <textarea id="noteText" placeholder="Develop the thought…" aria-label="Text"></textarea>
+  <textarea id="noteText" placeholder="Develop the thought…" spellcheck="true" aria-label="Text"></textarea>
   <div class="branches" id="branches"></div>
   <div class="panel-foot">
     <button class="btn edit-only" id="addBranch" title="Create a new note stemming from this one">＋ Branch</button>
@@ -335,7 +337,10 @@
     <span class="spacer"></span>
     <button class="btn danger edit-only" id="deleteBtn" title="Delete this note (Del). Its branches move up to its parent.">Delete</button>
   </div>
-  <div class="meta" id="meta" style="padding-bottom:12px"></div>
+  <div class="meta-row">
+    <div class="meta" id="meta"></div>
+    <button class="btn small switch edit-only" id="autocorrectBtn" role="switch" aria-checked="true" title="Fix common typos and capitalize sentences as you type. Backspace right after a fix undoes it.">Autocorrect <span class="track"></span></button>
+  </div>
 </aside>
 
 <div id="pickBar" class="card" role="toolbar" aria-label="Selected notes">
@@ -596,12 +601,13 @@ function loadStore() {
       if (order.length) {
         return { spaces, order, currentId: spaces[raw.currentId] ? raw.currentId : order[0], views: raw.views || {}, helpHidden: !!raw.helpHidden,
                  theme: raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : null,   // null: follow the system
-                 autoTidy: raw.autoTidy && typeof raw.autoTidy === 'object' ? raw.autoTidy : {} };   // spaceId -> true
+                 autoTidy: raw.autoTidy && typeof raw.autoTidy === 'object' ? raw.autoTidy : {},   // spaceId -> true
+                 autocorrect: raw.autocorrect !== false };
       }
     }
   } catch (e) { console.warn('Could not read saved spaces', e); }
   const s = newSpace('First inquiry');
-  return { spaces: { [s.id]: s }, order: [s.id], currentId: s.id, views: {}, helpHidden: false, theme: null, autoTidy: {} };
+  return { spaces: { [s.id]: s }, order: [s.id], currentId: s.id, views: {}, helpHidden: false, theme: null, autoTidy: {}, autocorrect: true };
 }
 let saveTimer = null;
 function save() {
@@ -1548,8 +1554,136 @@ titleEl.addEventListener('input', () => {
 titleEl.addEventListener('change', () => {   // a finished title can change the bubble's size
   if (autoTidyOn() && N(selectedId)) { autoTidy(); commit(); }
 });
+/* ---------- Autocorrect ----------
+   Browsers on a desktop only underline misspellings, so Arbor fixes the
+   commonest ones itself as you type in a note's title or text. When a
+   word is finished (a space, punctuation or Enter), it
+   - replaces a known typo (teh -> the, dont -> don't, epistomology ->
+     epistemology), keeping the word's capitals;
+   - writes a lone "i" as "I" (also i'm, i've, ...);
+   - capitalizes the first word of a sentence, but not after
+     abbreviations such as "e.g." or "cf.".
+   Backspace straight after a fix puts the word back, and that word is
+   then left alone for the rest of the visit. Fixes go through the
+   browser's editing commands, so Ctrl+Z undoes them too. The switch is
+   one app-wide setting. While it is on, a phone's own autocorrect is
+   turned off in these fields so words are not corrected twice. */
+const TYPOS = Object.fromEntries(`
+teh the|hte the|adn and|nad and|taht that|thta that|tihs this|htis this|thsi this|waht what|whta what|wiht with|
+wtih with|jsut just|yuor your|ahve have|hvae have|cna can|woudl would|coudl could|shoudl should|abotu about|
+baout about|aslo also|alos also|becuase because|becasue because|beacuse because|wich which|whcih which|thier their|
+recieve receive|recieved received|beleive believe|beleif belief|beleifs beliefs|definately definitely|
+seperate separate|seperately separately|occured occurred|occurence occurrence|occurance occurrence|untill until|
+wierd weird|acheive achieve|alot a lot|accross across|apparantly apparently|begining beginning|calender calendar|
+comming coming|commited committed|completly completely|concious conscious|conciousness consciousness|
+curiousity curiosity|dissapoint disappoint|embarass embarrass|enviroment environment|existance existence|
+existense existence|experiance experience|finaly finally|foriegn foreign|freind friend|goverment government|
+happend happened|immediatly immediately|independant independent|knowlege knowledge|knowldge knowledge|
+lenght length|libary library|mispell misspell|neccessary necessary|necesary necessary|neccesary necessary|
+necesarily necessarily|neccessarily necessarily|noticable noticeable|occassion occasion|persistant persistent|
+posession possession|prefered preferred|publically publicly|realy really|reccomend recommend|recomend recommend|
+refered referred|relevent relevant|religous religious|rember remember|resistence resistance|
+responsability responsibility|sieze seize|sentance sentence|similiar similar|succesful successful|sucess success|
+suprise surprise|tendancy tendency|tommorow tomorrow|truely truly|unfortunatly unfortunately|whereever wherever|
+withold withhold|writting writing|persue pursue|sufficent sufficient|condtion condition|conditon condition|
+justifed justified|justifcation justification|theroy theory|thoery theory|logicaly logically|
+contradicton contradiction|arguement argument|arguements arguments|epistomology epistemology|
+epistemolgy epistemology|metaphsyics metaphysics|metaphyics metaphysics|phenomenolgy phenomenology|
+ontolgy ontology|propositon proposition|propostion proposition|apriori a priori|aposteriori a posteriori|
+nietzche Nietzsche|neitzsche Nietzsche|nietzshe Nietzsche|decartes Descartes|wittgenstien Wittgenstein|
+kierkegard Kierkegaard|schopenhaur Schopenhauer|hiedegger Heidegger|heideger Heidegger|
+dont don't|doesnt doesn't|didnt didn't|isnt isn't|arent aren't|wasnt wasn't|werent weren't|havent haven't|
+hasnt hasn't|hadnt hadn't|wouldnt wouldn't|couldnt couldn't|shouldnt shouldn't|mustnt mustn't|neednt needn't|
+youre you're|theyre they're|theyve they've|theyll they'll|weve we've|youve you've|youll you'll|thats that's|
+theres there's|whats what's|wouldve would've|couldve could've|shouldve should've|hes he's|shes she's|itll it'll|
+ive I've|im I'm|i I|i'm I'm|i've I've|i'd I'd|i'll I'll|ofthe of the|inthe in the|tothe to the|andthe and the
+`.trim().split(/\s*\|\s*/).map(p => { const i = p.indexOf(' '); return [p.slice(0, i), p.slice(i + 1)]; }));
+const ABBREVIATIONS = new Set('e.g i.e cf etc vs viz al ca c p pp ch ed eds vol no fig dr mr mrs ms st prof jr sr op cit ibid'.split(' '));
+const leftAlone = new Set();   // words put back with Backspace this visit
+let lastFix = null, fixing = false;
+
+const autocorrectOn = () => store.autocorrect !== false && !preview;
+/** Replace from..to in a field so that the browser's own undo (Ctrl+Z) can take it back. */
+function replaceText(el, from, to, text) {
+  const caret = el.selectionStart;
+  el.setSelectionRange(from, to);
+  fixing = true;
+  const ok = document.execCommand && document.execCommand('insertText', false, text);
+  fixing = false;
+  if (!ok) {   // fallback without undo
+    el.value = el.value.slice(0, from) + text + el.value.slice(to);
+    el.dispatchEvent(new Event('input'));
+  }
+  const pos = caret + text.length - (to - from);
+  el.setSelectionRange(pos, pos);
+}
+function matchCase(original, fix) {
+  if (original.length > 1 && original === original.toUpperCase()) return fix.toUpperCase();
+  if (original[0] === original[0].toUpperCase()) return fix[0].toUpperCase() + fix.slice(1);
+  return fix;
+}
+/** Is the word starting at i the first of a sentence? */
+function startsSentence(text, i) {
+  const before = text.slice(0, i);
+  if (!before.trim()) return true;
+  if (/\n\s*$/.test(before)) return true;
+  const m = before.match(/(\S+)\s+$/);
+  if (!m || !/[.!?]["”’')\]]*$/.test(m[1]) || /\.\.\.|…/.test(m[1])) return false;
+  return !ABBREVIATIONS.has(m[1].replace(/["”’')\]]+$/, '').replace(/\.$/, '').toLowerCase());
+}
+/** Look at the word that ends at index end of el's text, and fix it if needed. */
+function autocorrectWord(el, end) {
+  if (!autocorrectOn()) return;
+  const text = el.value, m = text.slice(0, end).match(/[A-Za-z][A-Za-z']*$/);
+  if (!m) return;
+  const start = end - m[0].length, word = m[0];
+  if (start > 0 && !/[\s"“‘'(\[—–-]/.test(text[start - 1])) return;   // part of a link, path, handle, ...
+  if (leftAlone.has(word)) return;
+  let fix = null;
+  const known = TYPOS[word.toLowerCase()];
+  if (known && (word === word.toLowerCase() || word[0] === word[0].toUpperCase())) fix = known === 'I' || /^I'/.test(known) || /^[A-Z]/.test(known) ? known : matchCase(word, known);
+  const result = fix || word;
+  if (/^[a-z]/.test(result) && result === result.toLowerCase() && startsSentence(text, start)) fix = result[0].toUpperCase() + result.slice(1);
+  if (!fix || fix === word) return;
+  replaceText(el, start, end, fix);
+  lastFix = { el, start, word, fix, caret: el.selectionStart };
+}
+for (const el of [titleEl, textEl]) {
+  el.addEventListener('input', e => {
+    if (fixing) return;
+    lastFix = null;
+    if (e.inputType === 'insertText' && e.data && /[\s.,;:!?)\]"”’]$/.test(e.data)) autocorrectWord(el, el.selectionStart - 1);
+    else if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') autocorrectWord(el, el.selectionStart - 1);
+  });
+  el.addEventListener('keydown', e => {
+    if (e.key === 'Backspace' && lastFix && lastFix.el === el && el.selectionStart === lastFix.caret && el.selectionEnd === lastFix.caret &&
+        el.value.slice(lastFix.start, lastFix.start + lastFix.fix.length) === lastFix.fix) {
+      e.preventDefault();
+      leftAlone.add(lastFix.word);
+      replaceText(el, lastFix.start, lastFix.start + lastFix.fix.length, lastFix.word);
+      lastFix = null;
+    } else if (e.key !== 'Shift') lastFix = null;
+  });
+  el.addEventListener('pointerdown', () => { lastFix = null; });
+}
+function applyAutocorrectSetting() {
+  const on = store.autocorrect !== false;
+  $('#autocorrectBtn').setAttribute('aria-checked', String(on));
+  for (const el of [titleEl, textEl]) {
+    el.setAttribute('autocorrect', on ? 'off' : 'on');           // Safari / iOS
+    el.setAttribute('autocapitalize', on ? 'off' : 'sentences');  // phone keyboards
+  }
+}
+$('#autocorrectBtn').onclick = () => {
+  store.autocorrect = store.autocorrect === false;
+  applyAutocorrectSetting();
+  saveNow();
+  toast(store.autocorrect ? 'Autocorrect is on.' : 'Autocorrect is off. Your device’s own autocorrect, if any, is back on.');
+};
+applyAutocorrectSetting();
+
 titleEl.addEventListener('keydown', e => {
-  if (e.key === 'Enter') { e.preventDefault(); textEl.focus(); }
+  if (e.key === 'Enter') { e.preventDefault(); autocorrectWord(titleEl, titleEl.selectionStart); textEl.focus(); }
 });
 textEl.addEventListener('input', () => {
   const n = N(selectedId); if (!n) return;
