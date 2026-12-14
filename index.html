@@ -240,7 +240,9 @@
   <b>Click</b> a bubble — open its text<br>
   <b>Right-drag</b> a bubble onto another — make it a branch of that one <span style="opacity:.75">(or <kbd>Alt</kbd>+drag)</span><br>
   <b>Right-click</b> a bubble or line — more actions<br>
-  <b>Drag</b> a bubble — move its tree · <b>Drag</b> space — pan · <b>Scroll</b> — zoom
+  <b>Drag</b> a bubble — move it with its branches <span style="opacity:.75">(<kbd>Shift</kbd>: just the bubble)</span><br>
+  <b>Tidy</b> a bubble — fan out its branches <span style="opacity:.75">(panel, right-click or <kbd>T</kbd>)</span><br>
+  <b>Drag</b> space — pan · <b>Scroll</b> — zoom
 </div>
 <button class="btn card edit-only" id="helpToggle" title="Show controls">? Controls</button>
 
@@ -255,6 +257,7 @@
   <div class="branches" id="branches"></div>
   <div class="panel-foot">
     <button class="btn edit-only" id="addBranch" title="Create a new note stemming from this one">＋ Branch</button>
+    <button class="btn edit-only" id="tidyBtn" title="Arrange this note's branches, and theirs, in an even fan (T)">Tidy</button>
     <button class="btn edit-only" id="detachBtn" title="Cut this note (and its branches) from its parent">Detach</button>
     <span class="spacer"></span>
     <button class="btn danger edit-only" id="deleteBtn" title="Delete this note (Del). Its branches move up to its parent.">Delete</button>
@@ -308,8 +311,8 @@
      rootId,                       // the starting note
      nodes: { [id]: { id, title, text, parent, children: [id...], x, y, created } }
    }
-   For parentless notes, x/y is where the tree is anchored; for every
-   other note x/y is just its last laid-out position.
+   x/y is where each note sits. Notes stay where they are put; Tidy
+   rearranges a note's branches on request.
    ===================================================================== */
 
 const uid = () => (crypto.randomUUID ? crypto.randomUUID()
@@ -355,10 +358,11 @@ const SpaceCodec = {
      or "j" + base64url(JSON) where compression is unavailable. The JSON
      is compact: notes are listed depth-first so a parent always comes
      before its children and sibling order is kept.
-       { f: "arbor", v: 1, n: name, r: rootIndex,
-         d: [[title, text, parentIndex], ...]   // parentless: [title, text, -1, x, y]
+       { f: "arbor", v: 2, n: name, r: rootIndex,
+         d: [[title, text, parentIndex, x, y], ...]   // parentIndex -1: no parent
        }
-  */
+     Version 1 links (made while layout was automatic) carried x/y only
+     for parentless notes; opening one tidies every tree. */
   LINK_PREFIX: '#s=',
   pack(space) {
     const N = space.nodes, order = [], index = new Map();
@@ -369,14 +373,13 @@ const SpaceCodec = {
     for (const n of Object.values(N)) if (!n.parent && !index.has(n.id)) visit(n.id);
     const d = order.map(id => {
       const n = N[id];
-      return n.parent ? [n.title, n.text, index.get(n.parent)]
-                      : [n.title, n.text, -1, Math.round(n.x), Math.round(n.y)];
+      return [n.title, n.text, n.parent ? index.get(n.parent) : -1, Math.round(n.x), Math.round(n.y)];
     });
-    return { f: 'arbor', v: 1, n: space.name, r: index.has(space.rootId) ? index.get(space.rootId) : 0, d };
+    return { f: 'arbor', v: 2, n: space.name, r: index.has(space.rootId) ? index.get(space.rootId) : 0, d };
   },
   unpack(o) {
     if (!o || o.f !== 'arbor' || !Array.isArray(o.d)) throw new Error('This link does not contain an Arbor space.');
-    if (o.v > 1) throw new Error('This link was made with a newer version of Arbor.');
+    if (o.v > 2) throw new Error('This link was made with a newer version of Arbor.');
     const ids = o.d.map(() => uid()), nodes = {}, now = Date.now();
     o.d.forEach((e, i) => {
       nodes[ids[i]] = { id: ids[i], title: String(e[0] || ''), text: String(e[1] || ''), parent: null, children: [],
@@ -386,7 +389,9 @@ const SpaceCodec = {
       const p = e[2];   // parents must come earlier, which also rules out loops
       if (Number.isInteger(p) && p >= 0 && p < i) { nodes[ids[i]].parent = ids[p]; nodes[ids[p]].children.push(ids[i]); }
     });
-    return normalizeSpace({ id: uid(), name: String(o.n || 'Shared space'), rootId: ids[o.r] || ids[0] || null, nodes });
+    const space = normalizeSpace({ id: uid(), name: String(o.n || 'Shared space'), rootId: ids[o.r] || ids[0] || null, nodes });
+    if (!(o.v >= 2)) Object.defineProperty(space, 'needsTidy', { value: true });   // not saved or shared
+    return space;
   },
   /** Space -> share link (async: compression is streamed). */
   async toLink(space, base) {
@@ -597,10 +602,10 @@ function metrics(title) {
 const radius = id => metrics(N(id).title).r;
 
 /* =====================================================================
-   Layout: children fan out away from their parent, equally spaced in
-   angle. The root's children spread around the full circle. Each
-   sibling group shares one branch length, the shortest at which no
-   bubbles in the group's subtrees overlap.
+   Fan layout (used by Tidy): children fan out away from their parent,
+   equally spaced in angle. A parentless note's children spread around
+   the full circle. Each child's branch is the shortest at which no
+   bubbles in the subtree overlap.
    ===================================================================== */
 const GAP = 16, MIN_EDGE = 44;
 const FAN_ARC = 150 * Math.PI / 180;    // widest fan for a non-root note
@@ -674,18 +679,79 @@ function layoutSubtree(id, isRoot) {
   return { pts, ext };
 }
 
-function computeLayout() {
+/** Every note sits at its own stored x/y; displayed positions animate toward it. */
+function syncPositions() {
   targets = new Map();
   for (const n of Object.values(space.nodes)) {
-    if (n.parent) continue;
-    for (const p of layoutSubtree(n.id, true).pts) targets.set(p.id, { x: n.x + p.x, y: n.y + p.y });
-  }
-  for (const [id, t] of targets) {
-    const n = N(id);
-    if (n.parent) { n.x = t.x; n.y = t.y; }
-    if (!disp.has(id)) disp.set(id, { x: t.x, y: t.y });
+    targets.set(n.id, { x: n.x, y: n.y });
+    if (!disp.has(n.id)) disp.set(n.id, { x: n.x, y: n.y });
   }
   requestFrame();
+}
+
+/* ---------- Tidy ----------
+   Layout is only applied on request. Tidying a note arranges its whole
+   subtree (children, grandchildren, ...) with the fan layout above,
+   keeping the note itself in place. Siblings keep the order in which
+   they currently sit around their parent, so tidying evens out the
+   user's arrangement rather than reshuffling it. */
+const TAU = 2 * Math.PI;
+function directionInto(n) {   // angle from n's parent to n (0 for a note without a parent)
+  if (!n.parent) return 0;
+  const p = N(n.parent);
+  return Math.atan2(n.y - p.y, n.x - p.x);
+}
+function sortChildrenByPlacement(id) {
+  const n = N(id);
+  if (n.children.length > 1) {
+    const ref = n.parent ? directionInto(n) : -Math.PI / 2;
+    const rel = c => {
+      const a = Math.atan2(N(c).y - n.y, N(c).x - n.x) - ref;
+      return n.parent ? ((a + Math.PI) % TAU + TAU) % TAU - Math.PI   // -180°..180° around "straight on"
+                      : (a % TAU + TAU) % TAU;                         // clockwise from 12 o'clock
+    };
+    const angle = new Map(n.children.map(c => [c, rel(c)]));
+    n.children.sort((a, b) => angle.get(a) - angle.get(b));
+  }
+  n.children.forEach(sortChildrenByPlacement);
+}
+/** Arrange id's subtree in place, without undo or saving. */
+function tidyPositions(id) {
+  const n = N(id);
+  if (!n.children.length) return;
+  sortChildrenByPlacement(id);
+  const base = directionInto(n), c = Math.cos(base), s = Math.sin(base);
+  for (const p of layoutSubtree(id, !n.parent).pts) {
+    if (p.id === id) continue;
+    const q = N(p.id);
+    q.x = n.x + p.x * c - p.y * s;
+    q.y = n.y + p.x * s + p.y * c;
+  }
+}
+function tidy(id) {
+  if (!editable() || !N(id) || !N(id).children.length) return;
+  checkpoint();
+  tidyPositions(id);
+  commit();
+}
+
+/** A free spot for a new branch of pid: the middle of the widest gap around it. */
+function branchSpot(pid) {
+  const p = N(pid);
+  const angles = p.children.map(c => Math.atan2(N(c).y - p.y, N(c).x - p.x));
+  if (p.parent) angles.push(directionInto(p) + Math.PI);   // the line back to p's own parent
+  let a = -Math.PI / 2;
+  if (angles.length === 1) a = angles[0] + Math.PI;
+  else if (angles.length > 1) {
+    angles.sort((x, y) => x - y);
+    let widest = -1;
+    angles.forEach((a0, i) => {
+      const a1 = i + 1 < angles.length ? angles[i + 1] : angles[0] + TAU;
+      if (a1 - a0 > widest) { widest = a1 - a0; a = a0 + (a1 - a0) / 2; }
+    });
+  } else if (p.parent) a = directionInto(p);
+  const d = radius(pid) + 32 + MIN_EDGE + 24;
+  return { x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d };
 }
 
 /* =====================================================================
@@ -827,7 +893,7 @@ function updateUndoButtons() {
 function commit() {
   space.updated = Date.now();
   syncDom();
-  computeLayout();
+  syncPositions();
   refreshPanel();
   save();
 }
@@ -846,10 +912,12 @@ function createNote(x, y, parentId = null) {
   space.nodes[n.id] = n;
   if (!space.rootId || !N(space.rootId)) space.rootId = n.id;
   if (parentId) {
+    const spot = branchSpot(parentId);   // before adding, so the new note doesn't count itself
+    n.x = spot.x; n.y = spot.y;
     n.parent = parentId;
     N(parentId).children.push(n.id);
     const pd = disp.get(parentId);
-    disp.set(n.id, { x: pd.x, y: pd.y });
+    disp.set(n.id, { x: pd.x, y: pd.y });   // grows out of its parent
   } else {
     disp.set(n.id, { x, y });
   }
@@ -894,8 +962,6 @@ function detach(id) {
   checkpoint();
   N(n.parent).children = N(n.parent).children.filter(k => k !== id);
   n.parent = null;
-  const d = disp.get(id);
-  if (d) { n.x = d.x; n.y = d.y; }
   commit();
 }
 
@@ -909,11 +975,7 @@ function deleteNote(id) {
     p.children.splice(p.children.indexOf(id), 1, ...n.children);
     for (const c of n.children) N(c).parent = p.id;
   } else {
-    for (const c of n.children) {
-      const cn = N(c), d = targets.get(c) || disp.get(c);
-      cn.parent = null;
-      if (d) { cn.x = d.x; cn.y = d.y; }
-    }
+    for (const c of n.children) N(c).parent = null;
   }
   if (space.rootId === id) {
     space.rootId = n.parent ? topAncestor(n.parent) : (n.children[0] || null);
@@ -923,16 +985,6 @@ function deleteNote(id) {
   if (!space.rootId || !N(space.rootId)) space.rootId = Object.keys(space.nodes)[0] || null;
   if (freshId === id) freshId = null;
   if (selectedId === id) closePanel(true);
-  commit();
-}
-
-function moveAmongSiblings(id, dir) {
-  if (!editable()) return;
-  const p = N(N(id).parent);
-  const i = p.children.indexOf(id), j = i + dir;
-  if (j < 0 || j >= p.children.length) return;
-  checkpoint();
-  [p.children[i], p.children[j]] = [p.children[j], p.children[i]];
   commit();
 }
 
@@ -1020,6 +1072,7 @@ function refreshPanel() {
     br.append(h, ul);
   }
   $('#detachBtn').disabled = !n.parent;
+  $('#tidyBtn').disabled = !n.children.length;
   $('#meta').textContent = 'Created ' + new Date(n.created).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 function autosize(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
@@ -1046,6 +1099,7 @@ textEl.addEventListener('input', () => {
 $('#panelClose').onclick = () => closePanel();
 $('#addBranch').onclick = () => selectedId && createNote(0, 0, selectedId);
 $('#detachBtn').onclick = () => selectedId && detach(selectedId);
+$('#tidyBtn').onclick = () => selectedId && tidy(selectedId);
 $('#deleteBtn').onclick = () => selectedId && deleteNote(selectedId);
 
 /* =====================================================================
@@ -1108,7 +1162,7 @@ $('#redoBtn').onclick = redo;
 /* =====================================================================
    Canvas gestures
    left click empty -> new note        left click bubble -> open
-   left drag empty  -> pan             left drag bubble  -> move its tree
+   left drag empty  -> pan             left drag bubble  -> move it and its branches (Shift: alone)
    right drag bubble -> connect        right click bubble/line -> menu
    ===================================================================== */
 let gesture = null, tempLine = null, dropTarget = null;
@@ -1124,7 +1178,7 @@ svg.addEventListener('pointerdown', e => {
   if (button > 2) return;
   try { svg.setPointerCapture(e.pointerId); } catch (_) { /* synthetic or stale pointer */ }
   gesture = {
-    button, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: false,
+    button, sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, shift: e.shiftKey,
     id: nodeEl ? nodeEl.dataset.id : null, edgeId: edgeEl ? edgeEl.dataset.id : null,
   };
   e.preventDefault();
@@ -1138,9 +1192,10 @@ svg.addEventListener('pointermove', e => {
     // In a read-only preview every drag pans.
     if (g.button === 2 && g.id && !preview) { g.mode = 'connect'; startConnect(g.id); }
     else if (g.button === 0 && g.id && !preview) {
-      g.mode = 'tree';
+      // Drag moves the bubble with its branches; Shift+drag moves just the bubble.
+      g.mode = 'move';
       checkpoint();
-      g.tree = subtreeIds(topAncestor(g.id));
+      g.moving = g.shift ? [g.id] : subtreeIds(g.id);
       els.get(g.id).g.classList.add('dragging');
     }
     else { g.mode = 'pan'; svg.classList.add('panning'); }
@@ -1157,13 +1212,13 @@ svg.addEventListener('pointermove', e => {
     tempLine.setAttribute('x2', w.x); tempLine.setAttribute('y2', w.y);
     const t = nodeAt(w.x, w.y);
     setDropTarget(t && t !== g.id ? t : null, g.id);
-  } else if (g.mode === 'tree') {
-    const root = N(g.tree[0]), wdx = dx / view.k, wdy = dy / view.k;
-    root.x += wdx; root.y += wdy;
-    for (const id of g.tree) {
-      const t = targets.get(id), d = disp.get(id);
-      if (t) { t.x += wdx; t.y += wdy; }
-      if (d) { d.x += wdx; d.y += wdy; }
+  } else if (g.mode === 'move') {
+    const wdx = dx / view.k, wdy = dy / view.k;
+    for (const id of g.moving) {
+      const n = N(id), t = targets.get(id), d = disp.get(id);
+      n.x += wdx; n.y += wdy;
+      if (t) { t.x = n.x; t.y = n.y; }
+      if (d) { d.x = n.x; d.y = n.y; }
     }
     draw();
   } else {
@@ -1193,7 +1248,7 @@ function endGesture(e, cancelled) {
     const t = dropTarget;
     clearConnect();
     if (t) connect(t, g.id);   // the dragged note becomes a branch (child) of the one it's dropped on
-  } else if (g.mode === 'tree') {
+  } else if (g.mode === 'move') {
     els.get(g.id)?.g.classList.remove('dragging');
     commit();
   } else {
@@ -1258,14 +1313,11 @@ addEventListener('pointerdown', e => { if (!menu.contains(e.target) && !e.target
 function nodeMenu(id, x, y) {
   if (preview) { showMenu([{ text: 'Open', run: () => select(id) }], x, y); return; }
   const n = N(id), main = mainRootId();
-  const sibs = n.parent ? N(n.parent).children : [];
-  const i = sibs.indexOf(id);
   showMenu([
     { text: 'Open', run: () => select(id) },
     { text: 'New branch from here', run: () => createNote(0, 0, id) },
     '-',
-    { text: 'Move counter-clockwise', disabled: !n.parent || i <= 0, run: () => moveAmongSiblings(id, -1) },
-    { text: 'Move clockwise', disabled: !n.parent || i >= sibs.length - 1, run: () => moveAmongSiblings(id, 1) },
+    { text: 'Tidy branches', hint: 'T', disabled: !n.children.length, run: () => tidy(id) },
     { text: 'Detach from parent', disabled: !n.parent, run: () => detach(id) },
     ...(!n.parent && id !== main ? [{ text: 'Make this the starting note', run: () => makeStartingNote(id) }] : []),
     '-',
@@ -1348,7 +1400,7 @@ function loadSpaceView() {
   nameEl.value = space.name;
   document.title = (space.name || 'Untitled') + ' — Arbor';
   syncDom();
-  computeLayout();
+  syncPositions();
   const v = store.views[space.id];
   if (v) { view.x = v.x; view.y = v.y; view.k = v.k; draw(); } else fit();
   saveNow();
@@ -1418,6 +1470,7 @@ function showShared(shared, kind) {
   closePanel(true);
   if (!preview) saveNow();
   space = shared;
+  if (shared.needsTidy) for (const n of Object.values(shared.nodes)) if (!n.parent) tidyPositions(n.id);
   setPreviewMode(true, kind);
   loadSpaceView();
 }
@@ -1504,6 +1557,7 @@ $('#loadExample').onclick = () => {
   const sk = add('Skepticism', 'We cannot rule out radical deception, so perhaps we know nothing about the external world.', root);
   add('“Here is one hand”', 'Moore: I am more certain that I have hands than I am of any premise in the skeptic’s argument.', sk);
   add('Contextualism', '“Knows” shifts with conversational standards. The skeptic raises the standards without refuting everyday knowledge.', sk);
+  tidyPositions(root);
   commit();
   fit();
 };
@@ -1525,6 +1579,7 @@ document.addEventListener('keydown', e => {
   else if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
   else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) { e.preventDefault(); deleteNote(selectedId); }
   else if (!mod && e.key.toLowerCase() === 'f') fit();
+  else if (!mod && e.key.toLowerCase() === 't' && selectedId) tidy(selectedId);
   else if (!mod && (e.key === '+' || e.key === '=')) zoomAt(visibleWidth() / 2, innerHeight / 2, 1.25);
   else if (!mod && e.key === '-') zoomAt(visibleWidth() / 2, innerHeight / 2, 0.8);
 });
