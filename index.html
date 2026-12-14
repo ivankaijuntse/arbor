@@ -141,11 +141,40 @@
   #toast { position: fixed; left: 50%; top: 18px; transform: translate(-50%, -10px); opacity: 0; z-index: 30; padding: 9px 16px; font-size: 13.5px; transition: opacity .2s, transform .2s; pointer-events: none; }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
 
+  /* ---------- Sharing ---------- */
+  #previewBar {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 7;
+    display: none; align-items: center; gap: 10px; padding: 6px 6px 6px 16px; font-size: 13.5px;
+    background: #fbf3e4; border-color: #e3cfa9;
+  }
+  body.previewing #previewBar { display: flex; }
+  body.previewing #toast { top: 66px; }
+  @media (max-width: 1180px) and (min-width: 761px) {
+    #previewBar { top: 64px; left: 14px; transform: none; }
+    body.previewing #toast { top: 116px; }
+  }
+  #previewBar b { font-family: var(--serif); font-size: 15px; font-weight: 600; }
+  #previewBar .muted { color: var(--ink-soft); }
+  body.previewing .edit-only { display: none !important; }
+  #shareBackdrop { position: fixed; inset: 0; z-index: 25; background: rgba(43, 38, 33, .28); display: none; place-items: center; padding: 16px; }
+  #shareBackdrop.open { display: grid; }
+  #shareDialog { width: min(520px, 100%); padding: 18px 20px 20px; position: relative; }
+  #shareDialog h3 { font: 400 22px var(--serif); margin: 0 30px 6px 0; }
+  #shareDialog p { margin: 0 0 12px; font-size: 13.5px; line-height: 1.55; color: var(--ink-soft); }
+  #shareDialog .close { position: absolute; top: 10px; right: 10px; }
+  .link-row { display: flex; gap: 8px; }
+  #shareLink { flex: 1; min-width: 0; font: 13px ui-monospace, Consolas, monospace; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 8px; background: #fff; color: var(--ink); }
+  #shareLink:focus { outline: none; border-color: var(--accent); }
+  #shareMeta { font-size: 12px; color: var(--ink-soft); margin-top: 8px; }
+  #shareMeta.warn { color: var(--danger); }
+
   @media (max-width: 760px) {
     #panel { left: 10px; right: 10px; width: auto; top: auto; height: 62%; }
     body.panel-open #viewbar { right: 14px; }
     #spaceName { width: 130px; }
     #help { display: none !important; }
+    #previewBar { top: auto; bottom: 66px; max-width: calc(100% - 20px); }
+    body.previewing #toast { top: 18px; }
   }
 </style>
 </head>
@@ -178,7 +207,7 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
   </button>
   <div class="divider"></div>
-  <button class="btn" id="shareBtn" disabled title="Sharing a space by link or file is coming soon">
+  <button class="btn" id="shareBtn" title="Get a link to this space">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13"/></svg>
     Share
   </button>
@@ -194,7 +223,7 @@
   <button class="btn" id="fitBtn" title="Fit everything in view (F)">Fit</button>
 </div>
 
-<div id="help" class="card">
+<div id="help" class="card edit-only">
   <button class="btn icon close" id="helpClose" aria-label="Hide help">×</button>
   <b>Click</b> empty space — new note<br>
   <b>Click</b> a bubble — open its text<br>
@@ -202,7 +231,7 @@
   <b>Right-click</b> a bubble or line — more actions<br>
   <b>Drag</b> a bubble — move its tree · <b>Drag</b> space — pan · <b>Scroll</b> — zoom
 </div>
-<button class="btn card" id="helpToggle" title="Show controls">? Controls</button>
+<button class="btn card edit-only" id="helpToggle" title="Show controls">? Controls</button>
 
 <aside id="panel" class="card" aria-label="Note">
   <div class="panel-head">
@@ -214,13 +243,32 @@
   <textarea id="noteText" placeholder="Develop the thought…" aria-label="Text"></textarea>
   <div class="branches" id="branches"></div>
   <div class="panel-foot">
-    <button class="btn" id="addBranch" title="Create a new note stemming from this one">＋ Branch</button>
-    <button class="btn" id="detachBtn" title="Cut this note (and its branches) from its parent">Detach</button>
+    <button class="btn edit-only" id="addBranch" title="Create a new note stemming from this one">＋ Branch</button>
+    <button class="btn edit-only" id="detachBtn" title="Cut this note (and its branches) from its parent">Detach</button>
     <span class="spacer"></span>
-    <button class="btn danger" id="deleteBtn" title="Delete this note (Del). Its branches move up to its parent.">Delete</button>
+    <button class="btn danger edit-only" id="deleteBtn" title="Delete this note (Del). Its branches move up to its parent.">Delete</button>
   </div>
   <div class="meta" id="meta" style="padding-bottom:12px"></div>
 </aside>
+
+<div id="previewBar" class="card" role="status">
+  <span><span class="muted">Shared space:</span> <b id="previewName"></b> <span class="muted">· read-only</span></span>
+  <button class="btn solid" id="saveCopyBtn">Save a copy</button>
+  <button class="btn" id="closePreviewBtn">Close</button>
+</div>
+
+<div id="shareBackdrop">
+  <div id="shareDialog" class="card" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+    <button class="btn icon close" id="shareClose" aria-label="Close">×</button>
+    <h3 id="shareTitle">Share this space</h3>
+    <p>Anyone with this link can open a read-only copy of this space as it is right now, and save their own copy to edit. Changes you make later won't reach them, so share a new link if you update the space.</p>
+    <div class="link-row">
+      <input id="shareLink" readonly aria-label="Share link">
+      <button class="btn solid" id="copyLinkBtn">Copy link</button>
+    </div>
+    <div id="shareMeta"></div>
+  </div>
+</div>
 
 <div id="menu" class="card" role="menu"></div>
 <div id="toast" class="card" role="status"></div>
@@ -231,8 +279,8 @@
 
 /* =====================================================================
    Data model
-   A "space" is the self-contained unit that will later be shared
-   (by link or as a file). Everything a reader needs lives inside it.
+   A "space" is the self-contained unit that is shared (by link, see
+   SpaceCodec). Everything a reader needs lives inside it.
 
    space = {
      id, name, created, updated,
@@ -259,10 +307,98 @@ const SpaceCodec = {
     if (obj.version > this.VERSION) throw new Error('This space was made with a newer version of Arbor.');
     return normalizeSpace(obj.space);
   },
-  // Not implemented yet — reserved for sharing:
-  //   toLink(space) / fromLink(url)   e.g. compressed JSON in the URL hash, or a server id
-  //   toFile(space) / fromFile(file)  e.g. a downloadable .arbor.json
+
+  /* ---------- Share links ----------
+     A link carries a snapshot of the space after "#s=", so it never
+     reaches the web server. Payload: "z" + base64url(deflate-raw(JSON)),
+     or "j" + base64url(JSON) where compression is unavailable. The JSON
+     is compact: notes are listed depth-first so a parent always comes
+     before its children and sibling order is kept.
+       { f: "arbor", v: 1, n: name, r: rootIndex,
+         d: [[title, text, parentIndex], ...]   // parentless: [title, text, -1, x, y]
+       }
+     Not implemented yet: toFile(space) / fromFile(file). */
+  LINK_PREFIX: '#s=',
+  pack(space) {
+    const N = space.nodes, order = [], index = new Map();
+    const visit = id => { index.set(id, order.length); order.push(id); N[id].children.forEach(visit); };
+    let top = space.rootId && N[space.rootId] ? space.rootId : null;
+    while (top && N[top].parent) top = N[top].parent;
+    if (top) visit(top);
+    for (const n of Object.values(N)) if (!n.parent && !index.has(n.id)) visit(n.id);
+    const d = order.map(id => {
+      const n = N[id];
+      return n.parent ? [n.title, n.text, index.get(n.parent)]
+                      : [n.title, n.text, -1, Math.round(n.x), Math.round(n.y)];
+    });
+    return { f: 'arbor', v: 1, n: space.name, r: index.has(space.rootId) ? index.get(space.rootId) : 0, d };
+  },
+  unpack(o) {
+    if (!o || o.f !== 'arbor' || !Array.isArray(o.d)) throw new Error('This link does not contain an Arbor space.');
+    if (o.v > 1) throw new Error('This link was made with a newer version of Arbor.');
+    const ids = o.d.map(() => uid()), nodes = {}, now = Date.now();
+    o.d.forEach((e, i) => {
+      nodes[ids[i]] = { id: ids[i], title: String(e[0] || ''), text: String(e[1] || ''), parent: null, children: [],
+                        x: Number(e[3]) || 0, y: Number(e[4]) || 0, created: now };
+    });
+    o.d.forEach((e, i) => {
+      const p = e[2];   // parents must come earlier, which also rules out loops
+      if (Number.isInteger(p) && p >= 0 && p < i) { nodes[ids[i]].parent = ids[p]; nodes[ids[p]].children.push(ids[i]); }
+    });
+    return normalizeSpace({ id: uid(), name: String(o.n || 'Shared space'), rootId: ids[o.r] || ids[0] || null, nodes });
+  },
+  /** Space -> share link (async: compression is streamed). */
+  async toLink(space, base) {
+    const json = JSON.stringify(this.pack(space));
+    let payload;
+    if (typeof CompressionStream === 'function') {
+      const stream = new Blob([json]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+      payload = 'z' + b64url(new Uint8Array(await new Response(stream).arrayBuffer()));
+    } else {
+      payload = 'j' + b64url(new TextEncoder().encode(json));
+    }
+    return base + this.LINK_PREFIX + payload;
+  },
+  /** Share link (or just its "#s=..." part) -> space. */
+  async fromLink(url) {
+    const at = url.indexOf(this.LINK_PREFIX);
+    if (at < 0) throw new Error('This is not an Arbor share link.');
+    const payload = url.slice(at + this.LINK_PREFIX.length).trim();
+    let bytes;
+    try { bytes = unb64url(payload.slice(1)); } catch (e) { throw new Error('This share link is damaged or incomplete.'); }
+    let json;
+    try {
+      if (payload[0] === 'z') {
+        if (typeof DecompressionStream !== 'function') throw new Error('This browser is too old to open share links.');
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        json = await new Response(stream).text();
+      } else if (payload[0] === 'j') {
+        json = new TextDecoder().decode(bytes);
+      } else throw new Error('x');
+      return this.unpack(JSON.parse(json));
+    } catch (e) {
+      if (/newer version|too old/.test(e.message)) throw e;
+      throw new Error('This share link is damaged or incomplete.');
+    }
+  },
 };
+
+function b64url(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function unb64url(str) {
+  const s = str.replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(s + '='.repeat((4 - s.length % 4) % 4));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+// Where share links point. A copy opened from disk (file://) links to the hosted app.
+const HOSTED_URL = 'https://ivankaijuntse.github.io/arbor/';
+const shareBase = () => /^https?:$/.test(location.protocol) ? location.origin + location.pathname : HOSTED_URL;
 
 function normalizeSpace(s) {
   s = s || {};
@@ -330,12 +466,13 @@ function loadStore() {
 }
 let saveTimer = null;
 function save() {
+  if (preview) return;   // a shared space being previewed is never stored
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 250);
 }
 function saveNow() {
   clearTimeout(saveTimer);
-  store.views[space.id] = { x: view.x, y: view.y, k: view.k };
+  if (!preview) store.views[space.id] = { x: view.x, y: view.y, k: view.k };
   try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); }
   catch (e) {
     if (!saveNow.warned) toast('Could not save — browser storage is full or blocked here.');
@@ -353,6 +490,7 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 store = loadStore();
 let space = store.spaces[store.currentId];
+let preview = false;           // true while viewing a shared link (read-only, not stored)
 const view = { x: innerWidth / 2, y: innerHeight / 2, k: 1 };
 let selectedId = null;
 let freshId = null;            // a just-created note; removed if left blank
@@ -572,6 +710,7 @@ function syncDom() {
     }
   }
   $('#empty').style.display = Object.keys(space.nodes).length ? 'none' : '';
+  $('#shareBtn').disabled = !Object.keys(space.nodes).length;
   updateUndoButtons();
 }
 
@@ -652,7 +791,14 @@ function commit() {
   save();
 }
 
+function editable() {
+  if (!preview) return true;
+  toast('This shared space is read-only. Use “Save a copy” to edit it.');
+  return false;
+}
+
 function createNote(x, y, parentId = null) {
+  if (!editable()) return;
   discardFreshIfBlank();
   checkpoint();
   const n = { id: uid(), title: '', text: '', parent: null, children: [], x, y, created: Date.now() };
@@ -685,7 +831,7 @@ function discardFreshIfBlank() {
 }
 
 function connect(parentId, childId) {
-  if (parentId === childId) return;
+  if (parentId === childId || !editable()) return;
   const c = N(childId);
   if (c.parent === parentId) { toast('Already connected.'); return; }
   if (isAncestor(childId, parentId)) {
@@ -701,6 +847,7 @@ function connect(parentId, childId) {
 }
 
 function detach(id) {
+  if (!editable()) return;
   const n = N(id);
   if (!n.parent) return;
   checkpoint();
@@ -712,6 +859,7 @@ function detach(id) {
 }
 
 function deleteNote(id) {
+  if (!editable()) return;
   const n = N(id);
   if (!n) return;
   checkpoint();
@@ -738,6 +886,7 @@ function deleteNote(id) {
 }
 
 function moveAmongSiblings(id, dir) {
+  if (!editable()) return;
   const p = N(N(id).parent);
   const i = p.children.indexOf(id), j = i + dir;
   if (j < 0 || j >= p.children.length) return;
@@ -747,6 +896,7 @@ function moveAmongSiblings(id, dir) {
 }
 
 function makeStartingNote(id) {
+  if (!editable()) return;
   checkpoint();
   space.rootId = id;
   commit();
@@ -780,6 +930,8 @@ function fillPanel() {
   if (!n) return;
   if (titleEl.value !== n.title) titleEl.value = n.title;
   if (textEl.value !== n.text) textEl.value = n.text;
+  titleEl.readOnly = textEl.readOnly = preview;
+  textEl.placeholder = preview ? 'No text.' : 'Develop the thought…';
   autosize(titleEl);
   refreshPanel();
 }
@@ -942,15 +1094,21 @@ svg.addEventListener('pointermove', e => {
   const g = gesture;
   if (!g.moved && Math.hypot(e.clientX - g.sx, e.clientY - g.sy) > 4) {
     g.moved = true;
-    if (g.button === 2 && g.id) startConnect(g.id);
-    else if ((g.button === 0) && g.id) { checkpoint(); g.tree = subtreeIds(topAncestor(g.id)); els.get(g.id).g.classList.add('dragging'); }
-    else svg.classList.add('panning');
+    // In a read-only preview every drag pans.
+    if (g.button === 2 && g.id && !preview) { g.mode = 'connect'; startConnect(g.id); }
+    else if (g.button === 0 && g.id && !preview) {
+      g.mode = 'tree';
+      checkpoint();
+      g.tree = subtreeIds(topAncestor(g.id));
+      els.get(g.id).g.classList.add('dragging');
+    }
+    else { g.mode = 'pan'; svg.classList.add('panning'); }
   }
   if (!g.moved) return;
   const dx = e.clientX - g.lx, dy = e.clientY - g.ly;
   g.lx = e.clientX; g.ly = e.clientY;
 
-  if (g.button === 2 && g.id) {
+  if (g.mode === 'connect') {
     const w = toWorld(e.clientX, e.clientY);
     const s = disp.get(g.id), len = Math.hypot(w.x - s.x, w.y - s.y) || 1, r = radius(g.id);
     tempLine.setAttribute('x1', s.x + (w.x - s.x) / len * r);
@@ -958,7 +1116,7 @@ svg.addEventListener('pointermove', e => {
     tempLine.setAttribute('x2', w.x); tempLine.setAttribute('y2', w.y);
     const t = nodeAt(w.x, w.y);
     setDropTarget(t && t !== g.id ? t : null, g.id);
-  } else if (g.button === 0 && g.id) {
+  } else if (g.mode === 'tree') {
     const root = N(g.tree[0]), wdx = dx / view.k, wdy = dy / view.k;
     root.x += wdx; root.y += wdy;
     for (const id of g.tree) {
@@ -981,17 +1139,20 @@ function endGesture(e, cancelled) {
   if (cancelled) { clearConnect(); return; }
   if (!g.moved) {
     if (g.button === 0 && g.id) select(g.id);
-    else if (g.button === 0 && !g.edgeId) { const w = toWorld(e.clientX, e.clientY); createNote(w.x, w.y); }
+    else if (g.button === 0 && !g.edgeId) {
+      if (preview) { if (selectedId) closePanel(); }
+      else { const w = toWorld(e.clientX, e.clientY); createNote(w.x, w.y); }
+    }
     else if (g.button === 2 && g.id) nodeMenu(g.id, e.clientX, e.clientY);
-    else if (g.button === 2 && g.edgeId) edgeMenu(g.edgeId, e.clientX, e.clientY);
+    else if (g.button === 2 && g.edgeId && !preview) edgeMenu(g.edgeId, e.clientX, e.clientY);
     else if (g.button === 2) canvasMenu(e.clientX, e.clientY);
     return;
   }
-  if (g.button === 2 && g.id) {
+  if (g.mode === 'connect') {
     const t = dropTarget;
     clearConnect();
     if (t) connect(g.id, t);
-  } else if (g.button === 0 && g.id) {
+  } else if (g.mode === 'tree') {
     els.get(g.id)?.g.classList.remove('dragging');
     commit();
   } else {
@@ -1054,6 +1215,7 @@ function hideMenu() { menu.classList.remove('open'); }
 addEventListener('pointerdown', e => { if (!menu.contains(e.target) && !e.target.closest('#spacesBtn')) hideMenu(); });
 
 function nodeMenu(id, x, y) {
+  if (preview) { showMenu([{ text: 'Open', run: () => select(id) }], x, y); return; }
   const n = N(id), main = mainRootId();
   const sibs = n.parent ? N(n.parent).children : [];
   const i = sibs.indexOf(id);
@@ -1078,7 +1240,7 @@ function edgeMenu(childId, x, y) {
 function canvasMenu(x, y) {
   const w = toWorld(x, y);
   showMenu([
-    { text: 'New note here', run: () => createNote(w.x, w.y) },
+    ...(preview ? [] : [{ text: 'New note here', run: () => createNote(w.x, w.y) }]),
     { text: 'Fit everything in view', hint: 'F', run: fit },
   ], x, y);
 }
@@ -1098,7 +1260,7 @@ $('#spacesBtn').onclick = e => {
     { label: 'Spaces' },
     ...store.order.map(id => {
       const s = store.spaces[id], c = Object.keys(s.nodes).length;
-      return { text: s.name || 'Untitled space', hint: c + (c === 1 ? ' note' : ' notes'), current: id === space.id, run: () => switchSpace(id) };
+      return { text: s.name || 'Untitled space', hint: c + (c === 1 ? ' note' : ' notes'), current: id === space.id && !preview, run: () => switchSpace(id) };
     }),
     '-',
     { text: '＋ New space', run: () => {
@@ -1107,14 +1269,15 @@ $('#spacesBtn').onclick = e => {
       switchSpace(s.id);
       nameEl.focus(); nameEl.select();
     } },
-    { text: 'Delete this space…', danger: true, run: deleteSpace },
+    ...(preview ? [] : [{ text: 'Delete this space…', danger: true, run: deleteSpace }]),
   ], r.left, r.bottom + 6);
 };
 
 function switchSpace(id) {
-  if (id === space.id) return;
+  if (id === space.id && !preview) return;
   discardFreshIfBlank();
   closePanel(true);
+  if (preview) { setPreviewMode(false); clearShareHash(); }
   saveNow();
   store.currentId = id;
   space = store.spaces[id];
@@ -1150,6 +1313,88 @@ function loadSpaceView() {
 }
 
 /* =====================================================================
+   Sharing by link
+   ===================================================================== */
+const shareBackdrop = $('#shareBackdrop');
+
+$('#shareBtn').onclick = async () => {
+  discardFreshIfBlank();
+  const count = Object.keys(space.nodes).length;
+  if (!count) return;
+  let link;
+  try { link = await SpaceCodec.toLink(space, shareBase()); }
+  catch (e) { toast('Could not make a link: ' + e.message); return; }
+  $('#shareTitle').textContent = `Share “${space.name || 'Untitled space'}”`;
+  const input = $('#shareLink'), meta = $('#shareMeta'), long = link.length > 8000;
+  input.value = link;
+  meta.textContent = `${count} note${count === 1 ? '' : 's'} · ${link.length.toLocaleString()} characters` +
+    (long ? ' — some chat and email apps cut off very long links. If it won’t open for someone, try sending it another way.' : '');
+  meta.classList.toggle('warn', long);
+  $('#copyLinkBtn').textContent = 'Copy link';
+  shareBackdrop.classList.add('open');
+  input.focus();
+  input.select();
+};
+$('#copyLinkBtn').onclick = async () => {
+  const input = $('#shareLink');
+  try { await navigator.clipboard.writeText(input.value); }
+  catch (_) { input.select(); document.execCommand('copy'); }
+  $('#copyLinkBtn').textContent = 'Copied';
+};
+function closeShare() { shareBackdrop.classList.remove('open'); }
+$('#shareClose').onclick = closeShare;
+shareBackdrop.addEventListener('pointerdown', e => { if (e.target === shareBackdrop) closeShare(); });
+
+function setPreviewMode(on) {
+  preview = on;
+  document.body.classList.toggle('previewing', on);
+  nameEl.readOnly = on;
+  $('#previewName').textContent = on ? (space.name || 'Untitled space') : '';
+}
+function clearShareHash() {
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+}
+/** Show the space inside a share link as a read-only preview. */
+async function openSharedLink(url) {
+  let shared;
+  try { shared = await SpaceCodec.fromLink(url); }
+  catch (e) { toast(e.message); clearShareHash(); return false; }
+  closeShare();
+  discardFreshIfBlank();
+  closePanel(true);
+  if (!preview) saveNow();
+  space = shared;
+  setPreviewMode(true);
+  loadSpaceView();
+  return true;
+}
+$('#saveCopyBtn').onclick = () => {
+  const copy = normalizeSpace(JSON.parse(JSON.stringify(space)));
+  copy.created = copy.updated = Date.now();
+  if (Object.values(store.spaces).some(s => s.name === copy.name)) copy.name += ' (shared copy)';
+  store.spaces[copy.id] = copy;
+  store.order.push(copy.id);
+  store.currentId = copy.id;
+  store.views[copy.id] = { x: view.x, y: view.y, k: view.k };
+  closePanel(true);
+  setPreviewMode(false);
+  clearShareHash();
+  space = copy;
+  loadSpaceView();
+  toast(`Saved “${copy.name}” to your spaces. It's yours to edit now.`);
+};
+$('#closePreviewBtn').onclick = () => {
+  closePanel(true);
+  setPreviewMode(false);
+  clearShareHash();
+  space = store.spaces[store.currentId];
+  loadSpaceView();
+};
+addEventListener('hashchange', () => {
+  if (location.hash.startsWith(SpaceCodec.LINK_PREFIX)) openSharedLink(location.hash);
+});
+
+/* =====================================================================
    Example
    ===================================================================== */
 $('#loadExample').onclick = () => {
@@ -1183,6 +1428,7 @@ $('#loadExample').onclick = () => {
 document.addEventListener('keydown', e => {
   const typing = e.target instanceof Element && e.target.matches('input, textarea');
   const mod = e.ctrlKey || e.metaKey;
+  if (e.key === 'Escape' && shareBackdrop.classList.contains('open')) { closeShare(); return; }
   if (e.key === 'Escape') {
     if (menu.classList.contains('open')) hideMenu();
     else if (selectedId) closePanel();
@@ -1219,7 +1465,11 @@ addEventListener('beforeunload', saveNow);
 
 /* ---------- Boot ---------- */
 setHelp(store.helpHidden);
-loadSpaceView();
+if (location.hash.startsWith(SpaceCodec.LINK_PREFIX)) {
+  openSharedLink(location.hash).then(ok => { if (!ok) loadSpaceView(); });
+} else {
+  loadSpaceView();
+}
 
 // Exposed for future sharing work and for debugging.
 window.Arbor = { SpaceCodec, get space() { return space; } };
