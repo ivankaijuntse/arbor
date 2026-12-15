@@ -9,6 +9,11 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Added 30-day recovery for deleted notes and spaces in
+  `index.html` and updated the README. Tested single and grouped restores,
+  opposition, promoted branches, existing direct links, undo/redo, whole-space
+  history, permanent removal and simulated days 29 and 30 in isolated Chrome.
+
 - **2026-12-15** — Added per-space version history in `index.html` and documented
   it in the README. Simulated nine days of edits in Chrome, including changes at
   14 and 15 minutes. Verified the two retention limits, phone-width layout,
@@ -147,8 +152,16 @@ purpose (the owner asked for no arrows or curves).
   may share a checkpoint. Camera moves and idle time do not advance them.
   `recordVersion` trims both lists in one IndexedDB transaction under
   `history:<spaceId>` after the main save succeeds. History remains outside the
-  store and all exported snapshots. Space deletion clears that ID's history.
+  store and all exported snapshots. Deletion archives a space's history with it.
   `openHistory` uses the existing read-only preview and creates a new ID on restore.
+- **Recently Deleted** archives an explicit deletion in IndexedDB before removing
+  anything. Store metadata and contents separately under `trash:list:` and
+  `trash:data:` keys. Prune expired records on startup and when opening the list.
+  A batch is one item. Restore original links unless endpoints are missing or a
+  cycle would result. Remove only redundant shortcuts created by the deletion.
+  Restoring a whole space also restores its camera, settings and version history.
+  Trash is excluded from shares, backups and the main local store. Blank notes
+  discarded automatically do not create entries.
 - **Recovery** is separate from folder backups. `decodeStore` checks the local
   store before `persistStore` writes it. `rememberStore` updates a single
   `lastGood` entry in IndexedDB (`arbor` / `kv`). Never save the empty placeholder
@@ -227,6 +240,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | Automatic backup | `chooseBackupFolder`, `runBackup`, `downloadAllSpaces`, `restoreBackup`, `initBackup` |
 | Recovery | `decodeStore`, `rememberStore`, `localCopy`, `showRecovery`, `replaceDamaged` |
 | Version history | `recordVersion`, `openHistory`, `historyDialog`, `historyPreview` |
+| Recently Deleted | `archiveDeletion`, `deletedGraph`, `restoreNotes`, `openTrash`, `restoreTrashItem`, `pruneTrash` |
 | Menus / Spaces / Sharing / Example / Keyboard / Theme / Boot | as named |
 
 **Data shapes**

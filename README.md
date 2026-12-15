@@ -93,6 +93,16 @@ Use **Download file** for larger spaces or when a messaging app cuts off a link.
 
 ## Your data
 
+**Recently Deleted** — Open the spaces menu and choose **Recently Deleted…**
+to recover notes and whole spaces for 30 days. Notes deleted together return as
+a group. Arbor reconnects them where possible, skipping missing notes and loops.
+Restoring a whole space brings back its settings and version history.
+
+Deleted items stay in this browser. They are excluded from shares and downloaded
+backups. **Delete forever** removes an item from Recently Deleted immediately.
+Existing backups and earlier versions can still contain those notes. If Arbor
+cannot store a recovery copy, it cancels the deletion.
+
 **Version history** — Open the spaces menu and choose **Version history…**. Pick
 **15 minutes** for the ten most recent checkpoints or **Daily** for up to seven
 days with edits. Choose **Preview** to inspect a version, then **Restore copy** to
@@ -101,7 +111,7 @@ open it as a separate space. The current version stays intact.
 Arbor records the previous contents just before a change, at most once per local
 day for Daily and at least 15 minutes apart for recent versions. Leaving Arbor idle
 uses no slots. History is local to this browser and is excluded from shares and
-backup files. Deleting a space also removes its history.
+backup files. When you delete a space, its history moves to Recently Deleted with it.
 
 **Changes not saved** — If a save fails, keep this tab open. Choose **Download backup**
 to save a file containing your latest edits, then **Retry** when browser storage is

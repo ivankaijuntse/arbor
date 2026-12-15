@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-IGyh9z1P+qXJLYyy68TBBqqD7oLPcxGW9H1Qf6k18P0='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-naStQOnf50g+m5zUzHD1LDMmrGS3ptjyYmCJbvdyZPE='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -214,7 +214,7 @@
   .meta { font-size: 11.5px; color: var(--ink-soft); padding: 0 18px; }
 
   /* ---------- Menu & toast ---------- */
-  #menu { position: fixed; z-index: 20; min-width: 200px; padding: 5px; display: none; }
+  #menu { position: fixed; z-index: 20; min-width: 200px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 5px; display: none; }
   #menu.open { display: block; }
   #menu button { display: flex; width: 100%; text-align: left; padding: 7px 10px; border: 0; background: none; border-radius: 7px; font-size: 13.5px; cursor: pointer; gap: 10px; justify-content: space-between; }
   #menu button:hover:not(:disabled) { background: var(--paper-2); }
@@ -292,11 +292,16 @@
   #recovery button { display: block; width: 100%; padding: 10px; margin-top: 8px; }
   #recovery button[hidden] { display: none; }
   #recoveryError { color: var(--danger); }
-  #historyDialog { width: min(470px, calc(100% - 24px)); padding: 20px; color: var(--ink); background: var(--paper); }
-  #historyDialog::backdrop { background: var(--backdrop); }
-  #historyDialog h2 { font: 400 24px var(--serif); margin: 0 0 4px; }
-  #historyDialog p { margin: 6px 0 14px; color: var(--ink-soft); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
-  #historyClose { float: right; }
+  #historyDialog, #trashDialog { width: min(470px, calc(100% - 24px)); padding: 20px; color: var(--ink); background: var(--paper); }
+  #historyDialog::backdrop, #trashDialog::backdrop { background: var(--backdrop); }
+  #historyDialog h2, #trashDialog h2 { font: 400 24px var(--serif); margin: 0 0 4px; }
+  #historyDialog p, #trashDialog p { margin: 6px 0 14px; color: var(--ink-soft); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+  #historyClose, #trashClose { float: right; }
+  #trashList { max-height: 58vh; overflow: auto; }
+  #trashList section { border-top: 1px solid var(--rule); padding: 12px 0; overflow-wrap: anywhere; }
+  #trashList strong { font: 500 16px var(--serif); }
+  #trashList p { font-size: 12px; margin: 4px 0 8px; }
+  #trashList .danger { margin-left: 6px; }
   #historyDialog [aria-pressed="true"] { color: var(--paper); background: var(--ink); }
   #historyList { max-height: 48vh; overflow: auto; margin-top: 12px; }
   #historyList button { display: flex; justify-content: space-between; width: 100%; border-top: 1px solid var(--rule); border-radius: 0; padding: 12px 4px; }
@@ -485,6 +490,12 @@
   </div>
 </div>
 
+<dialog class="card" id="trashDialog" aria-labelledby="trashTitle">
+  <button class="btn icon" id="trashClose" aria-label="Close Recently Deleted" autofocus>×</button>
+  <h2 id="trashTitle">Recently Deleted</h2>
+  <p>Notes and spaces stay here for 30 days in this browser. Restoring notes reconnects them where possible.</p>
+  <div id="trashList" aria-live="polite"></div>
+</dialog>
 <dialog class="card" id="historyDialog" aria-labelledby="historyTitle">
   <button class="btn icon" id="historyClose" aria-label="Close version history" autofocus>×</button>
   <h2 id="historyTitle">Version history</h2>
@@ -1916,15 +1927,16 @@ function removeNote(id) {
   if (selectedId === id) closePanel(true);
 }
 /** Delete notes as one undo step. */
-function deleteNotes(ids) {
-  ids = [...ids].filter(id => N(id));
+async function deleteNotes(ids) {
+  ids = [...new Set(ids)].filter(id => N(id));
   if (!editable() || !ids.length) return;
+  if (!await archiveDeletion(ids)) return;
   checkpoint();
   for (const id of ids) removeNote(id);
   autoTidy();
   commit();
   updatePickBar();
-  if (ids.length > 1) toast(`Deleted ${ids.length} notes.`);
+  toast(ids.length === 1 ? 'Note moved to Recently Deleted.' : `Moved ${ids.length} notes to Recently Deleted.`);
 }
 const deleteNote = id => deleteNotes([id]);
 
@@ -2664,6 +2676,10 @@ $('#takeOver').onclick = () => requestEditor(true);
 async function tabMessage(data) {
   const current = session;
   if (!current) return;
+  if (data.take === current.id && archiving) {
+    setTimeout(() => tabMessage(data), 50);
+    return;
+  }
   if (data.free === current.id && watching) requestEditor(false);
   if (data.take !== current.id || watching || !current.release) return;
   document.activeElement?.blur();
@@ -2724,6 +2740,7 @@ $('#spacesBtn').onclick = e => {
     } },
     { text: 'Open a file…', run: () => { fileInput.value = ''; fileInput.click(); } },
     ...(preview ? [] : [{ text: 'Version history…', run: openHistory }]),
+    ...(preview ? [] : [{ text: 'Recently Deleted…', run: openTrash }]),
     '-',
     ...backupMenuItems(),
     ...(readOnly() ? [] : [{ text: 'Delete this space…', danger: true, run: deleteSpace }]),
@@ -2741,10 +2758,11 @@ function switchSpace(id) {
   space = store.spaces[id];
   loadSpaceView();
 }
-function deleteSpace() {
+async function deleteSpace() {
   if (!editable()) return;
   const c = Object.keys(space.nodes).length;
-  if (!confirm(`Delete “${space.name}”, its ${c} note${c === 1 ? '' : 's'} and version history? This cannot be undone.`)) return;
+  if (!confirm(`Move “${space.name}” and its ${c} note${c === 1 ? '' : 's'} to Recently Deleted for 30 days?`)) return;
+  if (!await archiveDeletion(null)) return;
   pendingEdits();
   const id = space.id;
   closePanel(true);
@@ -2892,7 +2910,7 @@ addEventListener('dragleave', e => { if (!draggingFiles(e)) return; if (--dragDe
 addEventListener('drop', e => {
   if (!draggingFiles(e)) return;
   e.preventDefault();
-  if (recovery || historyDialog.open) return;
+  if (recovery || historyDialog.open || trashDialog.open) return;
   dragDepth = 0;
   document.body.classList.remove('file-over');
   const file = e.dataTransfer.files[0];
@@ -2965,7 +2983,7 @@ $('#loadExample').onclick = () => {
    Keyboard, help, toast
    ===================================================================== */
 document.addEventListener('keydown', e => {
-  if (recovery || $('#historyDialog').open) return;
+  if (recovery || historyDialog.open || trashDialog.open) return;
   if (gesture?.mode === 'cut') {
     if (e.key === 'Escape') cancelCut();
     return;
@@ -3053,6 +3071,193 @@ function arborDb(mode, fn) {
 const dbGet = k => arborDb('readonly', st => st.get(k));
 const dbSet = (k, v) => arborDb('readwrite', st => st.put(v, k));
 const dbDelete = k => arborDb('readwrite', st => st.delete(k));
+
+/* ---------- Recently Deleted ----------
+   Keep small list entries separate from their payloads. Both keys start with
+   a timestamp so expired items can be removed without loading any notes. */
+const trashDialog = $('#trashDialog'), trashList = $('#trashList');
+const trashLifetime = 30 * 86400000;
+const trashMeta = 'trash:list:', trashData = 'trash:data:';
+let archiving = false;
+function pruneTrash() {
+  return arborDb('readwrite', db => {
+    for (const prefix of [trashMeta, trashData]) {
+      db.delete(IDBKeyRange.bound(prefix, prefix + (Date.now() - trashLifetime) + ':\uffff'));
+    }
+  });
+}
+function removeTrashItem(key) {
+  return arborDb('readwrite', db => {
+    db.delete(trashMeta + key);
+    db.delete(trashData + key);
+  });
+}
+function deletedGraph(ids) {
+  const removed = new Set(ids), links = [], bridges = [];
+  for (const child of Object.values(space.nodes)) {
+    child.parents.forEach((p, i) => {
+      if (removed.has(p) || removed.has(child.id)) links.push([p, child.id, i, N(p).children.indexOf(child.id)]);
+    });
+    // Deletion promotes children to surviving ancestors. Remember only new
+    // shortcuts so a pre-existing direct branch survives a later restore.
+    if (removed.has(child.id)) continue;
+    const queue = new Set(child.parents.filter(p => removed.has(p)));
+    for (const id of queue) for (const p of N(id).parents) {
+      if (removed.has(p)) queue.add(p);
+      else if (!child.parents.includes(p)) bridges.push([p, child.id]);
+    }
+  }
+  return { nodes: ids.map(N), links, bridges, root: space.rootId,
+           oppositions: space.oppositions.filter(pair => pair.some(id => removed.has(id))) };
+}
+async function archiveDeletion(ids) {
+  if (archiving) return false;
+  archiving = true;
+  document.body.inert = true;
+  const id = space.id, time = Date.now(), key = time + ':' + uid();
+  try {
+    const info = { key, time, id, ids, name: space.name, title: ids ? label(ids[0]) : space.name };
+    const data = ids ? deletedGraph(ids) : {
+      space: SpaceCodec.encode(space).space, view: { ...view }, history: await dbGet(historyKey(id))
+    };
+    await arborDb('readwrite', db => {
+      db.put(info, trashMeta + key);
+      db.put(data, trashData + key);
+    });
+    if (id !== space.id || readOnly()) {
+      await removeTrashItem(key);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    toast('Deletion cancelled. This browser could not save a recovery copy.');
+    return false;
+  } finally {
+    document.body.inert = false;
+    archiving = false;
+  }
+}
+function restoreNotes(data) {
+  checkpoint();
+  const restored = new Set();
+  for (const n of data.nodes) {
+    if (N(n.id)) continue;
+    space.nodes[n.id] = { ...n, parents: [], children: [] };
+    restored.add(n.id);
+  }
+  let skipped = 0;
+  for (const [p, c, pi, ci] of data.links) {
+    if (!restored.has(p) && !restored.has(c)) continue;
+    if (!N(p) || !N(c) || isAncestor(c, p)) { skipped++; continue; }
+    N(c).parents.splice(pi, 0, p);
+    N(p).children.splice(ci, 0, c);
+  }
+  for (const [p, c] of data.bridges) {
+    if (!N(p) || !N(c)?.parents.includes(p)) continue;
+    if (N(c).parents.some(id => restored.has(id) && isAncestor(p, id))) cutLink(p, c);
+  }
+  for (const [a, b] of data.oppositions) {
+    if (!N(a) || !N(b)) { skipped++; continue; }
+    if (!opposedTo(a).includes(b)) space.oppositions.push([a, b]);
+  }
+  if (restored.has(data.root)) space.rootId = data.root;
+  autoTidy();
+  commit();
+  return skipped;
+}
+async function restoreTrashItem(info) {
+  const data = await dbGet(trashData + info.key);
+  if (!trashDialog.open || recovery) return;
+  if (!data || Date.now() - info.time >= trashLifetime) {
+    await openTrash();
+    return;
+  }
+  let skipped = 0;
+  if (info.ids && store.spaces[info.id]) {
+    if (space.id !== info.id || readOnly()) { await openTrash(); return; }
+    skipped = restoreNotes(data);
+  } else {
+    // If the original space is gone, keep individually deleted notes recoverable.
+    if (info.ids) {
+      const recovered = newSpace(info.name + ' (recovered notes)');
+      store.spaces[recovered.id] = recovered;
+      store.order.push(recovered.id);
+      switchSpace(recovered.id);
+      const group = new Set(info.ids);
+      for (const n of data.nodes) recovered.nodes[n.id] = { ...n,
+        children: n.children.filter(id => group.has(id)), parents: n.parents.filter(id => group.has(id)) };
+      recovered.rootId = group.has(data.root) ? data.root : info.ids[0];
+      recovered.oppositions = data.oppositions.filter(pair => pair.every(id => group.has(id)));
+      syncDom(); syncPositions(); fit();
+    } else {
+      const recovered = normalizeSpace(data.space);
+      if (store.spaces[recovered.id]) { recovered.id = uid(); recovered.name += ' (restored)'; }
+      store.spaces[recovered.id] = recovered;
+      store.order.push(recovered.id);
+      store.views[recovered.id] = data.view;
+      importSettings(recovered.id, data.space.settings);
+      switchSpace(recovered.id);
+      if (data.history) await dbSet(historyKey(recovered.id), data.history);
+    }
+    pendingEdits();
+  }
+  trashDialog.close();
+  if (!await saveNow()) return;
+  scheduleBackup();
+  await removeTrashItem(info.key);
+  toast(skipped ? `Restored. ${skipped} connection${skipped === 1 ? '' : 's'} could not be reattached.` : 'Restored from Recently Deleted.');
+}
+function changeTrashItem(key, action) {
+  return navigator.locks ? navigator.locks.request(STORE_KEY + '.trash:' + key, action) : action();
+}
+$('#trashClose').onclick = () => trashDialog.close();
+trashDialog.addEventListener('close', () => trashList.replaceChildren());
+async function openTrash() {
+  trashList.textContent = 'Loading…';
+  if (!trashDialog.open) trashDialog.showModal();
+  try {
+    await pruneTrash();
+    const items = await arborDb('readonly', db => db.getAll(IDBKeyRange.bound(trashMeta, trashMeta + '\uffff')));
+    if (!trashDialog.open) return;
+    trashList.replaceChildren();
+    for (const info of items.reverse()) {
+      const parent = store.spaces[info.id];
+      if (info.ids && parent && info.ids.every(id => parent.nodes[id])) continue; // already undone
+      if (!info.ids && parent) continue;
+      const row = document.createElement('section'), title = document.createElement('strong');
+      const detail = document.createElement('p'), restore = document.createElement('button'), purge = document.createElement('button');
+      const count = info.ids?.length;
+      title.textContent = count > 1 ? info.title + ' + ' + (count - 1) + ' more' : info.title;
+      const days = Math.ceil((info.time + trashLifetime - Date.now()) / 86400000);
+      detail.textContent = (info.ids ? 'From ' + info.name : 'Whole space') + ' · ' + days + (days === 1 ? ' day left' : ' days left');
+      restore.className = 'btn solid';
+      restore.textContent = 'Restore';
+      restore.onclick = async () => {
+        restore.disabled = purge.disabled = true;
+        try { await changeTrashItem(info.key, () => restoreTrashItem(info)); }
+        catch (e) { detail.textContent = 'Restore failed. Retry or download a backup.'; }
+        finally { restore.disabled = purge.disabled = false; }
+      };
+      if (info.ids && parent && space.id !== info.id) {
+        restore.textContent = 'Go to space';
+        restore.onclick = () => { trashDialog.close(); switchSpace(info.id); toast('Open Recently Deleted here to restore those notes.'); };
+      } else if (info.ids && parent && readOnly()) {
+        restore.disabled = true;
+        detail.textContent += ' · Take over editing to restore';
+      } else if (info.ids && !parent) restore.textContent = 'Restore in new space';
+      purge.className = 'btn danger';
+      purge.textContent = 'Delete forever';
+      purge.onclick = async () => {
+        if (!confirm('Permanently remove “' + title.textContent + '” from Recently Deleted? Separate backups are unaffected.')) return;
+        try { await changeTrashItem(info.key, () => removeTrashItem(info.key)); await openTrash(); }
+        catch (e) { detail.textContent = 'Could not remove this item. Try again.'; }
+      };
+      row.append(title, detail, restore, purge);
+      trashList.append(row);
+    }
+    if (!trashList.childElementCount) trashList.textContent = 'No recently deleted items.';
+  } catch (e) { trashList.textContent = 'Recently Deleted is unavailable in this browser.'; }
+}
 
 /* ---------- Version history ----------
    Record the previous content on the first edit of a local day and after
@@ -3176,6 +3381,7 @@ async function localCopy() {
 }
 async function showRecovery() {
   historyDialog.close();
+  trashDialog.close();
   clearTimeout(saveTimer);
   clearTimeout(backupTimer);
   backupState = 'off';
@@ -3513,6 +3719,7 @@ async function boot() {
   starting = false;
   document.body.inert = false;
   if (recovery) return showRecovery();
+  pruneTrash().catch(() => {});
   setHelp(store.helpHidden);
   if (location.hash.startsWith(SpaceCodec.LINK_PREFIX)) {
     openSharedLink(location.hash).then(ok => { if (!ok) loadSpaceView(); });
