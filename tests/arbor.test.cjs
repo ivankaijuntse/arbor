@@ -578,3 +578,152 @@ test('Focus works in a read-only preview at phone width', async t => {
   await editable(page);
   assert.equal(await page.locator('.node:visible').count(), 10);
 });
+
+function branchExample(t) {
+  return layoutExample(t, [
+    ['a', [], 0, -180], ['b', ['a'], -100, -50], ['c', ['a'], 90, -50],
+    ['d', ['b', 'c'], 0, 80], ['e', ['d'], 0, 200],
+    ['f', ['b'], -190, 80], ['g', ['f'], -190, 200], ['h', [], 180, 150],
+  ], [['f', 'h']]);
+}
+
+test('collapse counts shared descendants once and respects other expanded paths', async t => {
+  const page = await branchExample(t);
+  const bubble = id => page.locator('.node[data-id="' + id + '"] .body');
+  const badge = id => page.locator('.node[data-id="' + id + '"] .branch-count text');
+  const visible = () => page.locator('.node:visible').evaluateAll(all => all.map(n => n.dataset.id).sort().join(''));
+  const camera = await page.getAttribute('#world', 'transform');
+  await bubble('b').click();
+  await page.click('#collapseBtn');
+  assert.equal(await badge('b').textContent(), '+2');
+  assert.equal(await visible(), 'abcdeh');
+  assert.ok(await page.isHidden('.edge[data-p="b"][data-c="d"]'));
+  assert.ok(await page.isVisible('.edge[data-p="c"][data-c="d"]'));
+  assert.ok(await page.isHidden('.edge.opposition'));
+  await page.click('#panelClose');
+  await bubble('c').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Collapse branches' }).click();
+  assert.equal(await visible(), 'abch');
+  assert.equal(await badge('b').textContent(), '+4');
+  assert.equal(await badge('c').textContent(), '+2');
+  await page.click('#undoBtn');
+  assert.equal(await visible(), 'abcdeh');
+  await page.click('#redoBtn');
+  assert.equal(await visible(), 'abch');
+  await bubble('a').click();
+  await page.click('#collapseBtn');
+  assert.equal(await badge('a').textContent(), '+6');
+  assert.equal(await visible(), 'ah');
+  assert.equal(await page.getAttribute('#world', 'transform'), camera);
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces.s.nodes.a.collapsed, key);
+  await page.reload();
+  await editable(page);
+  assert.equal(await visible(), 'ah');
+  await page.click('.node.root .branch-count');
+  assert.equal(await visible(), 'abch');
+  await page.click('.node[data-id="b"] .branch-count');
+  assert.equal(await visible(), 'abcdefgh');
+  assert.equal(await badge('c').textContent(), '+0');
+  assert.deepEqual(await page.evaluate(() => Arbor.space.nodes.d.parents), ['b', 'c']);
+});
+
+test('hidden notes remain searchable and hidden connections cannot be cut', async t => {
+  const page = await branchExample(t);
+  const line = page.locator('.edge[data-p="f"][data-c="g"] .vis');
+  const box = await line.boundingBox();
+  await page.click(root);
+  await page.click('#collapseBtn');
+  await page.mouse.move(box.x - 35, box.y + box.height / 2);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(box.x + 35, box.y + box.height / 2);
+  await page.mouse.up({ button: 'middle' });
+  assert.deepEqual(await page.evaluate(() => Arbor.space.nodes.g.parents), ['f']);
+  await page.click('#focusBtn');
+  assert.equal(await page.textContent('#focusCount'), '1 of 8');
+  await page.keyboard.press('Control+k');
+  await page.fill('#searchInput', 'g');
+  assert.equal(await page.locator('.node.match:visible').count(), 1);
+  await page.keyboard.press('Enter');
+  assert.equal(await page.inputValue('#noteTitle'), 'g');
+  assert.ok(await page.isVisible('.node[data-id="g"]'));
+  await page.click('#panelClose');
+  assert.ok(await page.isHidden('.node[data-id="g"]'));
+  assert.ok(await page.evaluate(() => Arbor.space.nodes.a.collapsed));
+  await page.click(root);
+  await page.click('#addBranch');
+  await page.fill('#noteTitle', 'New child');
+  assert.ok(await page.isVisible('.node.selected'));
+  assert.equal(await page.evaluate(() => Arbor.space.nodes.a.collapsed), undefined);
+});
+
+test('files and links preserve folds across previews, saved copies and reloads', async t => {
+  const sender = await branchExample(t);
+  const pack = page => page.evaluate(() => Arbor.SpaceCodec.pack(Arbor.space));
+  assert.equal((await pack(sender)).v, 5);
+  await sender.click(root);
+  await sender.click('#collapseBtn');
+  const source = await pack(sender);
+  assert.equal(source.v, 6);
+  await sender.click('#shareBtn');
+  await sender.waitForFunction(() => document.querySelector('#shareLink').value.includes('#s='));
+  assert.match(await sender.textContent('#shareSettings'), /hidden notes/);
+  const link = await sender.inputValue('#shareLink');
+  const download = sender.waitForEvent('download');
+  await sender.click('#downloadBtn');
+  const file = readFileSync(await (await download).path());
+  assert.equal(JSON.parse(file).space.nodes.a.collapsed, true);
+  for (const type of ['file', 'link']) {
+    const context = await profile(t);
+    const page = await context.newPage();
+    if (type === 'file') {
+      await page.goto(url);
+      await editable(page);
+      await page.setInputFiles('#fileInput', { name: 'fold.arbor.json', mimeType: 'application/json', buffer: file });
+    } else await page.goto(link);
+    await page.waitForSelector('body.previewing');
+    assert.equal(await page.locator('.node:visible').count(), 2);
+    assert.deepEqual(await pack(page), source);
+    await page.click('.node.root .branch-count');
+    assert.equal(await page.locator('.node:visible').count(), 8);
+    assert.deepEqual(await pack(page), source);
+    await page.click('#saveCopyBtn');
+    await editable(page);
+    await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces[Arbor.space.id]?.name === 'Layout', key);
+    await page.reload();
+    await editable(page);
+    assert.equal(await page.locator('.node:visible').count(), 2);
+    assert.deepEqual(await pack(page), source);
+  }
+});
+
+test('nested collapses survive uncompressed links and restoring a backup', async t => {
+  const page = await branchExample(t);
+  await page.click('.node[data-id="b"] .body');
+  await page.click('#collapseBtn');
+  await page.click(root);
+  await page.click('#collapseBtn');
+  const packed = await page.evaluate(async () => {
+    window.CompressionStream = undefined;
+    const codec = Arbor.SpaceCodec;
+    const link = await codec.toLink(Arbor.space, '');
+    return [link.startsWith('#s=b'), codec.pack(await codec.fromLink(link)), codec.pack(Arbor.space)];
+  });
+  assert.ok(packed[0]);
+  assert.deepEqual(packed[1], packed[2]);
+  const download = page.waitForEvent('download');
+  await menu(page, 'Download all spaces');
+  const backup = readFileSync(await (await download).path());
+  assert.equal(JSON.parse(backup).version, 4);
+  const recipient = await profile(t);
+  const copy = await recipient.newPage();
+  await copy.goto(url);
+  await editable(copy);
+  await copy.setInputFiles('#fileInput', { name: 'backup.arbor.json', mimeType: 'application/json', buffer: backup });
+  await copy.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces.s, key);
+  await menu(copy, 'Layout');
+  await editable(copy);
+  assert.equal(await copy.locator('.node:visible').count(), 2);
+  await copy.click('.node.root .branch-count');
+  assert.equal(await copy.locator('.node:visible').count(), 6);
+  assert.ok(await copy.isVisible('.node[data-id="b"] .branch-count'));
+});

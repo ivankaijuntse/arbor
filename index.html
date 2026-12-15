@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-ZS2FS6Wy9Deb+WcGvp6PPdJh4x16N90r1extOetv22s='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-xUt1cIkc10qO4ICdJ+WPYy9xi+P0mWVzy93+TDR3pJ4='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -97,6 +97,10 @@
   .node.current-match .halo { stroke: var(--accent); stroke-width: 2; }
   #canvas .outside-focus { opacity: .18; }
   #canvas.hide-others .outside-focus { display: none; }
+  #canvas:not(.searching) .fold-away, #canvas.searching .branch-count { display: none; }
+  .branch-count rect { fill: var(--root); stroke: var(--paper); stroke-width: 1.5; }
+  .branch-count:hover rect { fill: var(--accent); }
+  .node .branch-count text { font: 600 12px var(--sans); fill: var(--paper); }
   #temp rect.box { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
   .node.drop-ok .body { stroke: var(--accent); stroke-width: 3; fill: var(--drop-fill); }
   .node.drop-bad .body { stroke: var(--danger); stroke-width: 3; stroke-dasharray: 3 3; }
@@ -237,6 +241,8 @@
   }
   #noteText:focus { outline: none; border-color: var(--accent); }
   .branches { padding: 0 18px; max-height: 26%; overflow: auto; }
+  .branch-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  #collapseBtn { color: var(--accent); font-size: 12px; padding: 4px 6px; }
   .branches ul { list-style: none; margin: 6px 0 0; padding: 0; }
   .branches li { font: 14.5px var(--serif); padding: 4px 0; border-bottom: 1px solid var(--paper-2); cursor: pointer; display: flex; gap: 8px; }
   .branches li::before { content: "↳"; color: var(--line); }
@@ -486,6 +492,7 @@
   <button class="btn icon close" id="helpClose" aria-label="Hide help">×</button>
   <b>Click</b> empty space — close the open note, or create one if none is open<br>
   <b>Click</b> a bubble — open its text<br>
+  <b>Collapse</b> in a note — hide branches · click the count to expand<br>
   <kbd>Ctrl</kbd>+<kbd>K</kbd> — search notes across spaces<br>
   <b>Right-drag</b> a bubble onto another — make it a branch of that one <span style="opacity:.75">(or <kbd>Alt</kbd>+drag; do it again to give a note several parents)</span><br>
   <b>Right-click</b> a bubble or line — more actions<br>
@@ -636,7 +643,7 @@
      id, name, created, updated,
      rootId,                       // the starting note
      oppositions: [[id, id], ...],
-     nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created } }
+     nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created, collapsed?: true } }
    }
    A note may stem from several notes (parents), so the notes form a
    web without loops rather than a strict tree. parents[0] is the note
@@ -705,12 +712,12 @@ function checkLinkGraph(rows, oppositions) {
 
 const SpaceCodec = {
   FORMAT: 'arbor-space',
-  VERSION: 4,   // 4: theme and Auto tidy. Versions 1–3 still open.
+  VERSION: 5,   // 5 adds collapsed branches. Keep emitting v4 for expanded spaces.
   /** Space -> portable plain object (what a space file carries). */
   encode(space) {
     const copy = JSON.parse(JSON.stringify(space));
     copy.settings = shareSettings(space);
-    return { format: this.FORMAT, version: this.VERSION, space: copy };
+    return { format: this.FORMAT, version: hasCollapsed(copy) ? this.VERSION : 4, space: copy };
   },
   /** Portable object -> validated space. */
   decode(obj) {
@@ -765,19 +772,22 @@ const SpaceCodec = {
     Object.keys(N).forEach(visit);
     const d = order.map(id => {
       const n = N[id], ps = n.parents.map(p => index.get(p));
-      return [n.title, n.text, ps.length === 0 ? -1 : ps.length === 1 ? ps[0] : ps, Math.round(n.x), Math.round(n.y)];
+      const row = [n.title, n.text, ps.length === 0 ? -1 : ps.length === 1 ? ps[0] : ps, Math.round(n.x), Math.round(n.y)];
+      if (n.collapsed) row.push(true);
+      return row;
     });
     const o = space.oppositions.map(([a, b]) => [index.get(a), index.get(b)]);
-    return { f: 'arbor', v: 5, n: space.name, r: index.get(space.rootId) ?? 0, d, o, settings: shareSettings(space) };
+    return { f: 'arbor', v: hasCollapsed(space) ? 6 : 5, n: space.name, r: index.get(space.rootId) ?? 0, d, o, settings: shareSettings(space) };
   },
   unpack(o) {
     if (!o || o.f !== 'arbor' || !Array.isArray(o.d)) throw new Error('This link does not contain an Arbor space.');
-    if (o.v > 5) throw new Error('This link was made with a newer version of Arbor.');
+    if (o.v > 6) throw new Error('This link was made with a newer version of Arbor.');
     checkLinkGraph(o.d, o.o);
     const ids = o.d.map(() => uid()), nodes = {}, now = Date.now();
     o.d.forEach((e, i) => {
       nodes[ids[i]] = { id: ids[i], title: String(e[0] || ''), text: String(e[1] || ''), parents: [], children: [],
                         x: Number(e[3]) || 0, y: Number(e[4]) || 0, created: now };
+      if (o.v === 6 && e[5] === true) nodes[ids[i]].collapsed = true;
     });
     o.d.forEach((e, i) => {
       const ps = Array.isArray(e[2]) ? e[2] : [e[2]];
@@ -855,9 +865,10 @@ function encodeLink({ v, settings, n, r, d, o }) {
     for (const b of bytes) out.push(b);
   }
   str(n); uint(r); uint(d.length);
-  d.forEach(([title, text, parents, x, y], i) => {
+  d.forEach(([title, text, parents, x, y, collapsed], i) => {
     const ps = Array.isArray(parents) ? parents : parents < 0 ? [] : [parents];
-    uint(ps.length);
+    // In v6 the low bit of the parent count records the fold without a separate ID list.
+    uint(v === 6 ? ps.length * 2 + (collapsed ? 1 : 0) : ps.length);
     for (const p of ps) uint(i - p);
     const anchor = d[ps[0]];
     signed(x - (anchor?.[3] ?? 0)); signed(y - (anchor?.[4] ?? 0));
@@ -890,15 +901,15 @@ function decodeLink(bytes) {
     return decoder.decode(bytes.subarray(at - length, at));
   }
   const v = uint(), flags = uint();
-  if (v > 5) throw new Error('This link was made with a newer version of Arbor.');
-  check(v === 5 && flags < 4);
+  if (v > 6) throw new Error('This link was made with a newer version of Arbor.');
+  check((v === 5 || v === 6) && flags < 4);
   const settings = { theme: flags & 1 ? 'dark' : 'light', autoTidy: !!(flags & 2) };
   const n = str(), r = uint(), count = uint(), d = [], o = [];
   checkLinkSize(count <= LINK_NOTES);
   let branches = 0;
   check(r < Math.max(1, count) && count <= (bytes.length - at) / 5);
   for (let i = 0; i < count; i++) {
-    const parents = [], size = uint();
+    const parents = [], field = uint(), size = v === 6 ? Math.floor(field / 2) : field;
     branches += size;
     checkLinkSize(branches <= LINK_TIES);
     check(size <= i);
@@ -909,7 +920,7 @@ function decodeLink(bytes) {
     }
     const anchor = d[parents[0]];
     const x = signed() + (anchor?.[3] ?? 0), y = signed() + (anchor?.[4] ?? 0);
-    d.push([str(), str(), parents, x, y]);
+    d.push([str(), str(), parents, x, y, v === 6 && field % 2 === 1]);
   }
   const pairs = uint();
   checkLinkSize(pairs + branches <= LINK_TIES);
@@ -939,6 +950,7 @@ function unb64url(str) {
 const HOSTED_URL = 'https://ivankaijuntse.github.io/arbor/';
 const shareBase = () => /^https?:$/.test(location.protocol) ? location.origin + location.pathname : HOSTED_URL;
 
+const hasCollapsed = s => Object.values(s.nodes).some(n => n.collapsed === true);
 function normalizeSpace(s) {
   s = s || {};
   const out = {
@@ -982,6 +994,7 @@ function normalizeSpace(s) {
     state[id] = 2;
   };
   for (const id of Object.keys(N)) if (!state[id]) visit(id);
+  for (const n of Object.values(N)) if (n.children.length && s.nodes[n.id].collapsed === true) n.collapsed = true;
   if (!N[out.rootId]) out.rootId = Object.keys(N)[0] || null;
   return out;
 }
@@ -1883,6 +1896,90 @@ function el(tag, attrs, parent) {
   return e;
 }
 
+/* ---------- Collapsible branches ---------- */
+// Read-only tabs and previews can explore a fold without editing the snapshot.
+const viewFolds = new Map();
+const collapsed = id => viewFolds.get(id) ?? !!N(id).collapsed;
+const foldHidden = new Set();
+
+function toggleBranches(id) {
+  if (!N(id)?.children.length || recovery || starting) return;
+  const close = !collapsed(id);
+  if (close && selectedId && selectedId !== id && isAncestor(id, selectedId)) closePanel();
+  if (!N(id)?.children.length) return;
+  if (readOnly()) {
+    viewFolds.set(id, close);
+    syncDom();
+    refreshPanel();
+    return;
+  }
+  checkpoint();
+  if (close) N(id).collapsed = true;
+  else delete N(id).collapsed;
+  commit();
+}
+
+function branchBadge(id, e, count) {
+  if (count === null) {
+    e.badge?.remove();
+    e.badge = null;
+    return;
+  }
+  if (!e.badge) {
+    e.badge = el('g', { class: 'branch-count', role: 'button', tabindex: 0 }, e.g);
+    e.pill = el('rect', { y: -11, height: 22, rx: 11 }, e.badge);
+    e.count = el('text', { y: 1 }, e.badge);
+    e.tip = el('title', {}, e.badge);
+    e.badge.onclick = () => toggleBranches(id);
+    e.badge.onkeydown = ev => {
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      ev.preventDefault();
+      toggleBranches(id);
+    };
+  }
+  const width = 22 + String(count).length * 8;
+  e.badge.setAttribute('transform', 'translate(0,' + (radius(id) + 3) + ')');
+  e.pill.setAttribute('x', -width / 2);
+  e.pill.setAttribute('width', width);
+  e.count.textContent = '+' + count;
+  e.tip.textContent = 'Expand branches (' + count + ' hidden)';
+  e.badge.setAttribute('aria-label', e.tip.textContent);
+}
+
+function syncBranches() {
+  // Start at every root. Reaching a child through any open parent is enough.
+  const visible = new Set(), path = new Set(), pickedBefore = picked.size;
+  foldHidden.clear();
+  for (const id of els.keys()) if (!N(id).parents.length) visible.add(id);
+  for (const id of visible) if (!collapsed(id)) {
+    for (const child of N(id).children) visible.add(child);
+  }
+  // Opening a hidden result exposes one route to it while the note is open.
+  // Leave the saved folds intact, including folds inside this branch.
+  for (let k = selectedId; k && N(k) && !visible.has(k); k = N(k).parents[0]) path.add(k);
+  for (const [id, e] of els) {
+    const hidden = !visible.has(id) && !path.has(id);
+    if (hidden) { foldHidden.add(id); picked.delete(id); e.g.classList.remove('picked'); }
+    e.g.classList.toggle('fold-away', hidden);
+    let count = null;
+    if (!hidden && collapsed(id)) {
+      const descendants = new Set([id]);
+      count = 0;
+      for (const k of descendants) for (const child of N(k).children) {
+        if (visible.has(child) || descendants.has(child)) continue;
+        descendants.add(child);
+        if (!path.has(child)) count++;
+      }
+    }
+    branchBadge(id, e, count);
+  }
+  if (picked.size !== pickedBefore) updatePickBar();
+  for (const { p, c, g, opposition } of edgeEls.values()) {
+    const closed = !opposition && collapsed(p) && !(path.has(c) && N(c).parents[0] === p);
+    g.classList.toggle('fold-away', closed || foldHidden.has(p) || foldHidden.has(c));
+  }
+}
+
 function syncDom() {
   for (const [id, e] of els) if (!N(id)) { e.g.remove(); els.delete(id); }
   const stale = new Set(edgeEls.keys());
@@ -1934,6 +2031,7 @@ function syncDom() {
   for (const key of stale) { edgeEls.get(key).g.remove(); edgeEls.delete(key); }
   $('#empty').style.display = Object.keys(space.nodes).length ? 'none' : '';
   $('#shareBtn').disabled = !Object.keys(space.nodes).length;
+  syncBranches();
   syncFocus();
   updateUndoButtons();
 }
@@ -1975,7 +2073,7 @@ function draw() {
 // Share unchanged notes between history entries, never with the live graph.
 const sameList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 function sameNode(n, old) {
-  return old && n.title === old.title && n.text === old.text && n.created === old.created &&
+  return old && n.title === old.title && n.text === old.text && n.created === old.created && n.collapsed === old.collapsed &&
     n.x === old.x && n.y === old.y && sameList(n.parents, old.parents) && sameList(n.children, old.children);
 }
 function sameOppositions(old) {
@@ -2044,6 +2142,7 @@ function updateUndoButtons() {
 }
 
 function commit() {
+  for (const n of Object.values(space.nodes)) if (n.collapsed && !n.children.length) delete n.collapsed;
   space.updated = Date.now();
   syncDom();
   syncPositions();
@@ -2069,6 +2168,7 @@ function createNote(x, y, parentId = null) {
     const spot = branchSpot(parentId);   // before adding, so the new note doesn't count itself
     n.x = spot.x; n.y = spot.y;
     n.parents.push(parentId);
+    delete N(parentId).collapsed;
     N(parentId).children.push(n.id);
     const pd = disp.get(parentId);
     disp.set(n.id, { x: pd.x, y: pd.y });   // grows out of its parent
@@ -2126,6 +2226,7 @@ function connect(parentId, childId) {
   }
   checkpoint();
   c.parents.push(parentId);
+  delete N(parentId).collapsed;
   N(parentId).children.push(childId);
   if (freshId === childId || freshId === parentId) freshId = null;
   autoTidy();
@@ -2353,6 +2454,7 @@ function syncFocus() {
   $('#focusBtn').setAttribute('aria-pressed', String(!focusTools.hidden));
   if (!active && !focusedIds) return;
   focusedIds = active ? focusNotes(selectedId) : null;
+  if (active) for (const id of foldHidden) focusedIds.delete(id);
   svg.classList.toggle('hide-others', active && focusHide.checked);
   for (const [id, e] of els) e.g.classList.toggle('outside-focus', active && !focusedIds.has(id));
   for (const { p, c, g } of edgeEls.values()) {
@@ -2430,10 +2532,19 @@ function refreshPanel() {
   const br = $('#branches');
   br.textContent = '';
   if (n.children.length) {
-    const h = document.createElement('div');
-    h.className = 'eyebrow';
-    h.textContent = n.children.length === 1 ? '1 branch' : n.children.length + ' branches';
+    const h = document.createElement('div'), heading = document.createElement('span');
+    h.className = 'branch-heading';
+    heading.className = 'eyebrow';
+    heading.textContent = n.children.length === 1 ? '1 branch' : n.children.length + ' branches';
+    const toggle = document.createElement('button');
+    toggle.id = 'collapseBtn';
+    toggle.className = 'btn';
+    toggle.textContent = collapsed(n.id) ? 'Expand branches' : 'Collapse branches';
+    toggle.setAttribute('aria-expanded', String(!collapsed(n.id)));
+    toggle.onclick = () => toggleBranches(n.id);
+    h.append(heading, toggle);
     const ul = document.createElement('ul');
+    ul.hidden = collapsed(n.id);
     for (const c of n.children) {
       const li = document.createElement('li');
       li.textContent = label(c);
@@ -2599,7 +2710,7 @@ function zoomAt(sx, sy, factor) {
   draw(); save();
 }
 function fit() {
-  const ids = focusedIds ? [...focusedIds] : [...targets.keys()];
+  const ids = focusedIds ? [...focusedIds] : [...targets.keys()].filter(id => !foldHidden.has(id));
   if (!ids.length) { view.x = visibleWidth() / 2; view.y = innerHeight / 2; view.k = 1; draw(); return; }
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const id of ids) {
@@ -2607,8 +2718,8 @@ function fit() {
     x0 = Math.min(x0, t.x - r); y0 = Math.min(y0, t.y - r);
     x1 = Math.max(x1, t.x + r); y1 = Math.max(y1, t.y + r);
   }
-  // On phones the focused graph fits between the top controls and the note sheet.
-  const compact = focusedIds && innerWidth <= 760;
+  // On phones fit the visible graph between the top controls and the note sheet.
+  const compact = selectedId && innerWidth <= 760;
   const top = compact ? Math.max(...['#topbar', '#previewBar', '#tabBar'].map(s => $(s).getBoundingClientRect().bottom)) : 0;
   const W = visibleWidth(), H = compact ? Math.max(1, $('#viewbar').getBoundingClientRect().top - top) : innerHeight;
   const pad = compact ? 10 : 90;
@@ -2620,7 +2731,7 @@ function fit() {
 function nodeAt(wx, wy) {
   let best = null, bestD = Infinity;
   for (const id of Object.keys(space.nodes)) {
-    if (hiddenByFocus(id)) continue;
+    if (foldHidden.has(id) || hiddenByFocus(id)) continue;
     const d = disp.get(id);
     if (!d) continue;
     const dist = Math.hypot(d.x - wx, d.y - wy);
@@ -2664,6 +2775,7 @@ svg.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); 
 
 svg.addEventListener('pointerdown', e => {
   if (gesture?.mode === 'cut') return;
+  if (e.button === 0 && e.target.closest('.branch-count')) return;
   if (!searchPanel.hidden && !e.target.closest('.node')) return;   // dismiss without creating a note
   hideMenu();
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
@@ -2734,7 +2846,7 @@ svg.addEventListener('pointermove', e => {
     picked.clear();
     for (const id of g.base) picked.add(id);
     for (const [id, d] of disp) {
-      if (!N(id) || (g.visible && !g.visible.has(id))) continue;
+      if (!N(id) || foldHidden.has(id) || (g.visible && !g.visible.has(id))) continue;
       const nx = Math.max(x0, Math.min(d.x, x1)), ny = Math.max(y0, Math.min(d.y, y1));
       if (Math.hypot(d.x - nx, d.y - ny) <= radius(id)) picked.add(id);
     }
@@ -2835,7 +2947,7 @@ function traceCut(g, e) {
   if (next.x === g.last.x && next.y === g.last.y) return;
   g.trail.points.appendItem(Object.assign(svg.createSVGPoint(), next));
   for (const edge of edgeEls.values()) {
-    if (hiddenByFocus(edge.p) || hiddenByFocus(edge.c)) continue;
+    if (edge.g.classList.contains('fold-away') || hiddenByFocus(edge.p) || hiddenByFocus(edge.c)) continue;
     if (!edge.segment || g.cuts.has(edge) || !crossesLine(g.last, next, edge.segment)) continue;
     g.cuts.add(edge);
     edge.g.classList.add('cutting');
@@ -2907,10 +3019,12 @@ function nodeMenu(id, x, y) {
     ], x, y);
     return;
   }
-  if (readOnly()) { showMenu([{ text: 'Open', run: () => select(id) }], x, y); return; }
   const n = N(id), main = mainRootId();
+  const items = [{ text: 'Open', run: () => select(id) }];
+  if (n.children.length) items.push({ text: collapsed(id) ? 'Expand branches' : 'Collapse branches', run: () => toggleBranches(id) });
+  if (readOnly()) { showMenu(items, x, y); return; }
   showMenu([
-    { text: 'Open', run: () => select(id) },
+    ...items,
     { text: 'New branch from here', run: () => createNote(0, 0, id) },
     { text: 'Oppose another note…', hint: 'Ctrl + right-drag', disabled: Object.keys(space.nodes).length < 2, run: () => chooseOpposition(id) },
     '-',
@@ -2952,6 +3066,10 @@ const tabChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel
 let session = null;
 function setWatching(on) {
   watching = on;
+  if (!on && viewFolds.size) {
+    viewFolds.clear();
+    syncDom();
+  }
   document.body.classList.toggle('watching', on);
   nameEl.readOnly = readOnly();
   if (on) {
@@ -3296,6 +3414,7 @@ async function deleteSpace() {
   saveNow();
 }
 function loadSpaceView() {
+  viewFolds.clear();
   closeSearch();
   focusRange.value = '1';
   focusHide.checked = false;
@@ -3334,6 +3453,7 @@ $('#shareBtn').onclick = async () => {
   $('#shareTitle').textContent = `Share “${space.name || 'Untitled space'}”`;
   const settings = shareSettings(space);
   $('#shareSettings').textContent = `Included in both · ${settings.theme === 'dark' ? 'Dark' : 'Light'} mode · Auto tidy ${settings.autoTidy ? 'on' : 'off'}`;
+  if (hasCollapsed(space)) $('#shareSettings').textContent += ' · Recipients can expand collapsed branches and read all hidden notes.';
   const input = $('#shareLink'), meta = $('#shareMeta'), long = link.length > 8000;
   input.value = link;
   input.disabled = $('#copyLinkBtn').disabled = !link;
@@ -3977,7 +4097,7 @@ $('#recoveryFile').onchange = async e => {
   try {
     const obj = await SpaceCodec.readFile(file);
     let list;
-    if (obj?.format === BACKUP_FORMAT && !(obj.version > 3)) list = obj.spaces;
+    if (obj?.format === BACKUP_FORMAT && !(obj.version > 4)) list = obj.spaces;
     else if (obj?.format === SpaceCodec.FORMAT && !(obj.version > SpaceCodec.VERSION)) list = [obj.space];
     if (!Array.isArray(list) || !list.length) throw new Error('Choose a supported Arbor backup or space file.');
     const next = { ...emptyStore(), spaces: {}, order: [] };
@@ -4092,7 +4212,8 @@ function stopBackup() {
 }
 // Export directly from memory, including edits the browser could not save.
 function downloadBackupFile() {
-  const obj = { format: BACKUP_FORMAT, version: 3, created: Date.now(), spaces: store.order.map(id => SpaceCodec.encode(store.spaces[id]).space) };
+  const spaces = store.order.map(id => SpaceCodec.encode(store.spaces[id]).space);
+  const obj = { format: BACKUP_FORMAT, version: spaces.some(hasCollapsed) ? 4 : 3, created: Date.now(), spaces };
   const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;
@@ -4122,7 +4243,7 @@ function downloadAllSpaces() {
 /** A backup file: add its spaces, skipping ones that are already here unchanged. */
 function restoreBackup(obj) {
   if (!Array.isArray(obj.spaces)) { toast('This backup file is damaged.'); return; }
-  if (obj.version > 3) { toast('This backup was made with a newer version of Arbor.'); return; }
+  if (obj.version > 4) { toast('This backup was made with a newer version of Arbor.'); return; }
   let added = 0, same = 0;
   for (const raw of obj.spaces) {
     let s;

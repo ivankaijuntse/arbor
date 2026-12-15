@@ -9,6 +9,13 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Added persistent branch collapse to `index.html`, including
+  counts, shared descendants, previews, history, links, files and backups.
+  Updated the README and added four Chrome tests in `tests/arbor.test.cjs`.
+  All 22 Chrome tests passed locally. Additional checks covered legacy links,
+  files and backups, uncompressed links, Unicode and size limits. Inspected
+  desktop and 320px Chrome layouts. No physical phones tested.
+
 - **2026-12-15** — Added adjustable Focus to the note header in `index.html`,
   updated README and added Chrome tests in `tests/arbor.test.cjs`. Kept Focus
   local to the view. Moved the mobile preview banner clear of the controls and
@@ -160,6 +167,14 @@ purpose (the owner asked for no arrows or curves).
 - **Auto tidy** is a switch in the bottom bar, set **per space** and off by default. While it's
   on, every change re-tidies, and the re-tidy is part of the same undo step.
 
+**Collapsing branches**
+- Use the parent note or bubble menu to collapse or expand. The clickable count
+  covers distinct hidden descendants. A shared child remains visible through any
+  expanded parent path. A zero count means only the outgoing lines were hidden.
+- Collapse uses the normal checkpoint and commit path. Coordinates, ancestry
+  and opposition pairs are unchanged. Adding or connecting a child opens the
+  parent in the same undo step. Read-only exploration uses temporary overrides.
+
 **Selecting several notes**
 - Shift + left-drag on empty space draws a box, and Shift+click adds or removes one note.
 - A bar at the top right offers Duplicate, Copy, Delete and ×.
@@ -188,7 +203,7 @@ purpose (the owner asked for no arrows or curves).
   picker. Files and backups over 8 MiB require confirmation before reading.
 - Links and files contain readable snapshots. Closing the share dialog clears the
   link field. Copies on the clipboard or sent to others remain readable.
-- Files and links carry the displayed theme (including a system-selected theme) and Auto tidy.
+- Files and links carry collapsed branches, the displayed theme and Auto tidy.
   Preview uses the shared theme without changing local preferences or rearranging notes.
   “Save a copy” applies both settings to the new ID. The theme button then changes just
   that copy. Older shares use the local default and start with Auto tidy off.
@@ -224,8 +239,9 @@ purpose (the owner asked for no arrows or curves).
   - The folder handle is stored in IndexedDB (`arbor` db, `kv` store, key `backupDir`).
   - After a browser restart, the browser may ask again: a toast offers **Resume**.
 - **Download all spaces** works in every browser. It saves one file,
-  `Arbor backup <date>.arbor.json`, as `{ format: 'arbor-backup', version: 3, created, spaces: [...] }`.
-  Versions 1 and 2 still open. Changes to opposition ties or shared settings count as changes.
+  `Arbor backup <date>.arbor.json`, as `{ format: 'arbor-backup', version, created, spaces: [...] }`.
+  Backups with collapsed branches use version 4. Others use version 3. Versions
+  1 and 2 still open. Collapse, opposition and shared settings count as changes.
 - Opening a backup file with "Open a file…" or by dropping it **restores** it:
   - Spaces not already present are added.
   - Unchanged ones are skipped.
@@ -287,6 +303,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | Mutations | `checkpoint`/`restore`/`commit` (undo), link/unlink/detach/delete |
 | Selecting several notes | box select, `copyNotes`, `pasteNotes`, `duplicateNotes`, `deleteNotes` |
 | Panel | `select`, `closePanel`, `fillPanel`, field listeners |
+| Collapsed branches | `toggleBranches`, `syncBranches`, `branchBadge`, `foldHidden`, `viewFolds` |
 | Focus | `focusNotes`, `syncFocus`, `hiddenByFocus`, `focusedIds` |
 | Search | `findNotes`, `moreResults`, `highlightMatch`, `openMatch` |
 | Moving the note panel | `placePanel`, `togglePanelDock`, drag on `.panel-head` |
@@ -302,7 +319,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 
 ```
 space = { id, name, created, updated, rootId, oppositions: [[id, id], ...],
-          nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created } } }
+          nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created, collapsed?: true } } }
 store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}},
           helpHidden, theme: 'dark'|'light'|null, spaceThemes: {spaceId: 'dark'|'light'},
           autoTidy: {spaceId: true}, panelPos: 'right'|{x,y}|null,
@@ -329,20 +346,29 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
   finds the first free distance along each ray. Sort copies of child lists only.
 - Old data with a single `parent` is converted by `normalizeSpace`. **Keep old saved data,
   links and files opening.**
-- File format: `{ format: 'arbor-space', version: 4, space }` with
+- Space files with collapsed branches use version 5, expanded spaces use version 4.
+  The envelope is `{ format: 'arbor-space', version, space }` with
   `space.settings = { theme, autoTidy }`. Versions 1–3 still open. Only portable
   snapshots and previews keep settings directly on a space. Imported preferences live
   outside undo snapshots in `store.spaceThemes` and `store.autoTidy`.
-- Link v5 uses `#s=d` + base64url(raw DEFLATE of binary data) or `#s=b` + base64url(bytes)
+- Link versions 5 and 6 use `#s=d` + base64url(raw DEFLATE of binary data) or `#s=b` + base64url(bytes)
   when compression is unavailable or doesn't shrink the payload. No data goes to a server.
   - `encodeLink` and `decodeLink` use unsigned base-128 integers and length-prefixed UTF-8.
     The version and flags (dark = 1, Auto tidy = 2) precede the name, root index and note count.
   - Parent-first rows store the parent count, backward index distances, signed integer x/y
     offsets from the first parent or origin, title and text. The final section holds the
     opposition count and pairs of absolute note indexes.
+  - Emit v6 only for collapsed branches. Each row encodes twice the parent count
+    plus one if collapsed. Decode the count before applying the tie limit. With
+    no collapses, keep the original v5 bytes.
   - The original `#s=z` and `#s=j` JSON links (v1–4) still open.
 
 **Gotchas**
+- `syncBranches` follows child links from all roots until it hits a collapsed note.
+  Opposition never establishes visibility. Search can temporarily show hidden
+  notes and selecting a hidden match reveals one path without saving a change.
+  Exclude hidden lines and notes from cut gestures, drop targets, box selection
+  and Fit. Preview and viewer overrides stay out of exported and saved copies.
 - Focus is a view filter. Keep it out of storage, undo, sharing and Tidy.
   Link distance uses breadth-first traversal over parents, children and mutual
   oppositions. Whole branch traverses ancestors and descendants separately
