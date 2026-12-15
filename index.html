@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-8uwyVzL6d1/SIP2Dx40+847Y51UfPE2A1pi9dZIV4Jg='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-Xu/72uDzAuvUufrcU/e4mlEzEqd4r6bhslDNsPZn46E='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -90,6 +90,11 @@
   .node.selected .body { stroke: var(--accent); stroke-width: 2.6; stroke-dasharray: none; }
   .node.picked .halo { fill: var(--accent-soft); }
   .node.picked .body { stroke: var(--accent); stroke-width: 2.2; stroke-dasharray: none; }
+  #canvas.searching .node:not(.match) { opacity: .28; }
+  #canvas.searching .edge { opacity: .32; }
+  .node.match .body { stroke: var(--accent); stroke-width: 2.6; }
+  .node.match .halo { fill: var(--accent-soft); }
+  .node.current-match .halo { stroke: var(--accent); stroke-width: 2; }
   #temp rect.box { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
   .node.drop-ok .body { stroke: var(--accent); stroke-width: 3; fill: var(--drop-fill); }
   .node.drop-bad .body { stroke: var(--danger); stroke-width: 3; stroke-dasharray: 3 3; }
@@ -138,6 +143,30 @@
   .btn.solid { background: var(--ink); color: var(--paper); }
   .btn.solid:hover { background: var(--solid-hover); }
   .btn svg { width: 15px; height: 15px; }
+  #searchBtn[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); }
+  #searchPanel {
+    position: fixed; top: 68px; left: 14px; z-index: 21; width: min(390px, calc(100% - 28px));
+    max-height: min(520px, calc(100dvh - 84px)); padding: 10px; font-size: 13px;
+  }
+  #searchPanel:not([hidden]) { display: flex; flex-direction: column; }
+  #searchPanel header, #searchTools { display: flex; align-items: center; gap: 6px; }
+  #searchInput {
+    flex: 1; min-width: 0; font: 16px var(--serif); color: var(--ink); background: var(--field);
+    border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px;
+  }
+  #searchInput:focus { outline: none; border-color: var(--accent); }
+  #searchClose { color: var(--ink-soft); padding: 8px; }
+  #searchTools { justify-content: space-between; color: var(--ink-soft); padding: 8px 4px 2px; }
+  #searchScope { background: transparent; color: var(--ink); border: none; font: inherit; cursor: pointer; }
+  #searchResults { overflow-y: auto; overscroll-behavior: contain; }
+  #searchResults:not(:empty) { margin-top: 6px; border-top: 1px solid var(--rule); padding-top: 4px; }
+  #searchResults [role="option"] { cursor: pointer; padding: 9px 10px; border-radius: 7px; }
+  #searchResults [role="option"]:hover { background: var(--paper-2); }
+  #searchResults [aria-selected="true"] { background: var(--accent-soft); }
+  #searchResults span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #searchResults .result-title { font: 600 16px var(--serif); margin: 2px 0; }
+  #searchResults .result-space { color: var(--ink-soft); font-size: 12px; }
+  #searchResults mark { color: var(--accent); background: transparent; font-weight: bold; }
 
   #viewbar { position: fixed; right: 14px; bottom: 14px; display: flex; align-items: center; gap: 2px; padding: 4px; z-index: 5; transition: right .25s ease; }
   body.panel-open:not(.panel-floating) #viewbar { right: 414px; }
@@ -271,7 +300,7 @@
   body.picking #pickBar { display: flex; }
   #pickCount { margin-right: 8px; color: var(--ink-soft); white-space: nowrap; }
   body.previewing #toast { top: 66px; }
-  @media (max-width: 1180px) and (min-width: 761px) {
+  @media (max-width: 1460px) and (min-width: 761px) {
     #previewBar { top: 64px; left: 14px; transform: none; }
     body.previewing #toast { top: 116px; }
   }
@@ -340,13 +369,20 @@
     /* Keep Undo and Redo above the open note sheet. */
     body.panel-open:not(.panel-floating) #viewbar { right: 10px; bottom: calc(62% + 22px); }
     #viewbar .divider { margin: 0 2px; }
-    #spaceName { width: 130px; }
+    #topbar { max-width: calc(100% - 28px); padding-left: 9px; gap: 3px; }
+    #searchPanel { max-height: min(46dvh, calc(100dvh - 84px)); }
+    #spaceName { width: 150px; min-width: 0; }
     .brand { font-size: 0; margin-right: 2px; }   /* just the tree icon */
     .switch-label, #zoomLabel { display: none; }
     #help, #helpToggle { display: none !important; }
     #previewBar { top: auto; bottom: 66px; max-width: calc(100% - 20px); }
     body.previewing #toast { top: 18px; }
     #pickBar { top: 66px; right: 10px; }
+  }
+  @media (min-width: 761px) and (max-width: 960px) {
+    body.panel-open:not(.panel-floating) #topbar { max-width: calc(100% - 428px); gap: 3px; }
+    body.panel-open:not(.panel-floating) .brand { display: none; }
+    #spaceName { min-width: 0; }
   }
 </style>
 <script>
@@ -387,11 +423,31 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
   </button>
   <div class="divider"></div>
+  <button class="btn icon" id="searchBtn" title="Search notes (Ctrl+K)" aria-label="Search notes" aria-controls="searchPanel" aria-expanded="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+  </button>
   <button class="btn" id="shareBtn" title="Get a link to this space">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13"/></svg>
     Share
   </button>
 </div>
+
+<section id="searchPanel" class="card" role="search" aria-label="Find notes" hidden>
+  <header>
+    <input id="searchInput" type="search" maxlength="256" role="combobox" aria-label="Search titles and text" placeholder="Search titles and text"
+           aria-controls="searchResults" aria-expanded="false" aria-autocomplete="list" autocomplete="off" spellcheck="false">
+    <button class="btn" id="searchClose" aria-label="Close search" title="Close search (Esc)">Close</button>
+  </header>
+  <div id="searchTools">
+    <select id="searchScope" aria-label="Search in">
+      <option value="all">All spaces</option>
+      <option value="current">This space</option>
+    </select>
+    <span id="previewScope" hidden>Preview only</span>
+    <span id="searchStatus" role="status"></span>
+  </div>
+  <div id="searchResults" role="listbox" aria-label="Matching notes"></div>
+</section>
 
 <div id="viewbar" class="card">
   <button class="btn icon" id="undoBtn" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
@@ -414,6 +470,7 @@
   <button class="btn icon close" id="helpClose" aria-label="Hide help">×</button>
   <b>Click</b> empty space — close the open note, or create one if none is open<br>
   <b>Click</b> a bubble — open its text<br>
+  <kbd>Ctrl</kbd>+<kbd>K</kbd> — search notes across spaces<br>
   <b>Right-drag</b> a bubble onto another — make it a branch of that one <span style="opacity:.75">(or <kbd>Alt</kbd>+drag; do it again to give a note several parents)</span><br>
   <b>Right-click</b> a bubble or line — more actions<br>
   <b>Middle-drag</b> across lines — cut on release <span style="opacity:.75">(<kbd>Esc</kbd> cancels)</span><br>
@@ -2506,6 +2563,7 @@ svg.addEventListener('auxclick', e => { if (e.button === 1) e.preventDefault(); 
 
 svg.addEventListener('pointerdown', e => {
   if (gesture?.mode === 'cut') return;
+  if (!searchPanel.hidden && !e.target.closest('.node')) return;   // dismiss without creating a note
   hideMenu();
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
   const nodeEl = e.target.closest('.node'), edgeEl = e.target.closest('.edge');
@@ -2888,7 +2946,9 @@ async function tabMessage(data) {
 }
 tabChannel?.addEventListener('message', e => tabMessage(e.data));
 addEventListener('storage', e => {
-  if (e.key === STORE_KEY || e.key === null) saveNow();
+  if (e.key === STORE_KEY || e.key === null) saveNow().then(() => {
+    if (!searchPanel.hidden && !preview) findNotes(matches[activeMatch]);
+  });
   if (e.key === STORE_KEY + '.take' && e.newValue) tabMessage({ take: e.newValue });
 });
 addEventListener('focus', () => { if (watching) requestEditor(false); });
@@ -2927,6 +2987,152 @@ nameEl.addEventListener('blur', () => {
   updateUndoButtons();
   save();
 });
+
+/* ---------- Search ---------- */
+const searchPanel = $('#searchPanel'), searchInput = $('#searchInput'), searchScope = $('#searchScope');
+const searchBtn = $('#searchBtn'), results = $('#searchResults');
+let matches = [], activeMatch = -1, priorFocus = null;
+
+function openSearch() {
+  if (gesture || recovery || shareBackdrop.classList.contains('open')) return;
+  hideMenu();
+  if (searchPanel.hidden) {
+    priorFocus = document.activeElement;
+    searchPanel.hidden = false;
+    searchBtn.setAttribute('aria-expanded', 'true');
+    searchScope.hidden = preview;
+    $('#previewScope').hidden = !preview;
+    searchScope.value = 'all';
+    findNotes();
+  }
+  searchInput.focus();
+  searchInput.select();
+}
+function closeSearch(restoreFocus = false) {
+  if (searchPanel.hidden) return;
+  searchPanel.hidden = true;
+  searchBtn.setAttribute('aria-expanded', 'false');
+  searchInput.value = '';
+  findNotes();
+  if (restoreFocus) (priorFocus && priorFocus !== document.body ? priorFocus : searchBtn).focus({ preventScroll: true });
+  priorFocus = null;
+}
+
+// Keep snippets as text, including any markup in imported notes.
+function searchLine(row, className, text, index = -1) {
+  const line = document.createElement('span');
+  line.className = className;
+  if (index < 0) line.textContent = text.slice(0, 120);
+  else {
+    const start = Math.max(0, index - 18), end = index + searchInput.value.trim().length;
+    const mark = document.createElement('mark');
+    mark.textContent = text.slice(index, end);
+    line.append((start ? '…' : '') + text.slice(start, index), mark, text.slice(end, end + 90));
+  }
+  row.append(line);
+}
+
+// Render long result lists in batches. All matches still count for canvas highlighting.
+function moreResults() {
+  const limit = Math.min(matches.length, results.childElementCount + 40);
+  for (let i = results.childElementCount; i < limit; i++) {
+    const { owner, note, title, body } = matches[i];
+    const row = document.createElement('div');
+    row.id = 'result-' + i;
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', 'false');
+    row.setAttribute('aria-posinset', i + 1);
+    row.setAttribute('aria-setsize', matches.length);
+    searchLine(row, 'result-space', owner.name || 'Untitled space');
+    searchLine(row, 'result-title', note.title.trim() ? note.title : 'Untitled', title);
+    if (body >= 0) searchLine(row, 'result-text', note.text, body);
+    row.onclick = () => openMatch(matches[i]);
+    results.append(row);
+  }
+}
+function highlightMatch(i) {
+  if (!matches.length) return;
+  if (activeMatch >= 0) {
+    results.children[activeMatch].setAttribute('aria-selected', 'false');
+    const old = matches[activeMatch];
+    if (old.owner === space) els.get(old.note.id)?.g.classList.remove('current-match');
+  }
+  activeMatch = (i + matches.length) % matches.length;
+  while (results.childElementCount <= activeMatch) moreResults();
+  const row = results.children[activeMatch], hit = matches[activeMatch];
+  row.setAttribute('aria-selected', 'true');
+  searchInput.setAttribute('aria-activedescendant', row.id);
+  if (hit.owner === space) els.get(hit.note.id)?.g.classList.add('current-match');
+  row.scrollIntoView({ block: 'nearest' });
+}
+function findNotes(previous) {
+  const query = searchInput.value.trim();
+  const local = new Set();
+  matches = [];
+  activeMatch = -1;
+  results.replaceChildren();
+  searchInput.removeAttribute('aria-activedescendant');
+  if (query) {
+    const spaces = [space];
+    if (!preview && searchScope.value === 'all') {
+      for (const id of store.order) if (id !== space.id) spaces.push(store.spaces[id]);
+    }
+    const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu');
+    for (const owner of spaces) for (const note of Object.values(owner.nodes)) {
+      const title = note.title.search(pattern), body = note.text.search(pattern);
+      if (title < 0 && body < 0) continue;
+      matches.push({ owner, note, title, body });
+      if (owner === space) local.add(note.id);
+    }
+  }
+  svg.classList.toggle('searching', !!query);
+  for (const [id, { g }] of els) {
+    g.classList.toggle('match', local.has(id));
+    g.classList.remove('current-match');
+  }
+  const count = matches.length;
+  $('#searchStatus').textContent = !query ? 'Type to search' : !count ? 'No matches' : count + (count === 1 ? ' match' : ' matches');
+  searchInput.setAttribute('aria-expanded', String(count > 0));
+  moreResults();
+  const index = previous ? matches.findIndex(hit =>
+    hit.owner.id === previous.owner.id && hit.note.id === previous.note.id) : -1;
+  highlightMatch(Math.max(0, index));
+}
+async function openMatch(hit) {
+  if (!hit || searchPanel.hidden) return;
+  const from = space, target = hit.owner.id, id = hit.note.id;
+  closeSearch();
+  if (target !== space.id) {
+    // Finish the outgoing save before releasing its editing lock.
+    if (preview || !await saveNow() || space !== from) return;
+    if (!store.spaces[target]?.nodes[id]) { toast('That note is no longer available.'); return; }
+    switchSpace(target);
+  }
+  if (!N(id)) return;
+  chooseOpposition(null);
+  if (picked.size) setPicked([]);
+  select(id);
+}
+searchBtn.onclick = () => searchPanel.hidden ? openSearch() : closeSearch();
+$('#searchClose').onclick = () => closeSearch(true);
+searchInput.oninput = () => findNotes();
+searchScope.onchange = () => { findNotes(); searchInput.focus(); };
+results.onscroll = () => {
+  if (results.scrollTop + results.clientHeight >= results.scrollHeight - 80) moreResults();
+};
+searchInput.onkeydown = e => {
+  if (e.isComposing) return;
+  if (e.key === 'Enter') openMatch(matches[activeMatch]);
+  else if (e.key === 'ArrowDown') highlightMatch(activeMatch + 1);
+  else if (e.key === 'ArrowUp') highlightMatch(activeMatch - 1);
+  else return;
+  e.preventDefault();
+};
+function dismissSearch(e) {
+  if (!searchPanel.hidden && !searchPanel.contains(e.target) && !searchBtn.contains(e.target)) closeSearch();
+}
+document.addEventListener('pointerdown', dismissSearch);
+document.addEventListener('focusin', dismissSearch);
 
 $('#spacesBtn').onclick = e => {
   if (menu.classList.contains('open')) { hideMenu(); return; }
@@ -2985,6 +3191,7 @@ async function deleteSpace() {
   saveNow();
 }
 function loadSpaceView() {
+  closeSearch();
   applyTheme();
   cancelCut();
   chooseOpposition(null);
@@ -3197,6 +3404,15 @@ document.addEventListener('keydown', e => {
   }
   const typing = e.target instanceof Element && e.target.matches('input, textarea');
   const mod = e.ctrlKey || e.metaKey;
+  if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' && !shareBackdrop.classList.contains('open')) {
+    e.preventDefault();
+    openSearch();
+    return;
+  }
+  if (!searchPanel.hidden) {
+    if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); closeSearch(true); }
+    return;
+  }
   if (e.key === 'Escape' && shareBackdrop.classList.contains('open')) { closeShare(); return; }
   if (e.key === 'Escape') {
     if (menu.classList.contains('open')) hideMenu();
@@ -3587,6 +3803,7 @@ async function localCopy() {
   return copy;
 }
 async function showRecovery() {
+  closeSearch();
   historyDialog.close();
   trashDialog.close();
   clearTimeout(saveTimer);

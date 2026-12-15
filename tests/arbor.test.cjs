@@ -343,3 +343,139 @@ test('manual Tidy steers a whole branch around an unrelated note', async t => {
   await page.click('#tidyBtn');
   assert.deepEqual(await page.evaluate(() => Arbor.space.nodes), nodes);
 });
+
+async function searchExample(t) {
+  const context = await profile(t);
+  const page = await context.newPage();
+  await page.goto(url + 'fixture');
+  await page.evaluate(k => {
+    const note = (id, title, text, x) => ({ id, title, text, parents: [], children: [], created: 1, x, y: 0 });
+    const a = { id: 'a', name: 'Ideas', rootId: 'one', nodes: {
+      one: note('one', 'What is evidence?', 'first draft', 0),
+      two: note('two', 'Doubt', 'One [A+B] <em>evidence</em> 🌿', 180),
+      three: note('three', 'Inquiry', 'Another thought', -180),
+    } };
+    const b = { id: 'b', name: 'Logic', rootId: 'one', nodes: {
+      one: note('one', 'Proof', 'Private evidence', 0),
+    } };
+    localStorage.setItem(k, JSON.stringify({ spaces: { a, b }, order: ['b', 'a'], currentId: 'a', helpHidden: true }));
+  }, key);
+  await page.goto(url);
+  await editable(page);
+  return page;
+}
+
+test('search highlights titles and text, handles literal queries and opens results by keyboard', async t => {
+  const page = await searchExample(t);
+  const view = await page.getAttribute('#world', 'transform');
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('EVIDENCE');
+  assert.equal(await page.textContent('#searchStatus'), '3 matches');
+  assert.equal(await page.locator('.node.match').count(), 2);
+  assert.equal(await page.locator('#searchResults em').count(), 0);
+  assert.equal(await page.locator('#searchResults mark').count(), 3);
+  assert.equal(await page.locator('.current-match').getAttribute('data-id'), 'one');
+  assert.ok(await page.locator('.node:not(.match)').evaluate(el => Number(getComputedStyle(el).opacity) < 1));
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.locator('.current-match').getAttribute('data-id'), 'two');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.inputValue('#noteTitle'), 'Doubt');
+  assert.equal(await page.getAttribute('#world', 'transform'), view);
+  assert.equal(await page.locator('.node.match').count(), 0);
+  await page.click('#searchBtn');
+  await page.fill('#searchInput', '[A+B]');
+  assert.equal(await page.textContent('#searchStatus'), '1 match');
+  await page.fill('#searchInput', 'no such thought');
+  assert.equal(await page.textContent('#searchStatus'), 'No matches');
+  await page.keyboard.press('Escape');
+  assert.ok(await page.isHidden('#searchPanel'));
+  assert.ok(await page.isVisible('#noteText'));
+  await page.fill('#noteText', 'Latest evidence');
+  await page.keyboard.press('Control+k');
+  await page.fill('#searchInput', 'evidence');
+  await page.selectOption('#searchScope', 'current');
+  assert.equal(await page.textContent('#searchStatus'), '2 matches');
+  await page.selectOption('#searchScope', 'all');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => Arbor.space.id === 'b');
+  await editable(page);
+  assert.equal(await page.inputValue('#noteTitle'), 'Proof');
+  const data = await page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
+  assert.equal(data.spaces.a.nodes.two.text, 'Latest evidence');
+});
+
+test('search excludes private notes in a preview and fits on a narrow phone', async t => {
+  const page = await searchExample(t);
+  await page.click('#themeBtn');
+  const link = await page.evaluate(() => Arbor.SpaceCodec.toLink(Arbor.space, location.origin + '/'));
+  await page.goto(link);
+  await page.waitForSelector('body.previewing');
+  await page.setViewportSize({ width: 320, height: 690 });
+  await page.click('#searchBtn');
+  await page.fill('#searchInput', 'private');
+  assert.ok(await page.isHidden('#searchScope'));
+  assert.equal(await page.textContent('#searchStatus'), 'No matches');
+  await page.fill('#searchInput', '🌿');
+  for (const selector of ['#topbar', '#searchPanel', '#shareBtn']) {
+    const box = await page.locator(selector).boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 320, selector);
+  }
+  await page.locator('#searchResults [role="option"]').click();
+  assert.equal(await page.inputValue('#noteTitle'), 'Doubt');
+  assert.ok(await page.locator('#noteText').evaluate(el => el.readOnly));
+});
+
+test('search respects editing locks and refreshes results after another tab edits', async t => {
+  const first = await searchExample(t);
+  const second = await first.context().newPage();
+  await second.goto(url);
+  await second.waitForSelector('body.watching #takeOver:enabled');
+  await second.click('#searchBtn');
+  await second.fill('#searchInput', 'pending phrase');
+  assert.equal(await second.textContent('#searchStatus'), 'No matches');
+  await first.click(root);
+  await first.fill('#noteText', 'Pending phrase');
+  await second.waitForSelector('#searchResults [role="option"]');
+  await second.fill('#searchInput', 'evidence');
+  await second.keyboard.press('ArrowDown');
+  await first.fill('#noteText', 'Pending phrase with evidence');
+  await second.waitForFunction(() => document.querySelector('#searchStatus').textContent === '3 matches' &&
+    document.querySelector('#result-0 .result-text')?.textContent.includes('with evidence'));
+  assert.equal(await second.locator('.current-match').getAttribute('data-id'), 'two');
+  await second.fill('#searchInput', 'pending phrase');
+  await second.locator('#searchResults [role="option"]').click();
+  assert.equal(await second.inputValue('#noteText'), 'Pending phrase with evidence');
+  assert.ok(await second.locator('#noteText').evaluate(el => el.readOnly));
+  await second.click('#searchBtn');
+  await second.fill('#searchInput', 'Proof');
+  await second.keyboard.press('Enter');
+  await second.waitForFunction(() => Arbor.space.id === 'b');
+  await editable(second);
+  await first.click('#searchBtn');
+  await first.fill('#searchInput', 'Private evidence');
+  await first.keyboard.press('Enter');
+  await first.waitForSelector('body.watching #takeOver:enabled');
+  assert.equal(await first.inputValue('#noteTitle'), 'Proof');
+  assert.ok(await first.locator('#noteText').evaluate(el => el.readOnly));
+});
+
+test('a failed outgoing save keeps the draft open during cross-space search', async t => {
+  const page = await searchExample(t);
+  await page.click(root);
+  await page.evaluate(k => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === k) throw new DOMException('Test quota', 'QuotaExceededError');
+      return set.call(this, name, value);
+    };
+  }, key);
+  await page.fill('#noteText', 'Unsaved idea');
+  await page.keyboard.press('Control+k');
+  await page.fill('#searchInput', 'Proof');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#saveWarning:visible');
+  assert.equal(await page.inputValue('#spaceName'), 'Ideas');
+  assert.equal(await page.inputValue('#noteText'), 'Unsaved idea');
+  assert.ok(await page.isVisible('#noteText'));
+});

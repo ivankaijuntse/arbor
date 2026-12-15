@@ -53,6 +53,7 @@ The app opens with an example epistemology tree you can explore or delete.
 | Close a note | Click empty space, press Esc, or click × |
 | New note | Click empty space with no note open or selected |
 | Open a note | Click its bubble |
+| Search notes | Magnifying glass or Ctrl+K (⌘K on Mac) |
 | Make a note a branch of another | Right-drag it onto the other (or Alt+drag) |
 | Show mutual opposition | Ctrl + right-drag, or choose **Oppose…** and select another bubble |
 | Cut branches or opposition ties | Middle-drag across lines and release. Esc cancels. |
@@ -72,6 +73,21 @@ name counts as one step each time you work in that field. For example, if you
 change a title and then type a paragraph, the first toolbar Undo removes the
 paragraph and the next restores the title. Clicking into a field without typing
 keeps Redo available. Outside text fields the shortcuts work like the arrows.
+
+## Search across spaces
+
+Click the magnifying glass or press **Ctrl+K** (**⌘K** on Mac). Type part of
+a title or note body. Search ignores capitalization and treats punctuation
+literally. Matching bubbles stand out on the canvas as you type.
+
+Results show the space name and list the current space first. Choose **This
+space** to narrow the list. Use **↑** and **↓** to move through matches, then
+**Enter** to open one, or click a result. **Esc** closes search. Opening a
+result in another space saves your edits before switching. If another tab is
+editing that space, you can read the result or take over editing.
+
+Search runs locally. It skips Recently Deleted and saved versions. While
+previewing a link, file or earlier version, you can search only that preview.
 
 ## More features
 
@@ -197,7 +213,7 @@ npm --prefix tests test
 
 The first command installs Playwright Core for testing only. The suite starts
 a temporary local server and uses isolated browser storage with disposable
-notes. It checks editing, layout, saving, recovery, tab handoff, sharing, version
+notes. It checks editing, search, layout, saving, recovery, tab handoff, sharing, version
 history and Recently Deleted. Running Arbor itself still needs only a browser.
 
 ## Files
