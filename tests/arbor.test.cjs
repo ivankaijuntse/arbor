@@ -278,23 +278,148 @@ test('Recently Deleted restores a note and its branch after a reload', async t =
   assert.ok(nodes[parent].children.includes(id));
 });
 
-async function layoutExample(t, rows, oppositions = []) {
+async function layoutExample(t, rows, oppositions = [], view) {
   const context = await profile(t);
   const page = await context.newPage();
   await page.goto(url + 'fixture');
-  await page.evaluate(({ key, rows, oppositions }) => {
+  await page.evaluate(({ key, rows, oppositions, view }) => {
     const nodes = {};
     for (const [id, parents, x, y] of rows) {
       nodes[id] = { id, title: id, text: '', parents, children: [], x, y, created: 1 };
       for (const p of parents) nodes[p].children.push(id);
     }
     const s = { id: 's', name: 'Layout', rootId: rows[0][0], nodes, oppositions };
-    localStorage.setItem(key, JSON.stringify({ spaces: { s }, currentId: 's', order: ['s'], helpHidden: true }));
-  }, { key, rows, oppositions });
+    localStorage.setItem(key, JSON.stringify({ spaces: { s }, currentId: 's', order: ['s'], views: { s: view }, helpHidden: true }));
+  }, { key, rows, oppositions, view });
   await page.goto(url);
   await editable(page);
   return page;
 }
+
+test('viewport keeps crossing ties interactive with both ends off-screen', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], -500, 300], ['b', ['a'], 1700, 300],
+    ['c', [], -400, 600], ['d', ['c'], 100, 1400],
+    ['e', [], 1500, -600], ['f', ['e'], 2000, 100]
+  ], [['a', 'b']], { x: 0, y: 0, k: 1 });
+  assert.equal(await page.locator('.node:visible').count(), 0);
+  const visibleEdges = () => page.locator('.edge').evaluateAll(all =>
+    all.filter(g => getComputedStyle(g).display !== 'none').map(g => g.dataset.p));
+  assert.deepEqual(await visibleEdges(), ['a', 'a']);
+  await page.mouse.move(550, 260);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(550, 340);
+  assert.equal(await page.locator('.edge.cutting').count(), 2);
+  assert.deepEqual(await page.evaluate(() => Arbor.space.nodes.b.parents), ['a']);
+  await page.mouse.up({ button: 'middle' });
+  assert.deepEqual(await page.evaluate(() => Arbor.space.nodes.b.parents), []);
+  assert.deepEqual(await page.evaluate(() => Arbor.space.oppositions), []);
+  await page.click('#undoBtn');
+  await page.waitForSelector('.edge.opposition .vis[x1]', { state: 'attached' });
+  assert.deepEqual(await visibleEdges(), ['a', 'a']);
+  await page.setViewportSize({ width: 1800, height: 720 });
+  await page.waitForSelector('.node[data-id="b"]:visible');
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.waitForSelector('.node[data-id="b"]', { state: 'hidden' });
+  assert.deepEqual(await visibleEdges(), ['a', 'a']);
+});
+
+test('a large pan batches pointer updates and reuses unchanged SVG geometry', async t => {
+  const rows = Array.from({ length: 1000 }, (_, i) =>
+    ['n' + i, i ? ['n' + (i - 1)] : [], 100 + i * 180, 300]);
+  const page = await layoutExample(t, rows, [], { x: 0, y: 0, k: 1 });
+  const before = await page.evaluate(() => Arbor.SpaceCodec.pack(Arbor.space));
+  const stats = await page.evaluate(async () => {
+    const canvas = document.querySelector('#canvas'), world = document.querySelector('#world');
+    let writes = 0, camera = 0;
+    const observer = new MutationObserver(records => {
+      for (const r of records) {
+        if (r.target === world) camera++;
+        else writes++;
+      }
+    });
+    observer.observe(world, { attributes: true, subtree: true });
+    const send = (type, clientX) => canvas.dispatchEvent(new PointerEvent(type, {
+      pointerId: 17, button: 0, clientX, clientY: 500, bubbles: true
+    }));
+    send('pointerdown', 1100);
+    for (let i = 1; i <= 20; i++) send('pointermove', 1100 - 45 * i);
+    send('pointerup', 200);
+    await new Promise(requestAnimationFrame);
+    observer.disconnect();
+    return { camera, writes };
+  });
+  assert.equal(stats.camera, 1);
+  assert.ok(stats.writes < 200, 'Only boundary crossings should need SVG changes');
+  assert.ok(await page.isHidden(root));
+  assert.ok(await page.isVisible('.node[data-id="n5"]'));
+  assert.ok(await page.locator('.node:visible').count() < 12);
+  await page.click('#zoomOut');
+  await page.waitForFunction(() => document.querySelector('#zoomLabel').textContent === '80%');
+  assert.deepEqual(await page.evaluate(() => Arbor.SpaceCodec.pack(Arbor.space)), before);
+  await page.click('#searchBtn');
+  await page.fill('#searchInput', 'n999');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.inputValue('#noteTitle'), 'n999');
+  await page.click('#focusBtn');
+  await page.click('#fitBtn');
+  await page.waitForSelector('.node[data-id="n999"]:visible');
+});
+
+test('dragging and title edits refresh only the affected line endpoints', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], 150, 250], ['b', ['a'], 420, 250], ['c', ['b'], 750, 250]
+  ], [], { x: 0, y: 0, k: 1 });
+  const line = page.locator('.edge[data-p="a"] .vis');
+  const other = page.locator('.edge[data-p="b"] .vis');
+  const start = Number(await line.getAttribute('x1'));
+  const before = await other.evaluate(el => el.outerHTML);
+  await page.keyboard.down('Shift');
+  await page.mouse.move(150, 250);
+  await page.mouse.down();
+  await page.mouse.move(210, 250);
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await page.waitForFunction(x => +document.querySelector('.edge[data-p="a"] .vis').getAttribute('x1') === x, start + 60);
+  await page.click(root);
+  await page.fill('#noteTitle', 'An unusually long title for this note');
+  await page.waitForFunction(x => +document.querySelector('.edge[data-p="a"] .vis').getAttribute('x1') > x, start + 60);
+  assert.equal(await other.evaluate(el => el.outerHTML), before);
+  await page.click('#undoBtn');
+  await page.click('#undoBtn');
+  await page.waitForFunction(x => +document.querySelector('.edge[data-p="a"] .vis').getAttribute('x1') === x, start);
+});
+
+test('slow frames shorten animation temporarily without changing the final layout', async t => {
+  const page = await layoutExample(t, [['a', [], 0, 0], ['b', ['a'], 450, 0]]);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.reload();
+  await editable(page);
+  await page.click(root);
+  const result = await page.evaluate(() => {
+    const raf = window.requestAnimationFrame;
+    const pending = [];
+    window.requestAnimationFrame = callback => pending.push(callback);
+    const canvas = document.querySelector('#canvas');
+    const child = document.querySelector('.node[data-id="b"]');
+    const point = () => child.transform.baseVal.getItem(0).matrix.e;
+    const initial = point();
+    document.querySelector('#tidyBtn').click();
+    const target = Arbor.space.nodes.b.x;
+    const step = time => pending.splice(0).forEach(fn => fn(time));
+    step(1000);
+    const first = point();
+    for (const time of [1040, 1080, 1120]) step(time);
+    window.requestAnimationFrame = raf;
+    return { initial, first, final: point(), target, fast: canvas.classList.contains('fast-motion') };
+  });
+  assert.notEqual(result.initial, result.first);
+  assert.notEqual(result.first, result.target);
+  assert.ok(result.fast);
+  assert.ok(Math.abs(result.final - result.target) < 0.001);
+  await page.waitForSelector('#canvas:not(.fast-motion)');
+  assert.equal(await page.evaluate(() => Arbor.space.nodes.b.x), result.target);
+});
 
 test('Tidy preserves a triangle and divides the remaining arc evenly', async t => {
   const page = await layoutExample(t, [
@@ -569,6 +694,8 @@ test('Focus protects hidden ties, yields to search and clears when closing the n
   await page.click('#fitBtn');
   assert.equal(await page.textContent('#zoomLabel'), '140%');
   await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.node.outside-focus').count(), 0);
+  await page.click('#fitBtn');
   assert.equal(await page.locator('.node:visible').count(), 10);
   await page.click('.node[data-id="island"] .body');
   assert.equal(await page.getAttribute('#focusBtn', 'aria-pressed'), 'false');
@@ -585,7 +712,7 @@ test('Focus works in a read-only preview at phone width', async t => {
   await page.click('#focusBtn');
   await page.selectOption('#focusRange', 'branch');
   await page.check('#focusHide');
-  assert.equal(await page.locator('.node:visible').count(), 6);
+  assert.equal(await page.locator('.node:not(.outside-focus)').count(), 6);
   assert.ok(await page.locator('#noteText').evaluate(el => el.readOnly));
   for (const id of ['focusBtn', 'focusRange', 'focusHide', 'focusCount']) {
     const box = await page.locator('#' + id).boundingBox();
@@ -593,6 +720,7 @@ test('Focus works in a read-only preview at phone width', async t => {
   }
   assert.ok((await page.locator('#noteTitle').boundingBox()).height >= 30);
   await page.click('#fitBtn');
+  assert.equal(await page.locator('.node:visible').count(), 6);
   const banner = await page.locator('#previewBar').boundingBox();
   const controls = await page.locator('#viewbar').boundingBox();
   for (const bubble of await page.locator('.node:visible .body').all()) {
@@ -601,6 +729,8 @@ test('Focus works in a read-only preview at phone width', async t => {
   }
   await page.click('#closePreviewBtn');
   await editable(page);
+  assert.equal(await page.locator('.node.outside-focus').count(), 0);
+  await page.click('#fitBtn');
   assert.equal(await page.locator('.node:visible').count(), 10);
 });
 

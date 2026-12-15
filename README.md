@@ -76,6 +76,16 @@ change a title and then type a paragraph, the first toolbar Undo removes the
 paragraph and the next restores the title. Clicking into a field without typing
 keeps Redo available. Outside text fields the shortcuts work like the arrows.
 
+## Moving around large spaces
+
+Arbor draws bubbles and ties in and near the visible area. A tie that crosses
+the screen still works even if both ends are out of view. Search still finds
+off-screen notes. Use **Fit** to see the whole layout or your focused group.
+
+If movement gets choppy, Arbor temporarily drops bubble shadows and finishes
+layout animations immediately. The normal appearance returns when movement stops.
+Your layout, connections and saved notes stay the same.
+
 ## Search across spaces
 
 Click the magnifying glass or press **Ctrl+K** (**⌘K** on Mac). Type part of
@@ -266,7 +276,8 @@ npm --prefix tests test
 
 The first command installs Playwright Core for testing only. The suite starts
 a temporary local server and uses isolated browser storage with disposable
-notes. It checks editing, search, focus, branch collapse, layout, saving, recovery,
+notes. It checks editing, search, focus, branch collapse, layout, viewport rendering,
+adaptive motion, saving, recovery,
 tab handoff, ordinary and password-protected shares, version history and Recently
 Deleted. Running Arbor itself still needs only a browser.
 
