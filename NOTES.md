@@ -9,6 +9,15 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Updated history in `index.html` and documented it in the README.
+  Native typing undo stays in the browser. Toolbar actions refresh the open editor,
+  and focusing a field preserves Redo. Made room for history controls on narrow
+  screens. Checked typing, shortcuts, Auto tidy, sharing, recovery, deletion, version
+  history and multiple tabs in isolated Chrome. In a Node simulation with 1,000 notes
+  and 310 edits to one note, the last 300 entries held 1,299 distinct note objects.
+  Verified both toolbar arrows with an open note at 320, 390, 760 and 761 CSS
+  pixels in Chrome. No physical mobile devices tested.
+
 - **2026-12-15** — Added 30-day recovery for deleted notes and spaces in
   `index.html` and updated the README. Tested single and grouped restores,
   opposition, promoted branches, existing direct links, undo/redo, whole-space
@@ -191,7 +200,8 @@ purpose (the owner asked for no arrows or curves).
   appears after 7 days without a backup, if there are notes.
 
 **Other**
-- **Undo/redo:** Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z.
+- **Undo/redo:** Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z use native text history in fields.
+  Elsewhere they use the same space history as the toolbar arrows.
 - **Dark mode:** sun/moon button. It follows the system until it's clicked once, and is set
   early in `<head>` so the page doesn't flash light first.
 - **Note panel:** docked on the right by default.
@@ -285,7 +295,12 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
   to old references.
 - `preview` (a shared link being viewed) must never be saved. `save()` checks this, and
   `.edit-only` elements are hidden in preview.
-- Undo is snapshot-based: call `checkpoint()` before a change and `commit()` after it.
+- Call `checkpoint()` before a change and `commit()` after it. History keeps up
+  to 300 snapshots with shared, immutable copies of unchanged notes and oppositions.
+  Update `sameNode` and `snapshot` together when changing the note schema. Never
+  give the live graph references to history arrays. `normalizeSpace` copies them
+  on restore. `beginFieldEdit` checkpoints on the first input per visit. Keep
+  DOM field writes in `fillPanel` conditional to preserve the browser's text undo.
 - `draw` records the visible endpoints of each line after clipping and offsetting it.
   `traceCut` tests each piece of the drag against those segments in world coordinates.
   `cutTies` removes all marked lines together and calls Auto tidy once, so the whole
