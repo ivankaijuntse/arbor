@@ -93,6 +93,14 @@ Use **Download file** for larger spaces or when a messaging app cuts off a link.
 
 ## Your data
 
+**Changes not saved** — If a save fails, keep this tab open. Choose **Download backup**
+to save a file containing your latest edits, then **Retry** when browser storage is
+available again. The banner stays until your changes are saved locally. Downloading
+a backup alone does not clear the warning.
+
+Arbor asks the browser to warn you before closing or reloading with pending edits.
+The browser controls the prompt and may skip it, especially on phones.
+
 **Recovery** — Arbor keeps one readable copy of your saved spaces in this browser
 when IndexedDB is available. If the main save becomes unreadable, Arbor pauses
 editing and automatic backups. Download the unreadable data first if you want to
