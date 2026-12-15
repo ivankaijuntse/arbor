@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-xUt1cIkc10qO4ICdJ+WPYy9xi+P0mWVzy93+TDR3pJ4='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-cKrdj+WUGjvQL9xcTIOLjkyIPOSL5tvPIw8aeiJDZvk='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -325,12 +325,22 @@
   #previewBar > span { min-width: 0; overflow-wrap: anywhere; }
   #previewBar .muted { color: var(--ink-soft); }
   body.previewing .edit-only, body.watching .edit-only { display: none !important; }
-  #shareBackdrop { position: fixed; inset: 0; z-index: 25; background: var(--backdrop); display: none; place-items: center; padding: 16px; }
+  #shareBackdrop { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; border: 0; background: transparent; color: var(--ink); display: none; place-items: center; padding: 16px; }
+  #shareBackdrop::backdrop { background: var(--backdrop); }
   #shareBackdrop.open { display: grid; }
-  #shareDialog { width: min(520px, 100%); max-height: calc(100vh - 32px); overflow: auto; padding: 18px 20px 20px; position: relative; }
+  #shareDialog { width: min(520px, 100%); min-width: 0; max-height: calc(100vh - 32px); overflow: auto; padding: 18px 20px 20px; position: relative; overflow-wrap: anywhere; }
   #shareDialog h3 { font: 400 22px var(--serif); margin: 0 30px 6px 0; }
   #shareDialog p { margin: 0 0 12px; font-size: 13.5px; line-height: 1.55; color: var(--ink-soft); }
   #shareDialog .close { position: absolute; top: 10px; right: 10px; }
+  .protect-option { display: flex; align-items: center; gap: 6px; font-size: 14px; margin: 12px 0; cursor: pointer; }
+  .protect-option input { accent-color: var(--accent); }
+  .pass-field { display: block; width: 100%; font-size: 16px; margin: 5px 0 12px; padding: 9px 10px; border: 1px solid var(--rule); border-radius: 8px; background: var(--field); color: var(--ink); }
+  #sharePasswords, #unlockDialog { font-size: 14px; }
+  #unlockDialog { width: min(400px, calc(100% - 28px)); padding: 22px; color: var(--ink); background: var(--paper); }
+  #unlockDialog::backdrop { background: var(--backdrop); }
+  #unlockDialog h2 { font: 400 24px var(--serif); margin: 0 0 14px; }
+  #shareDialog #protectStatus, #unlockStatus { color: var(--danger); font-size: 13px; margin: 0 0 10px; }
+  .pass-actions { display: flex; justify-content: flex-end; gap: 8px; }
   #recovery { width: min(440px, calc(100% - 28px)); padding: 24px; background: var(--paper); color: var(--ink); }
   #recovery::backdrop { background: var(--backdrop); }
   #recovery h2 { font: 400 26px var(--serif); margin: 0; }
@@ -448,7 +458,7 @@
   <button class="btn icon" id="searchBtn" title="Search notes (Ctrl+K)" aria-label="Search notes" aria-controls="searchPanel" aria-expanded="false">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
   </button>
-  <button class="btn" id="shareBtn" title="Get a link to this space">
+  <button class="btn" id="shareBtn" title="Share this space by link or file">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7M16 6l-4-4-4 4M12 2v13"/></svg>
     Share
   </button>
@@ -569,27 +579,46 @@
   <button class="btn" id="closePreviewBtn">Close</button>
 </div>
 
-<div id="shareBackdrop">
-  <div id="shareDialog" class="card" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+<dialog id="shareBackdrop" aria-labelledby="shareTitle">
+  <div id="shareDialog" class="card">
     <button class="btn icon close" id="shareClose" aria-label="Close">×</button>
     <h3 id="shareTitle">Share this space</h3>
-    <p>Anyone with the link or file can read and copy every note in this space. The snapshot is unencrypted and can’t be revoked. Later edits stay on your device.</p>
+    <label class="protect-option"><input id="protectShare" type="checkbox" autocomplete="off">Protect with a password</label>
+    <p id="plainNotice">Anyone with the link or file can read and copy every note in this space. The snapshot is unencrypted and can’t be revoked. Later edits stay on your device.</p>
+    <p id="protectedNotice" hidden>Send the password separately. Arbor can’t recover it. Anyone with the password can save a copy. Local copies and backups stay unencrypted.</p>
     <p id="shareSettings"></p>
-    <div class="share-section">As a link</div>
-    <div class="link-row">
-      <input id="shareLink" readonly aria-label="Share link">
-      <button class="btn solid" id="copyLinkBtn">Copy link</button>
+    <div id="sharePasswords" hidden>
+      <label>Password (at least 12 characters)<input class="pass-field" id="sharePassword" type="password" autocomplete="new-password"></label>
+      <label>Confirm password<input class="pass-field" id="confirmPassword" type="password" autocomplete="new-password"></label>
+      <p id="protectStatus" role="alert"></p>
+      <div class="pass-actions"><button class="btn solid" id="encryptBtn">Create protected share</button></div>
     </div>
-    <div id="shareMeta"></div>
-    <hr class="share-rule">
-    <div class="share-section">As a file</div>
-    <div class="file-row">
-      <p id="fileInfo">Use “Open a file…” in the spaces menu or drop the file onto Arbor. Large files ask for confirmation.</p>
-      <button class="btn" id="downloadBtn">Download file</button>
+    <div id="shareOutputs">
+      <div class="share-section">As a link</div>
+      <div class="link-row">
+        <input id="shareLink" readonly aria-label="Share link">
+        <button class="btn solid" id="copyLinkBtn">Copy link</button>
+      </div>
+      <div id="shareMeta"></div>
+      <hr class="share-rule">
+      <div class="share-section">As a file</div>
+      <div class="file-row">
+        <p id="fileInfo">Use “Open a file…” in the spaces menu or drop the file onto Arbor. Large files ask for confirmation.</p>
+        <button class="btn" id="downloadBtn">Download file</button>
+      </div>
     </div>
   </div>
-</div>
+</dialog>
 
+<dialog class="card" id="unlockDialog" aria-labelledby="unlockTitle">
+  <h2 id="unlockTitle">Unlock shared space</h2>
+  <label>Password<input class="pass-field" type="password" id="unlockPassword" autocomplete="off" autofocus></label>
+  <p id="unlockStatus" role="alert"></p>
+  <div class="pass-actions">
+    <button class="btn" id="cancelUnlock">Cancel</button>
+    <button class="btn solid" id="unlockBtn">Unlock</button>
+  </div>
+</dialog>
 <dialog class="card" id="trashDialog" aria-labelledby="trashTitle">
   <button class="btn icon" id="trashClose" aria-label="Close Recently Deleted" autofocus>×</button>
   <h2 id="trashTitle">Recently Deleted</h2>
@@ -808,7 +837,7 @@ const SpaceCodec = {
     return withSettings(space, o.settings);
   },
   /** Space -> share link (async: compression is streamed). */
-  async toLink(space, base) {
+  async toLink(space, base, password) {
     const packed = this.pack(space);
     checkLinkGraph(packed.d, packed.o);
     const bytes = encodeLink(packed);
@@ -821,19 +850,35 @@ const SpaceCodec = {
         if (compressed.length < bytes.length) { kind = 'd'; body = compressed; }
       } catch (_) { /* Some browsers only support wrapped deflate. */ }
     }
+    if (password !== undefined) {
+      const payload = new Uint8Array(body.length + 1);
+      payload[0] = kind.charCodeAt(0);
+      payload.set(body, 1);
+      body = await sealShare(payload, password, 'link');
+      kind = 'e';
+    }
     return base + this.LINK_PREFIX + kind + b64url(body);
   },
   /** Share link (or just its "#s=..." part) -> space. */
-  async fromLink(url) {
+  async fromLink(url, unlock) {
     const at = url.indexOf(this.LINK_PREFIX);
     if (at < 0) throw new Error('This is not an Arbor share link.');
     const payload = url.slice(at + this.LINK_PREFIX.length).trim();
-    checkLinkSize(payload.length <= Math.ceil(LINK_BYTES * 4 / 3) + 3);
+    let kind = payload[0];
+    const max = LINK_BYTES + (kind === 'e' ? SEALED_OVERHEAD + 1 : 0);
+    checkLinkSize(payload.length <= Math.ceil(max * 4 / 3) + 3);
     let bytes;
     try { bytes = unb64url(payload.slice(1)); } catch (e) { throw new Error('This share link is damaged or incomplete.'); }
-    checkLinkSize(bytes.length <= LINK_BYTES);
+    checkLinkSize(bytes.length <= max);
+    if (kind === 'e') {
+      if (!unlock) throw new Error('This link requires a password.');
+      const opened = await unlock(bytes, 'link');
+      if (!opened) return null;
+      kind = String.fromCharCode(opened[0]);
+      bytes = opened.subarray(1);
+      if (kind !== 'b' && kind !== 'd') throw new Error('Unknown protected link format.');
+    }
     try {
-      const kind = payload[0];
       if (kind === 'z' || kind === 'd') {
         if (typeof DecompressionStream !== 'function') throw new Error('This browser is too old to open share links.');
         bytes = await expandLink(bytes);
@@ -944,6 +989,41 @@ function unb64url(str) {
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
+}
+
+// Protected v1: version byte, random salt, IV, then ciphertext with a 16-byte GCM tag.
+const SEALED_HEADER = 1 + 16 + 12, SEALED_OVERHEAD = SEALED_HEADER + 16;
+const SEALED_FILE = 'arbor-encrypted';
+function requireCrypto() {
+  if (!globalThis.crypto?.subtle) throw new Error('Password protection needs a modern browser and a secure connection. Open Arbor over HTTPS.');
+}
+async function shareCipher(header, password, type) {
+  const encoder = new TextEncoder();
+  const material = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({
+    name: 'PBKDF2', hash: 'SHA-256', iterations: 600000, salt: header.subarray(1, 17)
+  }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const params = {
+    name: 'AES-GCM', iv: header.subarray(17, SEALED_HEADER),
+    additionalData: encoder.encode('arbor/' + type + '/v' + header[0]), tagLength: 128
+  };
+  return { key, params };
+}
+async function sealShare(bytes, password, type) {
+  requireCrypto();
+  const out = new Uint8Array(SEALED_OVERHEAD + bytes.length);
+  out[0] = 1;
+  crypto.getRandomValues(out.subarray(1, SEALED_HEADER));
+  const { key, params } = await shareCipher(out, password, type);
+  const encrypted = await crypto.subtle.encrypt(params, key, bytes);
+  out.set(new Uint8Array(encrypted), SEALED_HEADER);
+  return out;
+}
+async function protectedFile(snapshot, password) {
+  const bytes = new TextEncoder().encode(JSON.stringify(SpaceCodec.encode(snapshot)));
+  const data = b64url(await sealShare(bytes, password, 'file'));
+  const blob = new Blob([JSON.stringify({ format: SEALED_FILE, data })], { type: 'application/json' });
+  return { blob, name: 'Protected' + SpaceCodec.FILE_EXT };
 }
 
 // Where share links point. A copy opened from disk (file://) links to the hosted app.
@@ -3215,7 +3295,7 @@ const searchBtn = $('#searchBtn'), results = $('#searchResults');
 let matches = [], activeMatch = -1, priorFocus = null;
 
 function openSearch() {
-  if (gesture || recovery || shareBackdrop.classList.contains('open')) return;
+  if (gesture || recovery || shareBackdrop.open || unlockDialog.open) return;
   hideMenu();
   if (searchPanel.hidden) {
     priorFocus = document.activeElement;
@@ -3441,19 +3521,86 @@ function loadSpaceView() {
 /* =====================================================================
    Sharing by link or file
    ===================================================================== */
-const shareBackdrop = $('#shareBackdrop');
+const shareBackdrop = $('#shareBackdrop'), protectShare = $('#protectShare');
+let shareSnapshot, shareFile, shareJob = 0, protectedPreview = false;
 
-$('#shareBtn').onclick = async () => {
+$('#shareBtn').onclick = () => {
   discardFreshIfBlank();
-  const count = Object.keys(space.nodes).length;
-  if (!count) return;
-  let link = '', linkError;
-  try { link = await SpaceCodec.toLink(space, shareBase()); }
-  catch (e) { linkError = e instanceof LinkSizeError ? e.message : 'Could not make a link. Download the file instead.'; }
+  if (!Object.keys(space.nodes).length) return;
+  // Both outputs describe the same moment, even if another tab edits during setup.
+  shareSnapshot = SpaceCodec.encode(space).space;
   $('#shareTitle').textContent = `Share “${space.name || 'Untitled space'}”`;
-  const settings = shareSettings(space);
+  const settings = shareSnapshot.settings;
   $('#shareSettings').textContent = `Included in both · ${settings.theme === 'dark' ? 'Dark' : 'Light'} mode · Auto tidy ${settings.autoTidy ? 'on' : 'off'}`;
   if (hasCollapsed(space)) $('#shareSettings').textContent += ' · Recipients can expand collapsed branches and read all hidden notes.';
+  protectShare.checked = protectedPreview;
+  resetShareMode();
+};
+function clearShareFields() {
+  shareJob++;
+  shareFile = null;
+  $('#shareLink').value = $('#sharePassword').value = $('#confirmPassword').value = '';
+  $('#downloadBtn').title = $('#protectStatus').textContent = '';
+  $('#copyLinkBtn').disabled = $('#downloadBtn').disabled = true;
+  $('#shareOutputs').hidden = true;
+  $('#sharePassword').disabled = $('#confirmPassword').disabled = $('#encryptBtn').disabled = false;
+}
+function resetShareMode() {
+  clearShareFields();
+  $('#plainNotice').hidden = protectShare.checked;
+  $('#protectedNotice').hidden = $('#sharePasswords').hidden = !protectShare.checked;
+  if (!protectShare.checked) return prepareShare();
+  showShareDialog();
+  $('#sharePassword').focus();
+}
+function showShareDialog() {
+  shareBackdrop.classList.add('open');
+  if (!shareBackdrop.open) shareBackdrop.showModal();
+}
+protectShare.onchange = resetShareMode;
+$('#encryptBtn').onclick = () => {
+  const password = $('#sharePassword').value;
+  if (Array.from(password.trim()).length < 12) {
+    $('#protectStatus').textContent = 'Use at least 12 characters, excluding spaces at the ends.';
+    $('#sharePassword').focus();
+  } else if (password !== $('#confirmPassword').value) {
+    $('#protectStatus').textContent = 'The passwords don’t match.';
+    $('#confirmPassword').focus();
+  } else {
+    $('#protectStatus').textContent = 'Encrypting…';
+    $('#sharePassword').disabled = $('#confirmPassword').disabled = $('#encryptBtn').disabled = true;
+    prepareShare(password);
+  }
+};
+$('#sharePasswords').onkeydown = e => {
+  if (e.key !== 'Enter' || e.isComposing) return;
+  e.preventDefault();
+  if (e.target === $('#sharePassword')) $('#confirmPassword').focus();
+  else $('#encryptBtn').click();
+};
+async function prepareShare(password) {
+  const snapshot = shareSnapshot, job = ++shareJob;
+  const locked = password !== undefined;
+  let link = '', linkError, file;
+  try {
+    file = locked ? await protectedFile(snapshot, password) : SpaceCodec.toFile(snapshot);
+  } catch (_) {
+    if (job !== shareJob) return;
+    if (!locked) { closeShare(); toast('Could not prepare this space for sharing.'); return; }
+    clearShareFields();
+    $('#protectStatus').textContent = 'Could not encrypt this space. Try again in a modern browser over HTTPS.';
+    $('#sharePassword').focus();
+    return;
+  }
+  if (job !== shareJob) return;
+  try { link = await SpaceCodec.toLink(snapshot, shareBase(), password); }
+  catch (e) { linkError = e instanceof LinkSizeError ? e.message : 'Could not make a link. Download the file instead.'; }
+  if (job !== shareJob) return;
+  shareFile = file;
+  $('#sharePassword').value = $('#confirmPassword').value = '';
+  $('#sharePasswords').hidden = true;
+  $('#shareOutputs').hidden = false;
+  const count = Object.keys(snapshot.nodes).length;
   const input = $('#shareLink'), meta = $('#shareMeta'), long = link.length > 8000;
   input.value = link;
   input.disabled = $('#copyLinkBtn').disabled = !link;
@@ -3463,19 +3610,31 @@ $('#shareBtn').onclick = async () => {
   meta.classList.toggle('warn', long || !link);
   $('#copyLinkBtn').textContent = 'Copy link';
   $('#downloadBtn').textContent = 'Download file';
-  $('#downloadBtn').title = 'Save as “' + SpaceCodec.toFile(space).name + '”';
-  shareBackdrop.classList.add('open');
+  $('#downloadBtn').disabled = false;
+  $('#downloadBtn').title = 'Save as “' + file.name + '”';
+  showShareDialog();
   if (link) { input.focus(); input.select(); }
   else $('#downloadBtn').focus();
-};
+}
 $('#copyLinkBtn').onclick = async () => {
-  const input = $('#shareLink');
+  const input = $('#shareLink'), job = shareJob;
   try { await navigator.clipboard.writeText(input.value); }
-  catch (_) { input.select(); document.execCommand('copy'); }
-  $('#copyLinkBtn').textContent = 'Copied';
+  catch (_) {
+    if (job !== shareJob) return;
+    input.select();
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch (_) {}
+    if (!copied) {
+      $('#shareMeta').textContent = 'Could not copy. Copy the selected link manually.';
+      $('#shareMeta').classList.add('warn');
+      return;
+    }
+  }
+  if (job === shareJob) $('#copyLinkBtn').textContent = 'Copied';
 };
 $('#downloadBtn').onclick = () => {
-  const { blob, name } = SpaceCodec.toFile(space);
+  if (!shareFile) return;
+  const { blob, name } = shareFile;
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -3487,15 +3646,66 @@ $('#downloadBtn').onclick = () => {
   $('#downloadBtn').textContent = 'Downloaded';
 };
 function closeShare() {
+  shareBackdrop.close();
   shareBackdrop.classList.remove('open');
-  $('#shareLink').value = '';
+  shareSnapshot = null;
+  clearShareFields();
 }
 $('#shareClose').onclick = closeShare;
+shareBackdrop.oncancel = e => { e.preventDefault(); closeShare(); };
 shareBackdrop.addEventListener('pointerdown', e => { if (e.target === shareBackdrop) closeShare(); });
 
+const unlockDialog = $('#unlockDialog'), unlockPassword = $('#unlockPassword');
+let pendingUnlock = null;
+function finishUnlock(bytes = null) {
+  if (!pendingUnlock) return;
+  const { resolve } = pendingUnlock;
+  pendingUnlock = null;
+  unlockPassword.value = '';
+  unlockDialog.close();
+  resolve(bytes);
+}
+function requestUnlock(bytes, type) {
+  requireCrypto();
+  if (bytes.length <= SEALED_OVERHEAD) throw new Error('This protected share is incomplete.');
+  if (bytes[0] !== 1) throw new Error('Unknown protected share version.');
+  closeShare();
+  finishUnlock();
+  return new Promise(resolve => {
+    pendingUnlock = { bytes, type, resolve };
+    $('#unlockStatus').textContent = '';
+    unlockPassword.disabled = $('#unlockBtn').disabled = false;
+    unlockDialog.showModal();
+    unlockPassword.focus();
+  });
+}
+$('#cancelUnlock').onclick = () => finishUnlock();
+unlockDialog.oncancel = e => { e.preventDefault(); finishUnlock(); };
+unlockPassword.onkeydown = e => {
+  if (e.key === 'Enter' && !e.isComposing) $('#unlockBtn').click();
+};
+$('#unlockBtn').onclick = async () => {
+  const task = pendingUnlock, password = unlockPassword.value;
+  if (!password) { unlockPassword.focus(); return; }
+  unlockPassword.value = '';
+  unlockPassword.disabled = $('#unlockBtn').disabled = true;
+  $('#unlockStatus').textContent = 'Unlocking…';
+  try {
+    const { key, params } = await shareCipher(task.bytes, password, task.type);
+    const plain = await crypto.subtle.decrypt(params, key, task.bytes.subarray(SEALED_HEADER));
+    if (pendingUnlock === task) finishUnlock(new Uint8Array(plain));
+  } catch (_) {
+    if (pendingUnlock !== task) return;
+    $('#unlockStatus').textContent = 'Incorrect password or damaged share. Try again.';
+    unlockPassword.disabled = $('#unlockBtn').disabled = false;
+    unlockPassword.focus();
+  }
+};
+
 let historyPreview = false;
-function setPreviewMode(on, kind = 'space') {
+function setPreviewMode(on, kind = 'space', locked = false) {
   preview = on;
+  protectedPreview = on && locked;
   historyPreview = on && kind === 'history';
   $('#saveCopyBtn').textContent = historyPreview ? 'Restore copy' : 'Save a copy';
   document.body.classList.toggle('previewing', on);
@@ -3507,33 +3717,45 @@ function clearShareHash() {
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 }
 /** Show a shared space (from a link or a file) as a read-only preview. */
-function showShared(shared, kind) {
+function showShared(shared, kind, locked = false) {
   closeShare();
   discardFreshIfBlank();
   closePanel(true);
   if (!preview) saveNow();
   space = shared;
   if (shared.needsTidy) for (const n of Object.values(shared.nodes)) if (!n.parents.length) tidyPositions(n.id);
-  setPreviewMode(true, kind);
+  setPreviewMode(true, kind, locked);
   loadSpaceView();
 }
 async function openSharedLink(url) {
   let shared;
-  try { shared = await SpaceCodec.fromLink(url); }
-  catch (e) { toast(e.message); clearShareHash(); return false; }
-  showShared(shared, 'link');
+  try { shared = await SpaceCodec.fromLink(url, requestUnlock); }
+  catch (e) { toast(e.message); }
+  if (url !== location.hash || recovery) return false;
+  if (!shared) { clearShareHash(); return false; }
+  showShared(shared, 'link', url.startsWith('#s=e'));
   return true;
 }
 async function openSharedFile(file) {
-  let shared;
+  let shared, locked = false;
   try {
-    const obj = await SpaceCodec.readFile(file);
+    let obj = await SpaceCodec.readFile(file);
     if (obj && obj.format === BACKUP_FORMAT) { restoreBackup(obj); return; }
+    if (obj?.format === SEALED_FILE) {
+      locked = true;
+      let bytes;
+      try { bytes = unb64url(obj.data); }
+      catch (_) { throw new Error('This protected file is damaged.'); }
+      const plain = await requestUnlock(bytes, 'file');
+      if (!plain) return;
+      try { obj = JSON.parse(new TextDecoder().decode(plain)); }
+      catch (_) { throw new Error('This protected file is damaged.'); }
+    }
     shared = SpaceCodec.importSpace(obj);
   }
   catch (e) { toast(`Could not open “${file.name}”: ${e.message}`); return; }
   clearShareHash();
-  showShared(shared, 'file');
+  showShared(shared, 'file', locked);
 }
 const fileInput = $('#fileInput');
 fileInput.addEventListener('change', () => {
@@ -3551,9 +3773,9 @@ addEventListener('dragleave', e => { if (!draggingFiles(e)) return; if (--dragDe
 addEventListener('drop', e => {
   if (!draggingFiles(e)) return;
   e.preventDefault();
-  if (recovery || historyDialog.open || trashDialog.open) return;
   dragDepth = 0;
   document.body.classList.remove('file-over');
+  if (recovery || historyDialog.open || trashDialog.open || unlockDialog.open) return;
   const file = e.dataTransfer.files[0];
   if (file) openSharedFile(file);
 });
@@ -3586,6 +3808,8 @@ $('#closePreviewBtn').onclick = () => {
   loadSpaceView();
 };
 addEventListener('hashchange', () => {
+  if (starting || recovery) return;
+  finishUnlock();
   if (location.hash.startsWith(SpaceCodec.LINK_PREFIX)) openSharedLink(location.hash);
 });
 
@@ -3624,14 +3848,14 @@ $('#loadExample').onclick = () => {
    Keyboard, help, toast
    ===================================================================== */
 document.addEventListener('keydown', e => {
-  if (recovery || historyDialog.open || trashDialog.open) return;
+  if (recovery || historyDialog.open || trashDialog.open || unlockDialog.open || shareBackdrop.open) return;
   if (gesture?.mode === 'cut') {
     if (e.key === 'Escape') cancelCut();
     return;
   }
   const typing = e.target instanceof Element && e.target.matches('input, textarea, select');
   const mod = e.ctrlKey || e.metaKey;
-  if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k' && !shareBackdrop.classList.contains('open')) {
+  if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     openSearch();
     return;
@@ -3640,7 +3864,6 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); closeSearch(true); }
     return;
   }
-  if (e.key === 'Escape' && shareBackdrop.classList.contains('open')) { closeShare(); return; }
   if (e.key === 'Escape') {
     if (menu.classList.contains('open')) hideMenu();
     else if (opposeSource) chooseOpposition(null);
@@ -4030,6 +4253,8 @@ async function localCopy() {
   return copy;
 }
 async function showRecovery() {
+  finishUnlock();
+  closeShare();
   closeSearch();
   historyDialog.close();
   trashDialog.close();

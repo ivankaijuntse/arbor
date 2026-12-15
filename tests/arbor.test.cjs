@@ -727,3 +727,181 @@ test('nested collapses survive uncompressed links and restoring a backup', async
   assert.equal(await copy.locator('.node:visible').count(), 6);
   assert.ok(await copy.isVisible('.node[data-id="b"] .branch-count'));
 });
+
+const passphrase = '  oak 🌿 maple willow  ';
+async function protect(page) {
+  await page.click('#shareBtn');
+  await page.check('#protectShare');
+  assert.equal(await page.inputValue('#shareLink'), '');
+  assert.ok(await page.isDisabled('#downloadBtn'));
+  await page.fill('#sharePassword', passphrase);
+  await page.fill('#confirmPassword', passphrase);
+  await page.press('#confirmPassword', 'Enter');
+  await page.waitForSelector('#downloadBtn:enabled');
+  return page.inputValue('#shareLink');
+}
+
+test('password protection round-trips links and files with settings and hidden branches', async t => {
+  const sender = await branchExample(t);
+  await sender.click('#themeBtn');
+  await sender.click('#autoTidyBtn');
+  await sender.fill('#spaceName', 'Private inquiry 🌿');
+  await sender.click(root);
+  await sender.click('#collapseBtn');
+  const pack = page => page.evaluate(() => Arbor.SpaceCodec.pack(Arbor.space));
+  const source = await pack(sender);
+  const link = await protect(sender);
+  assert.ok(link.startsWith(url + '#s=e'));
+  assert.equal(await sender.inputValue('#sharePassword'), '');
+  assert.equal(await sender.inputValue('#confirmPassword'), '');
+  const download = sender.waitForEvent('download');
+  await sender.click('#downloadBtn');
+  const file = await download;
+  assert.equal(file.suggestedFilename(), 'Protected.arbor.json');
+  const buffer = readFileSync(await file.path());
+  const envelope = JSON.parse(buffer);
+  assert.equal(envelope.format, 'arbor-encrypted');
+  assert.deepEqual(Object.keys(envelope).sort(), ['data', 'format']);
+  assert.notEqual(envelope.data.slice(0, 32), link.split('#s=e')[1].slice(0, 32));
+  for (const value of [link, buffer.toString(), await sender.evaluate(() => JSON.stringify(localStorage))]) {
+    assert.ok(!value.includes(passphrase));
+  }
+  assert.ok(!buffer.includes('Private inquiry'));
+  await sender.click('#shareClose');
+  assert.notEqual(await protect(sender), link);
+  for (const type of ['link', 'file']) {
+    const recipient = await profile(t);
+    const page = await recipient.newPage();
+    if (type === 'link') await page.goto(link);
+    else {
+      await page.goto(url);
+      await editable(page);
+      await page.setInputFiles('#fileInput', { name: 'test.arbor.json', mimeType: 'application/json', buffer });
+    }
+    await page.waitForSelector('#unlockDialog[open]');
+    assert.equal(await page.getAttribute('#unlockPassword', 'type'), 'password');
+    await page.fill('#unlockPassword', passphrase.trim());
+    await page.click('#unlockBtn');
+    await page.getByText('Incorrect password', { exact: false }).waitFor();
+    assert.equal(await page.inputValue('#unlockPassword'), '');
+    assert.ok(!await page.isVisible('body.previewing'));
+    assert.ok(!await page.evaluate(() => JSON.stringify(localStorage).includes('Private inquiry')));
+    await page.fill('#unlockPassword', passphrase);
+    await page.press('#unlockPassword', 'Enter');
+    await page.waitForSelector('body.previewing');
+    assert.deepEqual(await pack(page), source);
+    assert.ok(!await page.evaluate(() => JSON.stringify(localStorage).includes('Private inquiry')));
+    await page.click('#shareBtn');
+    assert.ok(await page.isChecked('#protectShare'));
+    assert.equal(await page.inputValue('#shareLink'), '');
+    await page.click('#shareClose');
+    await page.click('#saveCopyBtn');
+    await editable(page);
+    await page.waitForFunction(k => JSON.parse(localStorage.getItem(k))?.spaces[Arbor.space.id]?.name === 'Private inquiry 🌿', key);
+    assert.deepEqual(await pack(page), source);
+    assert.ok(!await page.evaluate(p => JSON.stringify(localStorage).includes(p), passphrase));
+  }
+});
+
+test('tampered encrypted links and cancelled unlocks leave local notes editable', async t => {
+  const page = await example(t);
+  const original = await page.evaluate(() => Arbor.space.id);
+  const link = await protect(page);
+  const bytes = Buffer.from(link.split('#s=e')[1], 'base64url');
+  bytes[bytes.length - 1] ^= 1;
+  await page.goto(url + '#s=e' + bytes.toString('base64url'));
+  await page.fill('#unlockPassword', passphrase);
+  await page.click('#unlockBtn');
+  await page.getByText('Incorrect password', { exact: false }).waitFor();
+  await page.click('#cancelUnlock');
+  await page.waitForURL(url);
+  await page.goto(link);
+  await page.reload();
+  await page.waitForSelector('#unlockDialog[open]');
+  await page.keyboard.press('Escape');
+  await page.waitForURL(url);
+  await editable(page);
+  assert.equal(await page.evaluate(() => Arbor.space.id), original);
+  await page.click(root);
+  await page.fill('#noteTitle', 'Still editable');
+  await page.waitForFunction(() => Arbor.space.nodes[Arbor.space.rootId].title === 'Still editable');
+});
+
+test('password validation and missing Web Crypto never fall back to plain sharing', async t => {
+  const page = await example(t);
+  await page.click('#themeBtn');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.click('#shareBtn');
+  await page.waitForSelector('#copyLinkBtn:enabled');
+  const ordinary = await page.inputValue('#shareLink');
+  assert.ok(ordinary.startsWith(url + '#s='));
+  await page.check('#protectShare');
+  await page.fill('#sharePassword', 'short');
+  await page.click('#encryptBtn');
+  assert.match(await page.textContent('#protectStatus'), /12 characters/);
+  await page.fill('#sharePassword', passphrase);
+  await page.fill('#confirmPassword', 'other');
+  await page.click('#encryptBtn');
+  assert.match(await page.textContent('#protectStatus'), /match/);
+  await page.evaluate(() => Object.defineProperty(crypto, 'subtle', { value: undefined }));
+  await page.fill('#confirmPassword', passphrase);
+  await page.click('#encryptBtn');
+  await page.getByText('Could not encrypt', { exact: false }).waitFor();
+  assert.equal(await page.inputValue('#shareLink'), '');
+  assert.ok(await page.isDisabled('#copyLinkBtn'));
+  assert.ok(await page.isDisabled('#downloadBtn'));
+  assert.ok(await page.locator('#shareDialog').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.uncheck('#protectShare');
+  await page.waitForSelector('#copyLinkBtn:enabled');
+  assert.equal(await page.inputValue('#shareLink'), ordinary);
+});
+
+test('protected files remain available when the space exceeds link limits', async t => {
+  const page = await example(t);
+  await page.evaluate(() => {
+    const nodes = Arbor.space.nodes;
+    for (let i = 0; i < 5001; i++) {
+      const id = 'extra' + i;
+      nodes[id] = { id, title: id, text: '', x: 0, y: 0, parents: [], children: [] };
+    }
+  });
+  assert.equal(await protect(page), '');
+  assert.match(await page.textContent('#shareMeta'), /too large/);
+  assert.ok(await page.isDisabled('#copyLinkBtn'));
+  const download = page.waitForEvent('download');
+  await page.click('#downloadBtn');
+  const file = readFileSync(await (await download).path());
+  assert.equal(JSON.parse(file).format, 'arbor-encrypted');
+});
+
+test('closing Share cancels pending encryption and uncompressed protected links still open', async t => {
+  const page = await example(t);
+  await page.evaluate(() => {
+    window.CompressionStream = undefined;
+    const original = crypto.subtle.encrypt.bind(crypto.subtle);
+    crypto.subtle.encrypt = async (...args) => {
+      const result = await original(...args);
+      await new Promise(resolve => { window.finishEncryption = resolve; });
+      delete crypto.subtle.encrypt;
+      return result;
+    };
+  });
+  await page.click('#shareBtn');
+  await page.check('#protectShare');
+  await page.fill('#sharePassword', passphrase);
+  await page.fill('#confirmPassword', passphrase);
+  await page.click('#encryptBtn');
+  await page.waitForFunction(() => window.finishEncryption);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('#shareBackdrop', { state: 'hidden' });
+  await page.evaluate(() => window.finishEncryption());
+  assert.equal(await page.inputValue('#sharePassword'), '');
+  assert.equal(await page.inputValue('#shareLink'), '');
+  const link = await protect(page);
+  await page.click('#shareClose');
+  await page.goto(link);
+  await page.fill('#unlockPassword', passphrase);
+  await page.click('#unlockBtn');
+  await page.waitForSelector('body.previewing');
+  assert.equal(await page.inputValue('#spaceName'), 'First inquiry');
+});
