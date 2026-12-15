@@ -56,9 +56,16 @@ The app opens with an example epistemology tree you can explore or delete.
 | Select several notes | Shift+drag on empty space, or Shift+click |
 | Copy / paste notes | Ctrl+C / Ctrl+V (pasted at the pointer, without links) |
 | Delete | Delete key, or Delete in the panel |
-| Undo / redo | Ctrl+Z / Ctrl+Y |
+| Undo / redo | Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z |
 | Pan / zoom | Drag empty space / scroll |
 | Float the note panel | Click **Float on the right** next to ×, then drag the top bar anywhere. Click **Dock to the right** to restore full height. |
+
+While typing, the shortcuts use your browser's text history. The toolbar arrows
+always undo or redo actions across the space. Editing a title, note body or space
+name counts as one step each time you work in that field. For example, if you
+change a title and then type a paragraph, the first toolbar Undo removes the
+paragraph and the next restores the title. Clicking into a field without typing
+keeps Redo available. Outside text fields the shortcuts work like the arrows.
 
 ## More features
 

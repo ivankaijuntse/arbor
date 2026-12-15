@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-naStQOnf50g+m5zUzHD1LDMmrGS3ptjyYmCJbvdyZPE='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-484LVUthSed/Cjd+RW6+qAxN/gQgCbyL+fC/vBijepQ='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -325,13 +325,21 @@
   }
   body.file-over #dropHint { display: grid; }
 
+  @media (min-width: 761px) and (max-width: 1200px) {
+    body.panel-open:not(.panel-floating) :is(#help, #helpToggle) { bottom: 66px; }
+  }
+  @media (min-width: 761px) and (max-width: 860px) {
+    body.panel-open:not(.panel-floating) #viewbar :is(.switch-label, #zoomLabel) { display: none; }
+  }
   @media (max-width: 760px) {
     #panel { left: 10px; right: 10px; width: auto; top: auto; height: 62%; overflow-y: auto; }
     .panel-foot { gap: 1px; padding-inline: 6px; }
     .branches { flex-shrink: 0; }
     .panel-head { cursor: default; }
     #panelDock { display: none; }
-    body.panel-open #viewbar { right: 14px; }
+    /* Keep Undo and Redo above the open note sheet. */
+    body.panel-open:not(.panel-floating) #viewbar { right: 10px; bottom: calc(62% + 22px); }
+    #viewbar .divider { margin: 0 2px; }
     #spaceName { width: 130px; }
     .brand { font-size: 0; margin-right: 2px; }   /* just the tree icon */
     .switch-label, #zoomLabel { display: none; }
@@ -1100,6 +1108,7 @@ const disp = new Map();        // id -> displayed (animated) position
 const els = new Map();         // id -> node DOM refs
 const edgeEls = new Map();     // [kind, endpoint, endpoint] as JSON -> edge DOM refs
 let undoStack = [], redoStack = [];
+let editingField = null;
 
 /* =====================================================================
    Graph helpers
@@ -1736,32 +1745,62 @@ function draw() {
 /* =====================================================================
    Mutations
    ===================================================================== */
-function snapshot() { return JSON.stringify(space); }
+// Share unchanged notes between history entries, never with the live graph.
+const sameList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+function sameNode(n, old) {
+  return old && n.title === old.title && n.text === old.text && n.created === old.created &&
+    n.x === old.x && n.y === old.y && sameList(n.parents, old.parents) && sameList(n.children, old.children);
+}
+function sameOppositions(old) {
+  return space.oppositions.length === old.length && space.oppositions.every((pair, i) => sameList(pair, old[i]));
+}
+function snapshot(previous) {
+  const nodes = Object.create(null);
+  for (const n of Object.values(space.nodes)) {
+    const old = previous?.nodes[n.id];
+    nodes[n.id] = sameNode(n, old) ? old : { ...n, parents: [...n.parents], children: [...n.children] };
+  }
+  const oppositions = previous && sameOppositions(previous.oppositions)
+    ? previous.oppositions : space.oppositions.map(pair => [...pair]);
+  return { ...space, nodes, oppositions };
+}
+function matchesSnapshot(s) {
+  // A native text undo can restore the original content with a newer timestamp.
+  if (!s || space.name !== s.name || space.rootId !== s.rootId) return false;
+  // Check the active note first to avoid scanning the graph on each keystroke.
+  if (selectedId && N(selectedId) && !sameNode(N(selectedId), s.nodes[selectedId])) return false;
+  return sameList(Object.keys(space.nodes), Object.keys(s.nodes)) &&
+    Object.values(space.nodes).every(n => sameNode(n, s.nodes[n.id])) && sameOppositions(s.oppositions);
+}
 function checkpoint() {
   if (readOnly()) return;
-  const s = snapshot();
-  if (undoStack[undoStack.length - 1] !== s) {
-    undoStack.push(s);
+  editingField = null;
+  const previous = undoStack.at(-1);
+  if (!matchesSnapshot(previous)) {
+    undoStack.push(snapshot(previous || redoStack.at(-1)));
     if (undoStack.length > 300) undoStack.shift();
   }
   redoStack = [];
-  updateUndoButtons();
 }
-function restore(json) {
+function restore(entry) {
+  editingField = null;
   chooseOpposition(null);
-  const s = normalizeSpace(JSON.parse(json));
+  const s = normalizeSpace(entry);
   store.spaces[s.id] = s;
   space = s;
   freshId = null;
+  nameEl.value = s.name;
+  document.title = (s.name || 'Untitled') + ' — Arbor';
   if (selectedId && !N(selectedId)) closePanel(true);
+  else if (selectedId) fillPanel();
   commit();
 }
 function undo() {
   if (readOnly()) return;
-  const cur = snapshot();
+  editingField = null;
   while (undoStack.length) {
     const s = undoStack.pop();
-    if (s !== cur) { redoStack.push(cur); restore(s); return; }
+    if (!matchesSnapshot(s)) { redoStack.push(snapshot(s)); restore(s); return; }
   }
   updateUndoButtons();
 }
@@ -1769,12 +1808,12 @@ function redo() {
   if (readOnly()) return;
   const s = redoStack.pop();
   if (!s) return;
-  undoStack.push(snapshot());
+  undoStack.push(snapshot(s));
   restore(s);
 }
 function updateUndoButtons() {
-  $('#undoBtn').disabled = !undoStack.some(s => s !== snapshot());
-  $('#redoBtn').disabled = !redoStack.length;
+  $('#undoBtn').disabled = readOnly() || !undoStack.length || (undoStack.length === 1 && matchesSnapshot(undoStack[0]));
+  $('#redoBtn').disabled = readOnly() || !redoStack.length;
 }
 
 function commit() {
@@ -2035,6 +2074,7 @@ const label = id => (N(id).title.trim() || 'Untitled');
 const titleEl = $('#noteTitle'), textEl = $('#noteText');
 
 function select(id, focusTitle = false) {
+  if (selectedId !== id) editingField = null;
   if (selectedId !== id && freshId && freshId !== id) discardFreshIfBlank();
   selectedId = id;
   document.body.classList.add('panel-open');
@@ -2142,11 +2182,20 @@ function refreshPanel() {
 }
 function autosize(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
 
-titleEl.addEventListener('focus', checkpoint);
-textEl.addEventListener('focus', checkpoint);
+// Keep native typing history. Capture the model before the first input of
+// each visit so simply focusing a field leaves Redo intact.
+function beginFieldEdit(field) {
+  if (editingField === field) return;
+  checkpoint();
+  editingField = field;
+}
+function endFieldEdit() { editingField = null; }
+titleEl.addEventListener('blur', endFieldEdit);
+textEl.addEventListener('blur', endFieldEdit);
 titleEl.addEventListener('input', () => {
   if (readOnly()) return;
   const n = N(selectedId); if (!n) return;
+  beginFieldEdit(titleEl);
   n.title = titleEl.value.replace(/\n/g, ' ');
   autosize(titleEl);
   commit();
@@ -2160,10 +2209,12 @@ titleEl.addEventListener('keydown', e => {
 textEl.addEventListener('input', () => {
   if (readOnly()) return;
   const n = N(selectedId); if (!n) return;
+  beginFieldEdit(textEl);
   const hadText = !!n.text.trim();
   n.text = textEl.value;
   space.updated = Date.now();
   if (hadText !== !!n.text.trim()) syncDom();
+  else updateUndoButtons();
   save(true);
 });
 $('#panelClose').onclick = () => closePanel();
@@ -2606,7 +2657,7 @@ function setWatching(on) {
     chooseOpposition(null);
     if (gesture) endGesture(gesture, true);
     freshId = null;
-    undoStack = []; redoStack = [];
+    undoStack = []; redoStack = []; editingField = null;
     updateUndoButtons();
   }
   if (selectedId) fillPanel();
@@ -2717,9 +2768,24 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && watching) requestEditor(false);
 });
 
-nameEl.addEventListener('input', () => { if (readOnly()) return; space.name = nameEl.value; space.updated = Date.now(); document.title = (space.name || 'Untitled') + ' — Arbor'; save(true); });
+nameEl.addEventListener('input', () => {
+  if (readOnly()) return;
+  beginFieldEdit(nameEl);
+  space.name = nameEl.value;
+  space.updated = Date.now();
+  document.title = (space.name || 'Untitled') + ' — Arbor';
+  updateUndoButtons();
+  save(true);
+});
+nameEl.addEventListener('blur', endFieldEdit);
 nameEl.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') nameEl.blur(); });
-nameEl.addEventListener('blur', () => { if (!readOnly() && !nameEl.value.trim()) { space.name = 'Untitled space'; nameEl.value = space.name; save(); } });
+nameEl.addEventListener('blur', () => {
+  if (readOnly() || nameEl.value.trim()) return;
+  space.name = nameEl.value = 'Untitled space';
+  document.title = space.name + ' — Arbor';
+  updateUndoButtons();
+  save();
+});
 
 $('#spacesBtn').onclick = e => {
   if (menu.classList.contains('open')) { hideMenu(); return; }
@@ -2784,7 +2850,7 @@ function loadSpaceView() {
   for (const e of els.values()) e.g.remove();
   for (const e of edgeEls.values()) e.g.remove();
   els.clear(); edgeEls.clear(); disp.clear();
-  undoStack = []; redoStack = [];
+  undoStack = []; redoStack = []; editingField = null;
   selectedId = null; freshId = null;
   picked.clear(); updatePickBar();
   nameEl.value = space.name;
