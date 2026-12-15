@@ -54,6 +54,7 @@ The app opens with an example epistemology tree you can explore or delete.
 | New note | Click empty space with no note open or selected |
 | Open a note | Click its bubble |
 | Search notes | Magnifying glass or Ctrl+K (⌘K on Mac) |
+| Focus on a note | Open the note and click **Focus** in its header |
 | Make a note a branch of another | Right-drag it onto the other (or Alt+drag) |
 | Show mutual opposition | Ctrl + right-drag, or choose **Oppose…** and select another bubble |
 | Cut branches or opposition ties | Middle-drag across lines and release. Esc cancels. |
@@ -88,6 +89,23 @@ editing that space, you can read the result or take over editing.
 
 Search runs locally. It skips Recently Deleted and saved versions. While
 previewing a link, file or earlier version, you can search only that preview.
+
+## Focus on connections
+
+Open a note and click **Focus**. The default **Direct links** view emphasizes
+its parents, children and opponents. The counter shows how many notes are in
+focus out of the total in the space.
+
+- Choose **Within 2 links** or a greater available distance to follow connections
+  in either direction. Each branch or opposition counts as one step.
+- Choose **Whole branch** to see all ancestors, all descendants and the open
+  note's direct opponents. This leaves unrelated sibling branches outside the view.
+- Check **Hide others** to hide the dimmed notes and ties. **Fit** frames the
+  focused notes. Turning Focus on by itself leaves the canvas still.
+
+Focus follows the note you open. Search temporarily reveals the whole space.
+Click **Focus** again or close the note to exit. Focus also works in read-only
+previews. It only changes your view, so shares still include the entire space.
 
 ## More features
 
@@ -213,7 +231,7 @@ npm --prefix tests test
 
 The first command installs Playwright Core for testing only. The suite starts
 a temporary local server and uses isolated browser storage with disposable
-notes. It checks editing, search, layout, saving, recovery, tab handoff, sharing, version
+notes. It checks editing, search, focus, layout, saving, recovery, tab handoff, sharing, version
 history and Recently Deleted. Running Arbor itself still needs only a browser.
 
 ## Files
