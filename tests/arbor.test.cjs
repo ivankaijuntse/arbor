@@ -832,7 +832,9 @@ test('password validation and missing Web Crypto never fall back to plain sharin
   await page.click('#themeBtn');
   await page.setViewportSize({ width: 320, height: 640 });
   await page.click('#shareBtn');
+  await page.waitForSelector('#copyLinkBtn:enabled');
   const ordinary = await page.inputValue('#shareLink');
+  assert.ok(ordinary.startsWith(url + '#s='));
   await page.check('#protectShare');
   await page.fill('#sharePassword', 'short');
   await page.click('#encryptBtn');

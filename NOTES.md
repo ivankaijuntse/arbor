@@ -14,6 +14,9 @@ and any remaining work. Keep the reference sections below current.
   tests in `tests/arbor.test.cjs`. Reviewed password entry on desktop and a
   320px dark screen. All 27 Chrome tests passed locally. Additional checks
   passed for legacy shares and backups, size limits and file-only fallback.
+  The first CI run exposed a test reading the ordinary link before compression
+  finished. The test now waits for Copy link to become available and checks
+  the link prefix before switching modes.
 - **2026-12-15** — Added persistent branch collapse to `index.html`, including
   counts, shared descendants, previews, history, links, files and backups.
   Updated the README and added four Chrome tests in `tests/arbor.test.cjs`.
