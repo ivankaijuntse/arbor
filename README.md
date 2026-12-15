@@ -137,15 +137,30 @@ temporary. **Save a copy** keeps the original shared state.
 
 ## Sharing
 
-**Anyone with the link or file can read and copy the entire space.** Arbor does
-not encrypt snapshots. Forwarded copies cannot be revoked. Use a trusted channel.
-
-Click **Share** in the top bar.
+Click **Share** in the top bar. By default, anyone with the link or file can read
+and copy the entire space. You can’t revoke a snapshot after sending it.
 
 - **Copy link:** the whole space is packed into the link itself, so it isn't stored on any
   server. Whoever opens it sees a read-only preview and can save their own copy.
 - **Download file** saves the space as `<name>.arbor.json`. Drop it onto Arbor or use
   **Open a file…** in the spaces menu. Files and backups over 8 MiB ask for confirmation.
+
+### Protect a link or file
+
+1. Select **Protect with a password**. Enter and confirm a unique passphrase
+   of at least 12 characters. A longer phrase of random words is a good choice.
+2. Choose **Create protected share**, then **Copy link** or **Download file**.
+   The file is named `Protected.arbor.json` to keep the space name private.
+3. Send the password separately, ideally through a different channel. The
+   recipient enters it to unlock a read-only preview. **Arbor can’t recover
+   lost passwords.** If you still have the original, create a new share.
+
+Encryption happens in the browser. Use the [HTTPS site](https://ivankaijuntse.github.io/arbor/)
+in a modern browser. Anyone who obtains the snapshot can try guessing the password
+offline. Protection applies only to the link or file you create. Earlier shares,
+local spaces, **Save a copy** and all-space backups remain unencrypted.
+
+### What the recipient sees
 
 Both options include your layout, collapsed branches, theme and **Auto tidy** setting.
 **Recipients can expand collapsed branches and read every hidden note.**
@@ -249,8 +264,9 @@ npm --prefix tests test
 
 The first command installs Playwright Core for testing only. The suite starts
 a temporary local server and uses isolated browser storage with disposable
-notes. It checks editing, search, focus, branch collapse, layout, saving, recovery, tab handoff, sharing, version
-history and Recently Deleted. Running Arbor itself still needs only a browser.
+notes. It checks editing, search, focus, branch collapse, layout, saving, recovery,
+tab handoff, ordinary and password-protected shares, version history and Recently
+Deleted. Running Arbor itself still needs only a browser.
 
 ## Files
 

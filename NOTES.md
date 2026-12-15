@@ -9,6 +9,11 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Added optional password protection for single-space links
+  and files in `index.html`, documented it in the README and added five Chrome
+  tests in `tests/arbor.test.cjs`. Reviewed password entry on desktop and a
+  320px dark screen. All 27 Chrome tests passed locally. Additional checks
+  passed for legacy shares and backups, size limits and file-only fallback.
 - **2026-12-15** — Added persistent branch collapse to `index.html`, including
   counts, shared descendants, previews, history, links, files and backups.
   Updated the README and added four Chrome tests in `tests/arbor.test.cjs`.
@@ -201,8 +206,13 @@ purpose (the owner asked for no arrows or curves).
   Opening a link shows a read-only **preview** with "Save a copy".
 - **Share file:** `<name>.arbor.json` can be downloaded, or opened by drag-and-drop or the file
   picker. Files and backups over 8 MiB require confirmation before reading.
-- Links and files contain readable snapshots. Closing the share dialog clears the
-  link field. Copies on the clipboard or sent to others remain readable.
+- Ordinary snapshots remain readable. Selecting password protection clears the
+  plain outputs. Require 12 characters excluding outer whitespace, then derive
+  keys from the exact input. Opening a protected preview asks for a password.
+  Re-sharing that preview starts with protection selected and a new password
+  prompt. Saving a local copy and exporting all spaces remain unencrypted.
+- Closing Share clears the fields and invalidates pending work. It cannot
+  recall an earlier download or change what is already on the clipboard.
 - Files and links carry collapsed branches, the displayed theme and Auto tidy.
   Preview uses the shared theme without changing local preferences or rearranging notes.
   “Save a copy” applies both settings to the new ID. The theme button then changes just
@@ -362,6 +372,17 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
     plus one if collapsed. Decode the count before applying the tie limit. With
     no collapses, keep the original v5 bytes.
   - The original `#s=z` and `#s=j` JSON links (v1–4) still open.
+- Protected shares use Web Crypto. `#s=e` carries a base64url envelope around
+  the ASCII kind byte (`b` or `d`) and binary link payload. Compress before
+  encryption. Apply the original link limits after allowing 46 extra bytes.
+  Files contain `{ format: 'arbor-encrypted', data }` with a base64url envelope
+  around UTF-8 JSON from `SpaceCodec.encode`. Never use link limits for files.
+  - Envelope v1 starts with byte 1, 16 random salt bytes and a 12-byte random
+    IV, then AES-256-GCM ciphertext with a 16-byte tag. Authenticate the UTF-8
+    context `arbor/link/v1` or `arbor/file/v1`. Derive independent nonextractable
+    keys using PBKDF2-HMAC-SHA256 with 600,000 iterations. Version any changes.
+  - Authenticate before parsing or expanding. Never persist passwords, include
+    them in URLs, or fall back to plaintext when encryption fails.
 
 **Gotchas**
 - `syncBranches` follows child links from all roots until it hits a collapsed note.
@@ -483,6 +504,7 @@ to a real backup folder.
 | Connections | Make a branch and an opposition on the same pair. Cut both, cancel once, then release and undo the whole stroke. |
 | Layout | Use a shared child and two competing groups. Repeat Tidy, then toggle Auto tidy twice. Check for alternating layouts and unintended ancestry changes. |
 | Sharing | Open a link in a clean profile. Check positions and theme, then Save a copy and verify Auto tidy. Repeat with a file. |
+| Protected shares | Try wrong passwords, damaged data, cancel and retry. Verify a large space still offers a protected file. |
 | Backup | Use a disposable folder. Restore twice to check deduplication, then change one note and check the conflict copy. |
 
 For a layout test with a shared link, use **Save a copy** before running Tidy.
