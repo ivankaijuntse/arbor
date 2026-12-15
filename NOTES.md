@@ -9,6 +9,13 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Added local search across spaces, live canvas highlights,
+  keyboard navigation and a current-space filter in `index.html`. Updated the
+  README and added four Chrome checks in `tests/arbor.test.cjs`. Tested title
+  and body matches, literal punctuation, preview isolation, cross-tab updates,
+  editing locks and save failures. Inspected light and dark layouts at desktop
+  and 320px widths in Chrome. Physical mobile devices were not tested.
+
 - **2026-12-15** — Rebalanced Tidy and Auto tidy in `index.html` and documented
   the behavior in README. Added Chrome coverage in `tests/arbor.test.cjs` for
   spacing around a triangle, a shared branch between roots and a fixed obstacle.
@@ -152,6 +159,12 @@ purpose (the owner asked for no arrows or curves).
 - **Copies keep no links at all**, not even between the copied notes. The owner asked for this.
 
 **Spaces and sharing**
+
+- **Search** (Ctrl+K or ⌘K) looks through titles and bodies in the active
+  space first, then the other saved spaces in menu order. This space limits
+  the search to the open space. Use ↑/↓ and Enter or click a result. Esc
+  dismisses search without closing an open note. Previews search only the
+  displayed snapshot. Search never reads the trash or version archives.
 - `pendingEdits` requests a browser leave warning while note edits are waiting to
   save. `saveFailed` keeps the warning and shows the banner. `savedLocally` clears
   both after a successful sync. `downloadBackupFile` reads the in-memory store so
@@ -262,6 +275,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | Mutations | `checkpoint`/`restore`/`commit` (undo), link/unlink/detach/delete |
 | Selecting several notes | box select, `copyNotes`, `pasteNotes`, `duplicateNotes`, `deleteNotes` |
 | Panel | `select`, `closePanel`, `fillPanel`, field listeners |
+| Search | `findNotes`, `moreResults`, `highlightMatch`, `openMatch` |
 | Moving the note panel | `placePanel`, `togglePanelDock`, drag on `.panel-head` |
 | View helpers | `visibleWidth`, `zoomAt`, `fit`, `nodeAt` |
 | Canvas gestures | pointer handling: click, drag, right-drag linking, pan, box select |
@@ -316,6 +330,12 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
   - The original `#s=z` and `#s=j` JSON links (v1–4) still open.
 
 **Gotchas**
+- Search is transient. Keep previews separate from `store.spaces`, and use
+  both space and note IDs for matches because copies can share note IDs.
+  Render imported strings as text. Search checks the live model, draws rows
+  in batches of 40 and refreshes on storage updates. Wait for a successful
+  outgoing save before switching spaces. Use the existing `switchSpace` and
+  `select` paths to preserve editing locks and the stationary canvas.
 - `restore()` rebuilds node objects. Re-fetch nodes with `N(id)` after an undo; don't hold on
   to old references.
 - `preview` (a shared link being viewed) must never be saved. `save()` checks this, and
@@ -359,7 +379,7 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
   bubble clearance, and connecting lines can still cross.
 - A shared note moves whenever either parent is dragged.
 - The floating panel can't be resized (386 × up to 600 px).
-- The top bar is slightly too wide on very narrow phones.
+- The space name field narrows on small phones to keep the toolbar in view.
 
 ## Script policy
 
