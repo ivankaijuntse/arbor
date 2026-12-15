@@ -175,11 +175,32 @@ python -m http.server 8765
 
 Then open http://localhost:8765/.
 
+## Regression tests
+
+Opening or updating a pull request runs **Chrome regression tests** on GitHub.
+Open the check to see which scenarios passed or failed. The check is advisory
+and leaves merge requirements unchanged.
+
+To run the same suite locally, install Node.js 24 with npm and Google Chrome.
+From the repository root, run
+
+```sh
+npm --prefix tests ci --ignore-scripts
+npm --prefix tests test
+```
+
+The first command installs Playwright Core for testing only. The suite starts
+a temporary local server and uses isolated browser storage with disposable
+notes. It checks editing, saving, recovery, tab handoff, sharing, version
+history and Recently Deleted. Running Arbor itself still needs only a browser.
+
 ## Files
 
 | File | What it is |
 |---|---|
 | `index.html` | The whole app: HTML, CSS and JavaScript |
+| [tests/](tests/) | Chrome regression tests and their dependencies |
+| [regression.yml](.github/workflows/regression.yml) | Pull request checks |
 | `NOTES.md` | Detailed notes for developers: code layout, data formats, past decisions |
 | [AGENTS.md](AGENTS.md) | Shared editing, testing and delivery instructions for Codex and Claude Code |
 | [CLAUDE.md](CLAUDE.md) | Claude Code entry point that imports the shared instructions |

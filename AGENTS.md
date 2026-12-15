@@ -31,6 +31,11 @@ repository. Its project card has a copy of Arbor's tree. Its own favicon is inde
 
 ## Verification
 
+Run the Chrome regression suite with the [README commands](README.md#regression-tests).
+Use disposable data for new tests in `tests/arbor.test.cjs`. Keep test dependencies
+under `tests/` and out of the app. The GitHub Actions check is advisory. Inspect
+the results for the latest PR commit and investigate failures before merging.
+
 **After changing either inline script**, refresh its SHA-256 fingerprint in the
 Content Security Policy near the top of `index.html`. Follow **Script policy** in
 [NOTES.md](NOTES.md). Check the browser console on load. A stale hash prevents that
