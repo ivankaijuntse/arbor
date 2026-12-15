@@ -9,6 +9,13 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Added advisory Chrome tests under `tests/` and a pull request
+  workflow in `.github/workflows/regression.yml`. Updated README and AGENTS with
+  local commands and guidance. No change to `index.html` or merge requirements.
+  All eight tests passed locally on Windows with Node 24 and Chrome, including
+  a simulated quota error, corrupt storage, handoff and both sharing formats.
+  The PR check reports the corresponding Linux run.
+
 - **2026-12-15** — Updated history in `index.html` and documented it in the README.
   Native typing undo stays in the browser. Toolbar actions refresh the open editor,
   and focusing a field preserves Redo. Made room for history controls on narrow
@@ -363,6 +370,15 @@ readers consistent. Exports still allow files when a link is unavailable. Large
 file imports require consent and may still exceed device memory or storage limits.
 
 ## Practical checks
+
+The [regression suite](README.md#regression-tests) runs on pull requests.
+It uses Node's test runner and Playwright Core with installed Chrome. The server
+binds to a random loopback port and serves the checked-out HTML. Each test uses
+fresh browser storage. The tab handoff test opens two pages in one context.
+Use observable app or storage state for waits. Keep tests independent of the
+published site, real notes, credentials and the backup folder. Update the
+test lockfile with any dependency change. The workflow has read-only access
+and cancels superseded runs for the same PR.
 
 **Multiple tabs.** A Web Lock per space controls editing. Short, separate locks
 coordinate updates to the shared store and writes to the backup folder. The local
