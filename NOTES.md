@@ -9,6 +9,13 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Added recovery in `index.html` and documented it in the README.
+  Keep one validated snapshot in IndexedDB. Pause editing and folder backups while
+  resolving a missing or unreadable save. Verified cancellation, a raw download,
+  successful restore, rejecting an incomplete file, importing both kinds of Arbor
+  files, a second tab recovering first and the no-copy case in isolated Chrome
+  profiles. The startup test now waits for the IndexedDB check before editing.
+
 - **2026-12-14** — Added one editor per local space in `index.html` and documented
   handoff in the README. Same-space viewers receive live updates and can take over
   editing. Changed the save path to merge edits across independently open spaces.
@@ -118,6 +125,12 @@ purpose (the owner asked for no arrows or curves).
   that copy. Older shares use the local default and start with Auto tidy off.
 
 **Backup** (spaces menu)
+- **Recovery** is separate from folder backups. `decodeStore` checks the local
+  store before `persistStore` writes it. `rememberStore` updates a single
+  `lastGood` entry in IndexedDB (`arbor` / `kv`). Never save the empty placeholder
+  or initialize folder backups while `recovery` is set. `replaceDamaged` checks
+  that the primary record is unchanged under the store lock and asks for consent
+  before replacing it. Keep recovery data local and separate from `backupDir`.
 - **Back up automatically…** (Chrome and Edge on a computer, via the File System Access API):
   - You pick a folder once, ideally one synced by OneDrive or Google Drive.
   - Arbor writes every space there 3 seconds after a change, as
@@ -188,6 +201,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | View helpers | `visibleWidth`, `zoomAt`, `fit`, `nodeAt` |
 | Canvas gestures | pointer handling: click, drag, right-drag linking, pan, box select |
 | Automatic backup | `chooseBackupFolder`, `runBackup`, `downloadAllSpaces`, `restoreBackup`, `initBackup` |
+| Recovery | `decodeStore`, `rememberStore`, `localCopy`, `showRecovery`, `replaceDamaged` |
 | Menus / Spaces / Sharing / Example / Keyboard / Theme / Boot | as named |
 
 **Data shapes**

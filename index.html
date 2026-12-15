@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-rjbT8SAC6CdiAO4xECCbDY4dXYjlgd5+vgmFRzYoKEM='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-mHDuqvyhinVhHZY1YysfvMFIMfuRD8fs7JwTFKOduDc='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -272,6 +272,13 @@
   #shareDialog h3 { font: 400 22px var(--serif); margin: 0 30px 6px 0; }
   #shareDialog p { margin: 0 0 12px; font-size: 13.5px; line-height: 1.55; color: var(--ink-soft); }
   #shareDialog .close { position: absolute; top: 10px; right: 10px; }
+  #recovery { width: min(440px, calc(100% - 28px)); padding: 24px; background: var(--paper); color: var(--ink); }
+  #recovery::backdrop { background: var(--backdrop); }
+  #recovery h2 { font: 400 26px var(--serif); margin: 0; }
+  #recovery p { font-size: 14px; line-height: 1.5; color: var(--ink-soft); }
+  #recovery button { display: block; width: 100%; padding: 10px; margin-top: 8px; }
+  #recovery button[hidden] { display: none; }
+  #recoveryError { color: var(--danger); }
   .link-row { display: flex; gap: 8px; }
   #shareLink { flex: 1; min-width: 0; font: 13px ui-monospace, Consolas, monospace; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 8px; background: var(--field); color: var(--ink); }
   #shareLink:focus { outline: none; border-color: var(--accent); }
@@ -454,6 +461,18 @@
   </div>
 </div>
 
+<dialog class="card" id="recovery" aria-labelledby="recoveryTitle">
+  <h2 id="recoveryTitle">Recover your spaces</h2>
+  <p id="recoveryReason">Arbor couldn’t read your saved spaces. Editing and backups are paused. Your original data is unchanged.</p>
+  <p id="recoveryInfo" role="status">Checking for a local recovery copy…</p>
+  <button class="btn solid" id="recoverCopy" hidden>Restore recovery copy</button>
+  <button class="btn" id="recoverFile">Import a backup…</button>
+  <input type="file" id="recoveryFile" accept=".json,application/json" hidden>
+  <button class="btn" id="recoverRaw">Download unreadable data</button>
+  <button class="btn" id="recoverRetry">Try again</button>
+  <button class="btn danger" id="recoverEmpty" hidden>Start over with an empty space…</button>
+  <p id="recoveryError" role="alert"></p>
+</dialog>
 <input type="file" id="fileInput" accept=".json,application/json" hidden>
 <div id="dropHint">Drop an Arbor file to open it</div>
 
@@ -830,30 +849,46 @@ function newSpace(name) {
 
 /* ---------- Local persistence ---------- */
 const STORE_KEY = 'arbor.store.v1';
-let store;
-function loadStore(existingOnly = false) {
-  try {
-    const raw = JSON.parse(localStorage.getItem(STORE_KEY));
-    if (raw && raw.spaces) {
-      const spaces = {};
-      for (const s of Object.values(raw.spaces)) { const ns = normalizeSpace(s); spaces[ns.id] = ns; }
-      const order = (raw.order || []).filter(id => spaces[id]);
-      for (const id of Object.keys(spaces)) if (!order.includes(id)) order.push(id);
-      if (order.length) {
-        const spaceThemes = {};
-        for (const id of order) if (['light', 'dark'].includes(raw.spaceThemes?.[id])) spaceThemes[id] = raw.spaceThemes[id];
-        return { spaces, order, currentId: spaces[raw.currentId] ? raw.currentId : order[0], views: raw.views || {}, helpHidden: !!raw.helpHidden, spaceThemes,
-                 theme: raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : null,   // null: follow the system
-                 autoTidy: raw.autoTidy && typeof raw.autoTidy === 'object' ? raw.autoTidy : {},   // spaceId -> true
-                 backup: raw.backup && typeof raw.backup === 'object' ? raw.backup : {},   // see Automatic backup
-                 panelPos: raw.panelPos === 'right' ? 'right' :
-                   raw.panelPos && isFinite(raw.panelPos.x) && isFinite(raw.panelPos.y) ? { x: +raw.panelPos.x, y: +raw.panelPos.y } : null };
-      }
+let store, recovery = null, starting = true, hasSaved = false;
+const record = value => value && typeof value === 'object' && !Array.isArray(value);
+function decodeStore(text) {
+  const raw = JSON.parse(text);
+  if (!record(raw?.spaces) || !Object.keys(raw.spaces).length) throw new Error('No saved spaces found.');
+  if (Array.isArray(raw.order) && raw.order.some(id => !Object.hasOwn(raw.spaces, id))) {
+    throw new Error('Some saved spaces are missing.');
+  }
+  const spaces = {};
+  for (const [id, s] of Object.entries(raw.spaces)) {
+    if (s?.id !== id || !record(s.nodes) || !Object.values(s.nodes).every(record)) {
+      throw new Error('A space is incomplete.');
     }
-  } catch (e) { console.warn('Could not read saved spaces', e); }
-  if (existingOnly) return null;
+    spaces[id] = normalizeSpace(s);
+  }
+  const order = Array.isArray(raw.order) ? raw.order.filter(id => Object.hasOwn(spaces, id)) : [];
+  for (const id of Object.keys(spaces)) if (!order.includes(id)) order.push(id);
+  const spaceThemes = {};
+  for (const id of order) if (['light', 'dark'].includes(raw.spaceThemes?.[id])) spaceThemes[id] = raw.spaceThemes[id];
+  return { spaces, order, currentId: Object.hasOwn(spaces, raw.currentId) ? raw.currentId : order[0],
+           views: record(raw.views) ? raw.views : {}, helpHidden: !!raw.helpHidden, spaceThemes,
+           theme: raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : null,
+           autoTidy: record(raw.autoTidy) ? raw.autoTidy : {}, backup: record(raw.backup) ? raw.backup : {},
+           panelPos: raw.panelPos === 'right' ? 'right' :
+             raw.panelPos && isFinite(raw.panelPos.x) && isFinite(raw.panelPos.y) ? { x: +raw.panelPos.x, y: +raw.panelPos.y } : null };
+}
+function emptyStore() {
   const s = newSpace('First inquiry');
   return { spaces: { [s.id]: s }, order: [s.id], currentId: s.id, views: {}, helpHidden: false, theme: null, spaceThemes: {}, autoTidy: {}, panelPos: null, backup: {} };
+}
+function loadStore() {
+  let text;
+  try {
+    text = localStorage.getItem(STORE_KEY);
+    hasSaved = text !== null;
+    return text === null ? emptyStore() : decodeStore(text);
+  } catch (e) {
+    recovery = { text };
+    return emptyStore();   // UI placeholder only. Never save it during recovery.
+  }
 }
 let saveTimer = null;
 function save() {
@@ -864,6 +899,7 @@ function save() {
 }
 function saveNow() {
   clearTimeout(saveTimer);
+  if (starting || recovery) return Promise.resolve(false);
   if (!readOnly()) store.views[space.id] = { ...view };
   return navigator.locks ? navigator.locks.request(STORE_KEY, async () => {
     const ok = syncStore();
@@ -876,14 +912,25 @@ function saveNow() {
 // Serialize read/merge/write across editors of different spaces. Only apply
 // differences since our last sync, so closing an idle tab cannot revert edits.
 function syncStore() {
+  if (starting || recovery) return false;
+  let text, remote;
   try {
-    const remote = loadStore(true);
+    text = localStorage.getItem(STORE_KEY);
+    if (text === null && hasSaved) throw new Error('Missing browser save');
+    if (text !== null) remote = decodeStore(text);
+  } catch (e) {
+    recovery = { text };
+    showRecovery();
+    return false;
+  }
+  try {
     if (!remote) {
-      if (localStorage.getItem(STORE_KEY) !== null) throw new Error('Unreadable store');
-      localStorage.setItem(STORE_KEY, JSON.stringify(store));
-      baseline = JSON.stringify(store);
+      const initial = JSON.stringify(store);
+      persistStore(initial);
+      baseline = initial;
       return true;
     }
+    hasSaved = true;
     const before = JSON.parse(baseline);
     const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
     let dirty = false;
@@ -906,7 +953,7 @@ function syncStore() {
     }
     remote.order = [...new Set([...remote.order, ...store.order])].filter(id => remote.spaces[id]);
     if (!remote.spaces[remote.currentId]) remote.currentId = remote.order[0];
-    if (dirty) localStorage.setItem(STORE_KEY, JSON.stringify(remote));
+    if (dirty) persistStore(JSON.stringify(remote));
 
     // Follow content, never another tab's navigation or camera.
     const removed = !remote.spaces[store.currentId];
@@ -963,7 +1010,7 @@ let baseline = JSON.stringify(store);
 let space = store.spaces[store.currentId];
 let preview = false;           // true while viewing a shared link (read-only, not stored)
 let watching = false;
-const readOnly = () => preview || watching;
+const readOnly = () => preview || watching || !!recovery || starting;
 const view = { x: innerWidth / 2, y: innerHeight / 2, k: 1 };
 let selectedId = null;
 let opposeSource = null;       // waiting for the second bubble
@@ -2507,7 +2554,7 @@ function enterSpace() {
 }
 async function requestEditor(takeOver) {
   const current = session;
-  if (!current || current.busy || !watching) return;
+  if (recovery || !current || current.busy || !watching) return;
   const button = $('#takeOver');
   current.busy = true;
   button.disabled = true;
@@ -2564,7 +2611,7 @@ async function tabMessage(data) {
 }
 tabChannel?.addEventListener('message', e => tabMessage(e.data));
 addEventListener('storage', e => {
-  if (e.key === STORE_KEY && e.newValue) saveNow();
+  if (e.key === STORE_KEY || e.key === null) saveNow();
   if (e.key === STORE_KEY + '.take' && e.newValue) tabMessage({ take: e.newValue });
 });
 addEventListener('focus', () => { if (watching) requestEditor(false); });
@@ -2770,6 +2817,7 @@ addEventListener('dragleave', e => { if (!draggingFiles(e)) return; if (--dragDe
 addEventListener('drop', e => {
   if (!draggingFiles(e)) return;
   e.preventDefault();
+  if (recovery) return;
   dragDepth = 0;
   document.body.classList.remove('file-over');
   const file = e.dataTransfer.files[0];
@@ -2840,6 +2888,7 @@ $('#loadExample').onclick = () => {
    Keyboard, help, toast
    ===================================================================== */
 document.addEventListener('keydown', e => {
+  if (recovery) return;
   if (gesture?.mode === 'cut') {
     if (e.key === 'Escape') cancelCut();
     return;
@@ -2927,12 +2976,119 @@ const dbGet = k => arborDb('readonly', st => st.get(k));
 const dbSet = (k, v) => arborDb('readwrite', st => st.put(v, k));
 const dbDelete = k => arborDb('readwrite', st => st.delete(k));
 
+/* ---------- Local recovery ----------
+   Keep a single readable snapshot outside localStorage. Do not touch the
+   backup directory or the damaged record while the recovery dialog is open. */
+const COPY_KEY = 'lastGood';
+let copyWarning = false;
+function rememberStore(text) {
+  dbSet(COPY_KEY, { text, saved: Date.now() }).catch(() => {
+    if (!copyWarning) toast('Local recovery copy unavailable. Download a backup to keep your notes safe.');
+    copyWarning = true;
+  });
+}
+function persistStore(text) {
+  decodeStore(text);
+  localStorage.setItem(STORE_KEY, text);
+  hasSaved = true;
+  rememberStore(text);
+}
+async function localCopy() {
+  const copy = await dbGet(COPY_KEY);
+  if (copy) decodeStore(copy.text);
+  return copy;
+}
+async function showRecovery() {
+  clearTimeout(saveTimer);
+  clearTimeout(backupTimer);
+  backupState = 'off';
+  leaveSpace();
+  const dialog = $('#recovery');
+  if (!dialog.open) dialog.showModal();
+  $('#recoverRaw').hidden = typeof recovery.text !== 'string';
+  if (recovery.text === undefined) {
+    $('#recoveryReason').textContent = 'Browser storage is unavailable. Allow site storage and try again. Editing and backups are paused.';
+  } else if (recovery.text === null) {
+    $('#recoveryReason').textContent = 'Your main save is missing. Editing and backups are paused.';
+  }
+  try {
+    const copy = recovery.copy || await localCopy();
+    if (copy) {
+      recovery.copy = copy;
+      const count = decodeStore(copy.text).order.length;
+      $('#recoveryInfo').textContent = 'Recovery copy · ' + count + (count === 1 ? ' space · ' : ' spaces · ') + new Date(copy.saved).toLocaleString();
+      $('#recoverCopy').hidden = false;
+      $('#recoverCopy').focus();
+      return;
+    }
+  } catch (e) { /* A broken secondary copy must never replace the primary. */ }
+  $('#recoveryInfo').textContent = 'No readable recovery copy was found. You can import an Arbor backup or a single space file.';
+  $('#recoverEmpty').hidden = recovery.text === undefined;
+}
+async function replaceDamaged(text, action) {
+  const restored = decodeStore(text);
+  const count = restored.order.length;
+  if (!confirm(action + ' (' + count + (count === 1 ? ' space' : ' spaces') +
+    ')? This replaces the current browser save. Download the unreadable data first if you want to keep it.')) return;
+  const replace = () => {
+    if (localStorage.getItem(STORE_KEY) !== recovery.text) {
+      throw new Error('The save changed in another tab. Choose Try again to reload it.');
+    }
+    persistStore(text);
+  };
+  if (navigator.locks) await navigator.locks.request(STORE_KEY, replace);
+  else replace();
+  location.reload();
+}
+function recoveryError(e) {
+  $('#recoveryError').textContent = 'Could not restore. ' + e.message;
+}
+$('#recovery').addEventListener('cancel', e => e.preventDefault());
+$('#recoverRetry').onclick = () => location.reload();
+$('#recoverCopy').onclick = () => replaceDamaged(recovery.copy.text, 'Restore this copy').catch(recoveryError);
+$('#recoverEmpty').onclick = () => replaceDamaged(JSON.stringify(emptyStore()), 'Start over').catch(recoveryError);
+$('#recoverRaw').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([recovery.text], { type: 'text/plain;charset=utf-8' }));
+  a.download = 'Arbor unreadable save ' + new Date().toISOString().slice(0, 10) + '.txt';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+};
+$('#recoverFile').onclick = () => $('#recoveryFile').click();
+$('#recoveryFile').onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const obj = await SpaceCodec.readFile(file);
+    let list;
+    if (obj?.format === BACKUP_FORMAT && !(obj.version > 3)) list = obj.spaces;
+    else if (obj?.format === SpaceCodec.FORMAT && !(obj.version > SpaceCodec.VERSION)) list = [obj.space];
+    if (!Array.isArray(list) || !list.length) throw new Error('Choose a supported Arbor backup or space file.');
+    const next = { ...emptyStore(), spaces: {}, order: [] };
+    for (const raw of list) {
+      if (!record(raw?.nodes) || !Object.values(raw.nodes).every(record)) throw new Error('A space is incomplete.');
+      const s = withSettings(normalizeSpace(raw), raw.settings);
+      if (Object.hasOwn(next.spaces, s.id)) throw new Error('The backup contains duplicate space IDs.');
+      if (s.settings) {
+        next.spaceThemes[s.id] = s.settings.theme;
+        if (s.settings.autoTidy) next.autoTidy[s.id] = true;
+        delete s.settings;
+      }
+      next.spaces[s.id] = s;
+      next.order.push(s.id);
+    }
+    next.currentId = next.order[0];
+    await replaceDamaged(JSON.stringify(next), 'Restore from this file');
+  } catch (e) { recoveryError(e); }
+};
+
 function backupFileName(s) {
   const base = (s.name || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'Untitled space';
   return `${base} (${String(s.id).replace(/[^\w-]/g, '').slice(0, 8)})${SpaceCodec.FILE_EXT}`;
 }
 function scheduleBackup() {
-  if (backupState !== 'on') return;
+  if (recovery || backupState !== 'on') return;
   clearTimeout(backupTimer);
   backupTimer = setTimeout(runBackup, 3000);
 }
@@ -2955,7 +3111,7 @@ async function runBackup() {
   return writeBackup();
 }
 async function writeBackup() {
-  if (backupState !== 'on' || !backupDir) return;
+  if (recovery || backupState !== 'on' || !backupDir) return;
   if (backupBusy) { scheduleBackup(); return; }
   backupBusy = true;
   try {
@@ -2965,6 +3121,7 @@ async function writeBackup() {
     const files = store.backup.files || (store.backup.files = {});
     let wrote = false;
     for (const id of store.order) {
+      if (recovery) return;
       const s = store.spaces[id], json = JSON.stringify(SpaceCodec.encode(s), null, 1), name = backupFileName(s);
       if (backupWritten.get(id) === json && files[id] === name) continue;
       const out = await (await backupDir.getFileHandle(name, { create: true })).createWritable();
@@ -3141,14 +3298,39 @@ function toast(msg, action) {   // action: { label, run } adds a button and keep
 }
 
 /* ---------- Boot ---------- */
-applyTheme();
-setHelp(store.helpHidden);
-if (location.hash.startsWith(SpaceCodec.LINK_PREFIX)) {
-  openSharedLink(location.hash).then(ok => { if (!ok) loadSpaceView(); });
-} else {
-  loadSpaceView();
+async function boot() {
+  document.body.inert = true;
+  applyTheme();
+  if (!recovery) {
+    let text;
+    try {
+      if (!hasSaved) {
+        const copy = await localCopy().catch(() => null);
+        text = localStorage.getItem(STORE_KEY);
+        if (copy && text === null) recovery = { text, copy };
+      } else text = localStorage.getItem(STORE_KEY);
+      if (text !== null) {
+        // Another tab may have initialized storage while we checked IndexedDB.
+        store = decodeStore(text);
+        baseline = JSON.stringify(store);
+        space = store.spaces[store.currentId];
+        hasSaved = true;
+        rememberStore(text);
+      }
+    } catch (e) { recovery = { text }; }
+  }
+  starting = false;
+  document.body.inert = false;
+  if (recovery) return showRecovery();
+  setHelp(store.helpHidden);
+  if (location.hash.startsWith(SpaceCodec.LINK_PREFIX)) {
+    openSharedLink(location.hash).then(ok => { if (!ok) loadSpaceView(); });
+  } else {
+    loadSpaceView();
+  }
+  initBackup();
 }
-initBackup();
+boot();
 
 // Exposed for future sharing work and for debugging.
 window.Arbor = { SpaceCodec, get space() { return space; } };
