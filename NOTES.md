@@ -9,6 +9,11 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Reproduced a lost edit when the next editor acquired the
+  lock before receiving the last save. Added a storage receipt to `index.html`
+  and a delayed-delivery case in `tests/arbor.test.cjs`. Updated README guidance.
+  All 28 local Chrome tests passed, including the delayed receipt. Additional
+  checks passed for three tabs, concurrent spaces and closing the old editor.
 - **2026-12-15** — Added optional password protection for single-space links
   and files in `index.html`, documented it in the README and added five Chrome
   tests in `tests/arbor.test.cjs`. Reviewed password entry on desktop and a
@@ -488,7 +493,10 @@ and cancels superseded runs for the same PR.
 coordinate updates to the shared store and writes to the backup folder. The local
 baseline lets a save distinguish this tab's changes from changes elsewhere. Storage
 events refresh other tabs. BroadcastChannel requests handoffs, with storage messages
-as a fallback. Without Web Locks the single-tab behavior remains. Use `readOnly()`
+as a fallback. The outgoing editor sends a temporary `.ready` marker after saving.
+It keeps the lock until the requesting tab acknowledges the same ticket via `.seen`.
+These temporary keys carry no note content. A missing receipt cancels the transfer.
+Without Web Locks the single-tab behavior remains. Use `readOnly()`
 for editing guards and `preview` for shared snapshot behavior only.
 
 Test with three tabs in one disposable profile. Open the same note twice, edit it
