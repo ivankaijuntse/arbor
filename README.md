@@ -93,6 +93,16 @@ Use **Download file** for larger spaces or when a messaging app cuts off a link.
 
 ## Your data
 
+**Recovery** — Arbor keeps one readable copy of your saved spaces in this browser
+when IndexedDB is available. If the main save becomes unreadable, Arbor pauses
+editing and automatic backups. Download the unreadable data first if you want to
+keep it. You can restore the local copy or import an Arbor backup or single space
+file. Arbor asks before replacing the damaged save.
+
+The recovery copy lives on this device and can be lost when site data is cleared.
+Keep a separate file backup for important notes. The copy refreshes with successful
+saves and does not provide a history of deleted notes or earlier edits.
+
 **Working in several tabs** — Open a space in two tabs of the same browser profile.
 The first tab edits it. The other shows live updates, including the text of an open
 note. Click **Take over editing** there to save the changes in the first tab and
