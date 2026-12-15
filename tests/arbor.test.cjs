@@ -173,6 +173,31 @@ test('a second tab follows edits and takes over without losing pending text', as
   await first.waitForFunction(() => document.querySelector('#noteText').value === 'New editor');
 });
 
+test('takeover waits for the save marker before enabling a new editor', async t => {
+  const first = await example(t);
+  const second = await first.context().newPage();
+  await second.addInitScript(k => {
+    window.addEventListener('storage', e => {
+      if (e.key !== k + '.ready' || !e.newValue || window.marker) return;
+      e.stopImmediatePropagation();
+      window.marker = { key: e.key, newValue: e.newValue };
+    }, true);
+  }, key);
+  await second.goto(url);
+  await second.waitForSelector('body.watching #takeOver:enabled');
+  for (const page of [first, second]) await page.click(root);
+  await first.fill('#noteText', 'Pending before handoff');
+  await second.click('#takeOver');
+  await second.waitForFunction(() => window.marker);
+  await second.evaluate(() => dispatchEvent(new StorageEvent('storage', { ...window.marker, newValue: 'stale ticket' })));
+  for (const page of [first, second]) assert.ok(await page.locator('#noteText').evaluate(el => el.readOnly));
+  await second.evaluate(() => dispatchEvent(new StorageEvent('storage', window.marker)));
+  await editable(second);
+  assert.equal(await second.inputValue('#noteText'), 'Pending before handoff');
+  await first.waitForSelector('body.watching #takeOver:enabled');
+  assert.equal(await first.inputValue('#noteText'), 'Pending before handoff');
+});
+
 test('shared links and files preserve settings and open read-only until copied', async t => {
   const sender = await example(t);
   await sender.click('#themeBtn');

@@ -214,7 +214,9 @@ saves and does not provide a history of deleted notes or earlier edits.
 **Working in several tabs** — Open a space in two tabs of the same browser profile.
 The first tab edits it. The other shows live updates, including the text of an open
 note. Click **Take over editing** there to save the changes in the first tab and
-switch which tab can edit. Each tab keeps its own view. Different spaces can be
+switch which tab can edit. Arbor waits for the new tab to confirm delivery before
+it enables editing. If the switch times out, check the original tab and retry.
+Each tab keeps its own view. Different spaces can be
 edited at the same time. A shared link still opens as a separate read-only preview.
 
 Use the hosted site or localhost in a browser with Web Locks for one-editor protection.

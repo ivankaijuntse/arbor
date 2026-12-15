@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-cKrdj+WUGjvQL9xcTIOLjkyIPOSL5tvPIw8aeiJDZvk='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-ZMOuTeo+EwRaicZ/VWnXAIoe6Vf8xESILdvWoMv7cik='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -3191,12 +3191,14 @@ async function requestEditor(takeOver) {
   current.busy = true;
   button.disabled = true;
   const controller = current.wait = new AbortController();
+  current.ticket = takeOver ? uid() : null;
   const timeout = takeOver && setTimeout(() => controller.abort(), 6000);
   try {
     const request = navigator.locks.request(STORE_KEY + ':' + current.id,
       takeOver ? { signal: controller.signal } : { ifAvailable: true }, async lock => {
         if (!lock || session !== current) return;
         clearTimeout(timeout);
+        current.ticket = null;
         current.handoff = false;
         const held = new Promise(resolve => { current.release = resolve; });
         // Read the outgoing editor's final save before unfreezing the fields.
@@ -3206,11 +3208,8 @@ async function requestEditor(takeOver) {
         await held;
       });
     if (takeOver) {
-      if (tabChannel) tabChannel.postMessage({ take: current.id });
-      else {
-        localStorage.setItem(STORE_KEY + '.take', current.id);
-        localStorage.removeItem(STORE_KEY + '.take');
-      }
+      if (tabChannel) tabChannel.postMessage({ take: current.id, ticket: current.ticket });
+      else signalTab('.take.' + current.ticket, current.id);
     }
     await request;
     if (current.release && !current.handoff) tabChannel?.postMessage({ free: current.id });
@@ -3219,11 +3218,36 @@ async function requestEditor(takeOver) {
   } finally {
     clearTimeout(timeout);
     current.busy = false;
+    current.ticket = null;
     current.release = null;
     if (session === current) button.disabled = false;
   }
 }
 $('#takeOver').onclick = () => requestEditor(true);
+function signalTab(suffix, value) {
+  const key = STORE_KEY + suffix;
+  try {
+    localStorage.setItem(key, value);
+    localStorage.removeItem(key);
+  } catch (_) { /* No receipt means the old editor keeps its lock. */ }
+}
+// A Web Lock can change hands before the browser publishes the final save to
+// the next tab. Send a marker through the same ordered storage event stream.
+function confirmDelivery(ticket) {
+  return new Promise(resolve => {
+    function finish(ok) {
+      clearTimeout(timeout);
+      removeEventListener('storage', receipt);
+      resolve(ok);
+    }
+    function receipt(e) {
+      if (e.key === STORE_KEY + '.seen' && e.newValue === ticket) finish(true);
+    }
+    const timeout = setTimeout(() => finish(false), 4500);
+    addEventListener('storage', receipt);
+    signalTab('.ready', ticket);
+  });
+}
 async function tabMessage(data) {
   const current = session;
   if (!current) return;
@@ -3237,7 +3261,7 @@ async function tabMessage(data) {
   discardFreshIfBlank();
   const saved = saveNow();
   setWatching(true);
-  if (!await saved) {
+  if (!await saved || session !== current || (data.ticket && !await confirmDelivery(data.ticket))) {
     if (session === current) setWatching(false);
     return;
   }
@@ -3251,6 +3275,11 @@ addEventListener('storage', e => {
     if (!searchPanel.hidden && !preview) findNotes(matches[activeMatch]);
   });
   if (e.key === STORE_KEY + '.take' && e.newValue) tabMessage({ take: e.newValue });
+  const request = STORE_KEY + '.take.';
+  if (e.key?.startsWith(request) && e.newValue) tabMessage({ take: e.newValue, ticket: e.key.slice(request.length) });
+  if (e.key === STORE_KEY + '.ready' && e.newValue && e.newValue === session?.ticket) {
+    signalTab('.seen', e.newValue);
+  }
 });
 addEventListener('focus', () => { if (watching) requestEditor(false); });
 addEventListener('pagehide', () => {
