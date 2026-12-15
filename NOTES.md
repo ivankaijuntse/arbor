@@ -9,6 +9,15 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Optimized large spaces in `index.html` with viewport checks,
+  cached geometry, batched pointer updates, local text updates and adaptive
+  motion. Updated README.md and added four tests in `tests/arbor.test.cjs`.
+  Focus tests check group membership separately from visibility after Fit.
+  All 32 Chrome tests and additional compatibility checks passed locally.
+  On a 1,500-note grid at 1200 × 760, a 36-step pan reduced SVG attribute
+  changes below the world group from 477,360 to 148. Mean frame interval
+  after four warm-up steps went from 33.1 to 12.8 ms in the final run.
+  These are local measurements, not a performance guarantee.
 - **2026-12-15** — Reproduced a lost edit when the next editor acquired the
   lock before receiving the last save. Added a storage receipt to `index.html`
   and a delayed-delivery case in `tests/arbor.test.cjs`. Updated README guidance.
@@ -317,7 +326,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | Graph helpers / Bubble measuring | parents/children helpers, bubble radius from the title |
 | Tidy | `runTidy`, `layoutGraph`, `tidyPositions`, `arrangeGroups`, `placeGroup`, `branchSlots`, `fitBranch` |
 | Auto tidy | `autoTidyOn`, `autoTidy`, `tidy(id)` |
-| Rendering | `syncDom` (creates/updates SVG), `draw` (positions, animation) |
+| Rendering | `syncDom` (SVG structure), `syncBubble` (title and dot), `frame` (motion), `draw` and `drawEdge` (viewport and geometry) |
 | Mutations | `checkpoint`/`restore`/`commit` (undo), link/unlink/detach/delete |
 | Selecting several notes | box select, `copyNotes`, `pasteNotes`, `duplicateNotes`, `deleteNotes` |
 | Panel | `select`, `closePanel`, `fillPanel`, field listeners |
@@ -393,6 +402,17 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
     them in URLs, or fall back to plaintext when encryption fails.
 
 **Gotchas**
+- Pan, zoom, drag and resize share one pending animation frame. Only `movingIds`
+  interpolate. Three consecutive frame gaps above 32 ms during active work
+  finish easing at the target and suppress shadows and transitions until 350 ms
+  of quiet. Keep reduced motion and final layout positions independent of timing.
+- `draw` checks a 20-world-unit margin around the screen. Keep SVG groups for
+  stacking order, but skip painting off-screen groups and skip unchanged geometry.
+  Test lines independently of their endpoints. `e.segment` is reused by cutting,
+  so invalidate it on endpoint movement, radius or parallel-offset changes.
+  `inView` is separate from Focus and folds. Keep the entire graph available
+  to search, Fit, Tidy, history and exports. Only pass a note to `commit(n)`
+  for text-only edits. Structural changes still need the full `commit()`.
 - `syncBranches` follows child links from all roots until it hits a collapsed note.
   Opposition never establishes visibility. Search can temporarily show hidden
   notes and selecting a hidden match reveals one path without saving a change.
@@ -516,6 +536,7 @@ to a real backup folder.
 | Layout | Use a shared child and two competing groups. Repeat Tidy, then toggle Auto tidy twice. Check for alternating layouts and unintended ancestry changes. |
 | Sharing | Open a link in a clean profile. Check positions and theme, then Save a copy and verify Auto tidy. Repeat with a file. |
 | Protected shares | Try wrong passwords, damaged data, cancel and retry. Verify a large space still offers a protected file. |
+| Rendering | Pan a large graph, resize, zoom, cut a line with both ends out of view, undo, then Fit. Check geometry after editing a title and after a slow Tidy animation. |
 | Backup | Use a disposable folder. Restore twice to check deduplication, then change one note and check the conflict copy. |
 
 For a layout test with a shared link, use **Save a copy** before running Tidy.

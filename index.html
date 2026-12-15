@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-ZMOuTeo+EwRaicZ/VWnXAIoe6Vf8xESILdvWoMv7cik='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-zviAlfVfXj8u1hqxYjdVGGpLFc/rkvWrfkblPVbzNog='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -84,6 +84,10 @@
     transition: stroke .15s, fill .15s;
   }
   .node:hover .body { stroke: var(--accent); }
+  #canvas.fast-motion .node .body { filter: none; transition: none; }
+  @media (prefers-reduced-motion: reduce) {
+    .node .body { transition: none; }
+  }
   .node.root .body { fill: var(--root-fill); stroke: var(--root); stroke-width: 2.6; }
   .node.floating .body { stroke-dasharray: 5 4; stroke: var(--ink-soft); }
   .node.selected .halo { fill: var(--accent-soft); }
@@ -1283,6 +1287,7 @@ let opposeSource = null;       // waiting for the second bubble
 let freshId = null;            // a just-created note; removed if left blank
 let targets = new Map();       // id -> laid-out position {x, y}
 const disp = new Map();        // id -> displayed (animated) position
+const movingIds = new Set();   // notes still easing toward their targets
 const els = new Map();         // id -> node DOM refs
 const edgeEls = new Map();     // [kind, endpoint, endpoint] as JSON -> edge DOM refs
 let undoStack = [], redoStack = [];
@@ -1356,7 +1361,10 @@ function metrics(title) {
   metricCache.set(key, m);
   return m;
 }
-const radius = id => metrics(N(id).title).r;
+function radius(id) {
+  const e = els.get(id), title = N(id).title;
+  return e && e.key === title ? e.r : metrics(title).r;
+}
 
 /* =====================================================================
    Fan layout (used by Tidy): children fan out away from their parent,
@@ -1488,9 +1496,12 @@ function layoutSubtree(id, isRoot) {
 /** Every note sits at its own stored x/y; displayed positions animate toward it. */
 function syncPositions() {
   targets = new Map();
+  movingIds.clear();
   for (const n of Object.values(space.nodes)) {
     targets.set(n.id, { x: n.x, y: n.y });
-    if (!disp.has(n.id)) disp.set(n.id, { x: n.x, y: n.y });
+    const d = disp.get(n.id);
+    if (!d) disp.set(n.id, { x: n.x, y: n.y });
+    else if (d.x !== n.x || d.y !== n.y) movingIds.add(n.id);
   }
   requestFrame();
 }
@@ -1953,20 +1964,44 @@ function branchSpot(pid) {
 /* =====================================================================
    Rendering
    ===================================================================== */
-let rafPending = false;
-function requestFrame() { if (!rafPending) { rafPending = true; requestAnimationFrame(frame); } }
-function frame() {
+let rafPending = false, lastFrame = null, lastEnd = 0;
+let slowFrames = 0, fastMotion = false, motionTimer;
+function requestFrame() {
+  if (rafPending) return;
+  rafPending = true;
+  // Don't count time spent waiting for another gesture as slow rendering.
+  if (performance.now() - lastEnd > 24) lastFrame = null;
+  requestAnimationFrame(frame);
+}
+function restoreMotion() {
+  fastMotion = false;
+  slowFrames = 0;
+  svg.classList.remove('fast-motion');
+}
+function frame(now) {
   rafPending = false;
-  let moving = false;
-  for (const [id, t] of targets) {
-    const d = disp.get(id);
-    if (!d) continue;
+  slowFrames = lastFrame !== null && now - lastFrame > 32 ? slowFrames + 1 : 0;
+  lastFrame = now;
+  if (!fastMotion && slowFrames >= 3) {
+    fastMotion = true;
+    svg.classList.add('fast-motion');
+  }
+  if (fastMotion) {
+    clearTimeout(motionTimer);
+    motionTimer = setTimeout(restoreMotion, 350);
+  }
+  for (const id of movingIds) {
+    const t = targets.get(id), d = disp.get(id);
+    if (!d || !t) { movingIds.delete(id); continue; }
     const dx = t.x - d.x, dy = t.y - d.y;
-    if (reduceMotion || (Math.abs(dx) < 0.4 && Math.abs(dy) < 0.4)) { d.x = t.x; d.y = t.y; }
-    else { d.x += dx * 0.2; d.y += dy * 0.2; moving = true; }
+    if (reduceMotion || fastMotion || (Math.abs(dx) < 0.4 && Math.abs(dy) < 0.4)) {
+      d.x = t.x; d.y = t.y;
+      movingIds.delete(id);
+    } else { d.x += dx * 0.2; d.y += dy * 0.2; }
   }
   draw();
-  if (moving) requestFrame();
+  lastEnd = performance.now();
+  if (movingIds.size) requestFrame();
 }
 
 function el(tag, attrs, parent) {
@@ -2060,6 +2095,29 @@ function syncBranches() {
   }
 }
 
+function syncBubble(n, e) {
+  if (e.key !== n.title) {
+    const m = metrics(n.title);
+    e.key = n.title;
+    e.r = m.r;
+    e.text.textContent = '';
+    e.text.setAttribute('class', m.untitled ? 'untitled' : '');
+    m.lines.forEach((line, i) => {
+      const ts = el('tspan', { x: 0, y: (i - (m.lines.length - 1) / 2) * LINE_H }, e.text);
+      ts.textContent = line;
+    });
+    e.body.setAttribute('r', m.r);
+    e.halo.setAttribute('r', m.r + 7);
+    e.dot.setAttribute('cy', m.r - 9);
+    if (e.badge) e.badge.setAttribute('transform', 'translate(0,' + (m.r + 3) + ')');
+  }
+  const hasText = !!n.text.trim();
+  if (e.hasText !== hasText) {
+    e.hasText = hasText;
+    e.dot.style.display = hasText ? '' : 'none';
+  }
+}
+
 function syncDom() {
   for (const [id, e] of els) if (!N(id)) { e.g.remove(); els.delete(id); }
   const stale = new Set(edgeEls.keys());
@@ -2074,7 +2132,8 @@ function syncDom() {
       edgeEls.set(key, e);
     }
     // Give a branch and a tie between the same notes separate hit targets.
-    e.offset = opposition && (N(p).parents.includes(c) || N(c).parents.includes(p)) ? 12 : 0;
+    const offset = opposition && (N(p).parents.includes(c) || N(c).parents.includes(p)) ? 12 : 0;
+    if (e.offset !== offset) { e.offset = offset; e.segment = null; }
   }
   const main = mainRootId();
   const attached = new Set(main ? subtreeIds(main) : []);
@@ -2086,20 +2145,7 @@ function syncDom() {
             text: el('text', {}, g), dot: el('circle', { class: 'has-text', r: 2.6 }, g), key: null };
       els.set(n.id, e);
     }
-    const m = metrics(n.title);
-    if (e.key !== n.title) {
-      e.key = n.title;
-      e.text.textContent = '';
-      e.text.setAttribute('class', m.untitled ? 'untitled' : '');
-      m.lines.forEach((line, i) => {
-        const ts = el('tspan', { x: 0, y: (i - (m.lines.length - 1) / 2) * LINE_H }, e.text);
-        ts.textContent = line;
-      });
-      e.body.setAttribute('r', m.r);
-      e.halo.setAttribute('r', m.r + 7);
-      e.dot.setAttribute('cy', m.r - 9);
-    }
-    e.dot.style.display = n.text.trim() ? '' : 'none';
+    syncBubble(n, e);
     e.g.classList.toggle('root', n.id === main);
     e.g.classList.toggle('floating', !attached.has(n.id));
     e.g.classList.toggle('selected', n.id === selectedId);
@@ -2116,35 +2162,77 @@ function syncDom() {
   updateUndoButtons();
 }
 
+// Keep SVG groups in their original stacking order. Only change display when
+// crossing the viewport boundary, independently of focus, search and folds.
+function showInView(e, visible) {
+  if (e.inView === visible) return;
+  e.inView = visible;
+  e.g.style.display = visible ? '' : 'none';
+}
+
+// Test the rectangle axes first, then the segment normal. A line may cross
+// the screen even when both of its notes are outside it.
+function crossesView(x1, y1, x2, y2, box) {
+  const { left, right, top, bottom } = box;
+  if ((x1 < left && x2 < left) || (x1 > right && x2 > right) ||
+      (y1 < top && y2 < top) || (y1 > bottom && y2 > bottom)) return false;
+  const dx = x2 - x1, dy = y2 - y1;
+  return Math.abs(dx * (box.cy - y1) - dy * (box.cx - x1)) <=
+    Math.abs(dx) * box.ry + Math.abs(dy) * box.rx;
+}
+
+function drawEdge(e, a, b, box) {
+  if (a.changed || b.changed) e.segment = null;
+  if (e.segment) {
+    const { x1, y1, x2, y2 } = e.segment;
+    showInView(e, crossesView(x1, y1, x2, y2, box));
+    return;
+  }
+  // The viewport margin covers the 12-unit offset of a parallel opposition.
+  if (!crossesView(a.x, a.y, b.x, b.y, box)) return showInView(e, false);
+  const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
+  const h = e.offset, ox = -dy / len * h, oy = dx / len * h;
+  const ra = Math.sqrt(a.r ** 2 - h ** 2), rb = Math.sqrt(b.r ** 2 - h ** 2);
+  if (len <= ra + rb) return showInView(e, false);
+  const x1 = a.x + ox + dx / len * ra, y1 = a.y + oy + dy / len * ra;
+  const x2 = b.x + ox - dx / len * rb, y2 = b.y + oy - dy / len * rb;
+  if (!crossesView(x1, y1, x2, y2, box)) return showInView(e, false);
+  e.segment = { x1, y1, x2, y2 };
+  for (const line of [e.vis, e.hit]) {
+    line.setAttribute('x1', x1); line.setAttribute('y1', y1);
+    line.setAttribute('x2', x2); line.setAttribute('y2', y2);
+  }
+  showInView(e, true);
+}
+
+let drawnView = {};
 function draw() {
-  world.setAttribute('transform', `translate(${view.x},${view.y}) scale(${view.k})`);
-  let g = 24 * view.k;
-  while (g < 14) g *= 4;
-  svg.style.backgroundSize = `${g}px ${g}px`;
-  svg.style.backgroundPosition = `${view.x}px ${view.y}px`;
-  $('#zoomLabel').textContent = Math.round(view.k * 100) + '%';
+  const { x, y, k } = view;
+  if (drawnView.k !== k) {
+    let g = 24 * k;
+    while (g < 14) g *= 4;
+    svg.style.backgroundSize = `${g}px ${g}px`;
+    $('#zoomLabel').textContent = Math.round(k * 100) + '%';
+  }
+  if (drawnView.x !== x || drawnView.y !== y || drawnView.k !== k) {
+    world.setAttribute('transform', `translate(${x},${y}) scale(${k})`);
+    svg.style.backgroundPosition = `${x}px ${y}px`;
+    drawnView = { x, y, k };
+  }
+  // Pad for halos, branch badges, shadows and the transparent line hit area.
+  const pad = 20, cx = (innerWidth / 2 - x) / k, cy = (innerHeight / 2 - y) / k;
+  const rx = innerWidth / (2 * k) + pad, ry = innerHeight / (2 * k) + pad;
+  const box = { cx, cy, rx, ry, left: cx - rx, right: cx + rx, top: cy - ry, bottom: cy + ry };
   for (const [id, e] of els) {
     const d = disp.get(id);
-    if (d) e.g.setAttribute('transform', `translate(${d.x},${d.y})`);
+    if (!d) continue;
+    e.changed = e.x !== d.x || e.y !== d.y || e.lastRadius !== e.r;
+    e.x = d.x; e.y = d.y; e.lastRadius = e.r;
+    const visible = Math.abs(e.x - cx) <= rx + e.r && Math.abs(e.y - cy) <= ry + e.r;
+    if (visible && (e.changed || !e.inView)) e.g.setAttribute('transform', `translate(${e.x},${e.y})`);
+    showInView(e, visible);
   }
-  for (const e of edgeEls.values()) {
-    if (!N(e.p) || !N(e.c)) continue;
-    const a = disp.get(e.p), b = disp.get(e.c);
-    if (!a || !b) continue;
-    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
-    // Clip an offset line at the two circles, just like the centre line.
-    const h = e.offset, ox = -dy / len * h, oy = dx / len * h;
-    const ra = Math.sqrt(radius(e.p) ** 2 - h ** 2), rb = Math.sqrt(radius(e.c) ** 2 - h ** 2);
-    const vis = len > ra + rb;
-    const x1 = a.x + ox + dx / len * ra, y1 = a.y + oy + dy / len * ra;
-    const x2 = b.x + ox - dx / len * rb, y2 = b.y + oy - dy / len * rb;
-    e.segment = vis ? { x1, y1, x2, y2 } : null;
-    for (const line of [e.vis, e.hit]) {
-      line.setAttribute('x1', x1); line.setAttribute('y1', y1);
-      line.setAttribute('x2', x2); line.setAttribute('y2', y2);
-    }
-    e.g.style.display = vis ? '' : 'none';
-  }
+  for (const e of edgeEls.values()) drawEdge(e, els.get(e.p), els.get(e.c), box);
 }
 
 /* =====================================================================
@@ -2221,13 +2309,21 @@ function updateUndoButtons() {
   $('#redoBtn').disabled = readOnly() || !redoStack.length;
 }
 
-function commit() {
-  for (const n of Object.values(space.nodes)) if (n.collapsed && !n.children.length) delete n.collapsed;
+function commit(editedNote = null) {
   space.updated = Date.now();
-  syncDom();
-  syncPositions();
-  refreshPanel();
-  updatePickBar();   // undo can remove selected notes
+  if (editedNote) {
+    // Typing changes a single bubble. A new radius also changes its line ends.
+    const e = els.get(editedNote.id), oldRadius = e.r;
+    syncBubble(editedNote, e);
+    if (oldRadius !== e.r) requestFrame();
+    updateUndoButtons();
+  } else {
+    for (const n of Object.values(space.nodes)) if (n.collapsed && !n.children.length) delete n.collapsed;
+    syncDom();
+    syncPositions();
+    refreshPanel();
+    updatePickBar();   // undo can remove selected notes
+  }
   save(true);
 }
 
@@ -2683,7 +2779,7 @@ titleEl.addEventListener('input', () => {
   beginFieldEdit(titleEl);
   n.title = titleEl.value.replace(/\n/g, ' ');
   autosize(titleEl);
-  commit();
+  commit(n);
 });
 titleEl.addEventListener('change', () => {   // a finished title can change the bubble's size
   if (autoTidyOn() && N(selectedId)) { autoTidy(); commit(); }
@@ -2695,12 +2791,8 @@ textEl.addEventListener('input', () => {
   if (readOnly()) return;
   const n = N(selectedId); if (!n) return;
   beginFieldEdit(textEl);
-  const hadText = !!n.text.trim();
   n.text = textEl.value;
-  space.updated = Date.now();
-  if (hadText !== !!n.text.trim()) syncDom();
-  else updateUndoButtons();
-  save(true);
+  commit(n);
 });
 $('#panelClose').onclick = () => closePanel();
 $('#pickDuplicate').onclick = () => duplicateNotes([...picked]);
@@ -2787,7 +2879,7 @@ function zoomAt(sx, sy, factor) {
   view.k = k;
   view.x = sx - w.x * k;
   view.y = sy - w.y * k;
-  draw(); save();
+  requestFrame(); save();
 }
 function fit() {
   const ids = focusedIds ? [...focusedIds] : [...targets.keys()].filter(id => !foldHidden.has(id));
@@ -2810,12 +2902,12 @@ function fit() {
 }
 function nodeAt(wx, wy) {
   let best = null, bestD = Infinity;
-  for (const id of Object.keys(space.nodes)) {
-    if (foldHidden.has(id) || hiddenByFocus(id)) continue;
+  for (const [id, e] of els) {
+    if (!e.inView || foldHidden.has(id) || hiddenByFocus(id)) continue;
     const d = disp.get(id);
     if (!d) continue;
     const dist = Math.hypot(d.x - wx, d.y - wy);
-    if (dist < radius(id) && dist < bestD) { best = id; bestD = dist; }
+    if (dist < e.r && dist < bestD) { best = id; bestD = dist; }
   }
   return best;
 }
@@ -2940,10 +3032,10 @@ svg.addEventListener('pointermove', e => {
       if (t) { t.x = n.x; t.y = n.y; }
       if (d) { d.x = n.x; d.y = n.y; }
     }
-    draw();
+    requestFrame();
   } else {
     view.x += dx; view.y += dy;
-    draw();
+    requestFrame();
   }
 });
 
@@ -3027,7 +3119,7 @@ function traceCut(g, e) {
   if (next.x === g.last.x && next.y === g.last.y) return;
   g.trail.points.appendItem(Object.assign(svg.createSVGPoint(), next));
   for (const edge of edgeEls.values()) {
-    if (edge.g.classList.contains('fold-away') || hiddenByFocus(edge.p) || hiddenByFocus(edge.c)) continue;
+    if (!edge.inView || edge.g.classList.contains('fold-away') || hiddenByFocus(edge.p) || hiddenByFocus(edge.c)) continue;
     if (!edge.segment || g.cuts.has(edge) || !crossesLine(g.last, next, edge.segment)) continue;
     g.cuts.add(edge);
     edge.g.classList.add('cutting');
@@ -3059,7 +3151,7 @@ svg.addEventListener('wheel', e => {
   zoomAt(e.clientX, e.clientY, Math.exp(-delta * (e.ctrlKey ? 0.01 : 0.0015)));
 }, { passive: false });
 
-addEventListener('resize', draw);
+addEventListener('resize', requestFrame);
 
 /* =====================================================================
    Menus
