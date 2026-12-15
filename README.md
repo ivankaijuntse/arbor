@@ -18,6 +18,12 @@ It runs entirely in your browser. There's no account or sign-up, and nothing is 
    second parent.
 4. Press **Tidy** to arrange a note's branches and opposing notes. Notes otherwise stay where you put them.
 
+Tidy places linked groups first, then spreads the remaining branches into the
+available gaps. In crowded areas it turns or extends a branch as a unit to keep
+its bubbles clear of nearby notes. The selected note stays put. **Auto tidy**
+balances the whole space, keeping each tree's root in place. If two roots already
+overlap, drag one apart. Straight connecting lines can still cross.
+
 ### Show opposition
 
 Hold **Ctrl** and **right-drag** one bubble onto another to draw a dashed red opposition tie.
@@ -191,7 +197,7 @@ npm --prefix tests test
 
 The first command installs Playwright Core for testing only. The suite starts
 a temporary local server and uses isolated browser storage with disposable
-notes. It checks editing, saving, recovery, tab handoff, sharing, version
+notes. It checks editing, layout, saving, recovery, tab handoff, sharing, version
 history and Recently Deleted. Running Arbor itself still needs only a browser.
 
 ## Files

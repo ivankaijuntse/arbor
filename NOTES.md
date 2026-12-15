@@ -9,6 +9,16 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Rebalanced Tidy and Auto tidy in `index.html` and documented
+  the behavior in README. Added Chrome coverage in `tests/arbor.test.cjs` for
+  spacing around a triangle, a shared branch between roots and a fixed obstacle.
+  Tested 6,000 generated 20-note layouts with one root or two separated roots.
+  None showed bubble overlap or movement above 0.00001 units on a second pass.
+  All eleven Chrome checks passed locally. Also verified repeated manual and
+  Auto tidy, undo/redo, reload and re-sharing on a previously oscillating layout.
+  Checked opposition, mixed shapes, five-note stars and cutting ties in Chrome.
+  Mobile coverage used an emulated viewport.
+
 - **2026-12-15** — Added advisory Chrome tests under `tests/` and a pull request
   workflow in `.github/workflows/regression.yml`. Updated README and AGENTS with
   local commands and guidance. No change to `index.html` or merge requirements.
@@ -119,8 +129,9 @@ purpose (the owner asked for no arrows or curves).
 
 **Layout**
 - Notes stay where you put them. Layout is **optional**.
-- **Tidy** (panel button, right-click, or the T key) fans a note's branches out evenly by
-  angle, and recursively does the same for their branches.
+- **Tidy** (panel button, right-click, or the T key) keeps the selected note fixed.
+  It places linked groups first and distributes ordinary branches in the open
+  angles. A crowded branch can turn or extend as a unit to clear nearby bubbles.
 - Tidy and Auto tidy treat opposition like a branch for spacing and shapes. A pair with
   both lines counts once. Adding or removing opposition triggers Auto tidy when enabled.
   Manual Tidy can start from a note with only opposition ties.
@@ -245,7 +256,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | Multiple tabs | `enterSpace`, `requestEditor`, `setWatching`, `tabMessage`, `leaveSpace` |
 | State | `store`, `space`, `view {x,y,k}`, `selectedId`, `preview`, undo stacks |
 | Graph helpers / Bubble measuring | parents/children helpers, bubble radius from the title |
-| Tidy | `runTidy`, `layoutGraph`, `layoutSubtree`, `fanChildren`, `placeBetweenParents`, `placeGroup` (shapes) |
+| Tidy | `runTidy`, `layoutGraph`, `tidyPositions`, `arrangeGroups`, `placeGroup`, `branchSlots`, `fitBranch` |
 | Auto tidy | `autoTidyOn`, `autoTidy`, `tidy(id)` |
 | Rendering | `syncDom` (creates/updates SVG), `draw` (positions, animation) |
 | Mutations | `checkpoint`/`restore`/`commit` (undo), link/unlink/detach/delete |
@@ -278,10 +289,17 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
   It visits the chosen note's neighbourhood first, always ranking parents before children.
   Opposition pairs point from earlier to later only during layout, so cycles are safe.
   Only positions are copied back. Use `N(id)` for the real graph.
-- When several shared groups are ready, `tidyPositions` breaks ties by the order of
+- When several shared groups are ready, `arrangeGroups` breaks ties by the order of
   `space.nodes`. Two groups can compete for the same hub and swap sides on every
   Tidy if their current angles decide which goes first. Ordinary siblings still use
   their angles so dragging a branch can change its place in the fan.
+- Auto tidy visits all roots together so shared descendants are placed once.
+  `groupPaths` collects shared notes and their ancestors. Measure independent
+  branches with `layoutSubtree` before moving the groups. Defer them via
+  `fanSkip` until `settlePaths` clears conflicts between groups. `branchSlots`
+  divides the remaining angles, then `fitBranch` tries small turns and checks
+  the whole branch against fixed and previously placed bubbles. `branchDistance`
+  finds the first free distance along each ray. Sort copies of child lists only.
 - Old data with a single `parent` is converted by `normalizeSpace`. **Keep old saved data,
   links and files opening.**
 - File format: `{ format: 'arbor-space', version: 4, space }` with
@@ -337,11 +355,9 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
 
 ## Known limits / possible next steps
 
-- When a note in a shaped group is pulled into the shape, its old parent's other branches
-  aren't re-spread, so a gap may be left.
+- Fixed roots can still overlap one another. Move them apart manually. Tidy checks
+  bubble clearance, and connecting lines can still cross.
 - A shared note moves whenever either parent is dragged.
-- Tidy keeps a shared note clear of other notes, but its own branches may overlap them in
-  crowded areas.
 - The floating panel can't be resized (386 × up to 600 px).
 - The top bar is slightly too wide on very narrow phones.
 
