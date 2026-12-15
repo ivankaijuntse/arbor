@@ -9,6 +9,11 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Added per-space version history in `index.html` and documented
+  it in the README. Simulated nine days of edits in Chrome, including changes at
+  14 and 15 minutes. Verified the two retention limits, phone-width layout,
+  preview, restore into a distinct space and persistence after reloading.
+
 - **2026-12-15** — Added a persistent save-failure banner in `index.html` and
   documented Retry, emergency downloads and browser prompts in the README.
   Simulated full storage in isolated Chrome. Verified pending text in the backup,
@@ -136,6 +141,14 @@ purpose (the owner asked for no arrows or curves).
   that copy. Older shares use the local default and start with Auto tidy off.
 
 **Backup** (spaces menu)
+- **Version history** keeps the state before the first qualifying edit on each
+  of seven local days, plus the ten latest states spaced at least 15 minutes
+  apart. Only changed spaces with previous note content qualify. The two lists
+  may share a checkpoint. Camera moves and idle time do not advance them.
+  `recordVersion` trims both lists in one IndexedDB transaction under
+  `history:<spaceId>` after the main save succeeds. History remains outside the
+  store and all exported snapshots. Space deletion clears that ID's history.
+  `openHistory` uses the existing read-only preview and creates a new ID on restore.
 - **Recovery** is separate from folder backups. `decodeStore` checks the local
   store before `persistStore` writes it. `rememberStore` updates a single
   `lastGood` entry in IndexedDB (`arbor` / `kv`). Never save the empty placeholder
@@ -213,6 +226,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | Canvas gestures | pointer handling: click, drag, right-drag linking, pan, box select |
 | Automatic backup | `chooseBackupFolder`, `runBackup`, `downloadAllSpaces`, `restoreBackup`, `initBackup` |
 | Recovery | `decodeStore`, `rememberStore`, `localCopy`, `showRecovery`, `replaceDamaged` |
+| Version history | `recordVersion`, `openHistory`, `historyDialog`, `historyPreview` |
 | Menus / Spaces / Sharing / Example / Keyboard / Theme / Boot | as named |
 
 **Data shapes**

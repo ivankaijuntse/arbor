@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-KtTgvU8Jqv/JExxkzxTdoxLcNn+lPii+nC3WDX6RktU='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-IGyh9z1P+qXJLYyy68TBBqqD7oLPcxGW9H1Qf6k18P0='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -276,6 +276,7 @@
     body.previewing #toast { top: 116px; }
   }
   #previewBar b { font-family: var(--serif); font-size: 15px; font-weight: 600; }
+  #previewBar > span { min-width: 0; overflow-wrap: anywhere; }
   #previewBar .muted { color: var(--ink-soft); }
   body.previewing .edit-only, body.watching .edit-only { display: none !important; }
   #shareBackdrop { position: fixed; inset: 0; z-index: 25; background: var(--backdrop); display: none; place-items: center; padding: 16px; }
@@ -291,6 +292,17 @@
   #recovery button { display: block; width: 100%; padding: 10px; margin-top: 8px; }
   #recovery button[hidden] { display: none; }
   #recoveryError { color: var(--danger); }
+  #historyDialog { width: min(470px, calc(100% - 24px)); padding: 20px; color: var(--ink); background: var(--paper); }
+  #historyDialog::backdrop { background: var(--backdrop); }
+  #historyDialog h2 { font: 400 24px var(--serif); margin: 0 0 4px; }
+  #historyDialog p { margin: 6px 0 14px; color: var(--ink-soft); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+  #historyClose { float: right; }
+  #historyDialog [aria-pressed="true"] { color: var(--paper); background: var(--ink); }
+  #historyList { max-height: 48vh; overflow: auto; margin-top: 12px; }
+  #historyList button { display: flex; justify-content: space-between; width: 100%; border-top: 1px solid var(--rule); border-radius: 0; padding: 12px 4px; }
+  #historyList span { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  #historyList small { display: block; font-size: 12px; color: var(--ink-soft); margin-top: 4px; }
+  #historyList b { color: var(--accent); font-weight: 500; }
   .link-row { display: flex; gap: 8px; }
   #shareLink { flex: 1; min-width: 0; font: 13px ui-monospace, Consolas, monospace; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 8px; background: var(--field); color: var(--ink); }
   #shareLink:focus { outline: none; border-color: var(--accent); }
@@ -473,6 +485,15 @@
   </div>
 </div>
 
+<dialog class="card" id="historyDialog" aria-labelledby="historyTitle">
+  <button class="btn icon" id="historyClose" aria-label="Close version history" autofocus>×</button>
+  <h2 id="historyTitle">Version history</h2>
+  <p id="historySpace"></p>
+  <button class="btn" id="historyRecent" aria-pressed="true">15 minutes</button>
+  <button class="btn" id="historyDaily" aria-pressed="false">Daily</button>
+  <div id="historyList" aria-live="polite"></div>
+  <p>Preview a version, then restore it as a separate space. Your current space stays intact.</p>
+</dialog>
 <dialog class="card" id="recovery" aria-labelledby="recoveryTitle">
   <h2 id="recoveryTitle">Recover your spaces</h2>
   <p id="recoveryReason">Arbor couldn’t read your saved spaces. Editing and backups are paused. Your original data is unchanged.</p>
@@ -526,9 +547,9 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID()
 
 // Shared snapshots carry the visible theme, even when it follows the system.
 // Only previews hold settings directly. Saved copies use their own local IDs.
-function shareSettings(s) {
-  const theme = s.settings?.theme || store.spaceThemes[s.id] || store.theme || (systemDark.matches ? 'dark' : 'light');
-  const autoTidy = s.settings?.autoTidy ?? !!store.autoTidy[s.id];
+function shareSettings(s, owner = store) {
+  const theme = s.settings?.theme || owner.spaceThemes[s.id] || owner.theme || (systemDark.matches ? 'dark' : 'light');
+  const autoTidy = s.settings?.autoTidy ?? !!owner.autoTidy[s.id];
   return { theme, autoTidy };
 }
 function withSettings(s, settings) {
@@ -972,6 +993,7 @@ function syncStore() {
     const before = JSON.parse(baseline);
     const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
     let dirty = false;
+    const previousSpaces = new Map();
     function merge(old, local, latest, key, owned = false) {
       if (!changed(owned ? latest[key] : old[key], local[key])) return;
       if (Object.hasOwn(local, key)) latest[key] = local[key];
@@ -983,6 +1005,12 @@ function syncStore() {
         // Only the editor can change this record. If a concurrent save of
         // another space observed an older storage snapshot, keep our edit.
         const owned = !readOnly() && session?.release && id === space.id && remote.spaces[id];
+        if (field === 'spaces' && (owned || changed(before.spaces[id], store.spaces[id]))) {
+          const previous = remote.spaces[id];
+          if (previous && changed(previous, store.spaces[id])) {
+            previousSpaces.set(id, { ...previous, settings: shareSettings(previous, remote) });
+          }
+        }
         merge(before[field], store[field], remote[field], id, owned);
       }
     }
@@ -991,7 +1019,12 @@ function syncStore() {
     }
     remote.order = [...new Set([...remote.order, ...store.order])].filter(id => remote.spaces[id]);
     if (!remote.spaces[remote.currentId]) remote.currentId = remote.order[0];
-    if (dirty) persistStore(JSON.stringify(remote));
+    if (dirty) {
+      persistStore(JSON.stringify(remote));
+      for (const [id, prior] of previousSpaces) {
+        recordVersion(prior, remote.spaces[id]).catch(historyUnavailable);
+      }
+    }
 
     // Follow content, never another tab's navigation or camera.
     const removed = !remote.spaces[store.currentId];
@@ -2690,6 +2723,7 @@ $('#spacesBtn').onclick = e => {
       nameEl.focus(); nameEl.select();
     } },
     { text: 'Open a file…', run: () => { fileInput.value = ''; fileInput.click(); } },
+    ...(preview ? [] : [{ text: 'Version history…', run: openHistory }]),
     '-',
     ...backupMenuItems(),
     ...(readOnly() ? [] : [{ text: 'Delete this space…', danger: true, run: deleteSpace }]),
@@ -2710,7 +2744,7 @@ function switchSpace(id) {
 function deleteSpace() {
   if (!editable()) return;
   const c = Object.keys(space.nodes).length;
-  if (c && !confirm(`Delete “${space.name}” and its ${c} note${c === 1 ? '' : 's'}? This cannot be undone.`)) return;
+  if (!confirm(`Delete “${space.name}”, its ${c} note${c === 1 ? '' : 's'} and version history? This cannot be undone.`)) return;
   pendingEdits();
   const id = space.id;
   closePanel(true);
@@ -2800,11 +2834,14 @@ function closeShare() {
 $('#shareClose').onclick = closeShare;
 shareBackdrop.addEventListener('pointerdown', e => { if (e.target === shareBackdrop) closeShare(); });
 
+let historyPreview = false;
 function setPreviewMode(on, kind = 'space') {
   preview = on;
+  historyPreview = on && kind === 'history';
+  $('#saveCopyBtn').textContent = historyPreview ? 'Restore copy' : 'Save a copy';
   document.body.classList.toggle('previewing', on);
   nameEl.readOnly = on;
-  $('#previewKind').textContent = kind === 'file' ? 'Opened file:' : 'Shared space:';
+  $('#previewKind').textContent = historyPreview ? 'Earlier version:' : kind === 'file' ? 'Opened file:' : 'Shared space:';
   $('#previewName').textContent = on ? (space.name || 'Untitled space') : '';
 }
 function clearShareHash() {
@@ -2855,7 +2892,7 @@ addEventListener('dragleave', e => { if (!draggingFiles(e)) return; if (--dragDe
 addEventListener('drop', e => {
   if (!draggingFiles(e)) return;
   e.preventDefault();
-  if (recovery) return;
+  if (recovery || historyDialog.open) return;
   dragDepth = 0;
   document.body.classList.remove('file-over');
   const file = e.dataTransfer.files[0];
@@ -2867,7 +2904,8 @@ $('#saveCopyBtn').onclick = () => {
   const copy = normalizeSpace(JSON.parse(JSON.stringify(space)));
   copy.id = uid();
   copy.created = copy.updated = Date.now();
-  if (Object.values(store.spaces).some(s => s.name === copy.name)) copy.name += ' (shared copy)';
+  if (historyPreview) copy.name += ' (restored)';
+  else if (Object.values(store.spaces).some(s => s.name === copy.name)) copy.name += ' (shared copy)';
   store.spaces[copy.id] = copy;
   importSettings(copy.id, space.settings);
   store.order.push(copy.id);
@@ -2927,7 +2965,7 @@ $('#loadExample').onclick = () => {
    Keyboard, help, toast
    ===================================================================== */
 document.addEventListener('keydown', e => {
-  if (recovery) return;
+  if (recovery || $('#historyDialog').open) return;
   if (gesture?.mode === 'cut') {
     if (e.key === 'Escape') cancelCut();
     return;
@@ -3008,13 +3046,111 @@ function arborDb(mode, fn) {
     open.onsuccess = () => {
       const tx = open.result.transaction('kv', mode), req = fn(tx.objectStore('kv'));
       tx.oncomplete = () => { open.result.close(); resolve(req && req.result); };
-      tx.onerror = () => { open.result.close(); reject(tx.error); };
+      tx.onabort = tx.onerror = () => { open.result.close(); reject(tx.error); };
     };
   });
 }
 const dbGet = k => arborDb('readonly', st => st.get(k));
 const dbSet = (k, v) => arborDb('readwrite', st => st.put(v, k));
 const dbDelete = k => arborDb('readwrite', st => st.delete(k));
+
+/* ---------- Version history ----------
+   Record the previous content on the first edit of a local day and after
+   15 minutes of elapsed time. No idle timers or copies of unchanged spaces. */
+const historyKey = id => 'history:' + id;
+const intervalMs = 15 * 60 * 1000;
+const historyHint = new Map();
+let historyWarning = false;
+function historyUnavailable() {
+  if (!historyWarning) toast('Could not update version history. Download a backup to keep a separate copy.');
+  historyWarning = true;
+}
+async function recordVersion(prior, next) {
+  const key = historyKey(prior.id);
+  if (!next) {
+    historyHint.delete(key);
+    return dbDelete(key);
+  }
+  const now = Date.now(), day = new Date(now).toDateString();
+  const hint = historyHint.get(key);
+  if (hint?.day === day && now >= hint.last && now - hint.last < intervalMs) return;
+  if (!Object.values(prior.nodes).some(n => n.title.trim() || n.text.trim())) return;
+  // A metadata-only commit or a change of camera is not a new version.
+  const content = s => JSON.stringify([s.name, s.rootId, s.nodes, s.oppositions]);
+  if (content(prior) === content(next)) return;
+  let saved;
+  await arborDb('readwrite', db => {
+    const read = db.get(key);
+    read.onsuccess = () => {
+      const history = read.result || { recent: [], daily: [] };
+      const recent = history.recent[0];
+      const dailyDue = history.daily[0]?.day !== day;
+      const recentDue = !recent || now < recent.time || now - recent.time >= intervalMs;
+      if (dailyDue || recentDue) {
+        const version = { time: now, day, space: prior };
+        if (dailyDue) history.daily = [version, ...history.daily].slice(0, 7);
+        if (recentDue) history.recent = [version, ...history.recent].slice(0, 10);
+        db.put(history, key);
+      }
+      saved = { day, last: history.recent[0].time };
+    };
+  });
+  historyHint.set(key, saved);
+}
+const historyDialog = $('#historyDialog');
+const historyList = $('#historyList');
+$('#historyClose').onclick = () => historyDialog.close();
+historyDialog.addEventListener('close', () => {
+  historyList.replaceChildren();
+  $('#historyRecent').onclick = $('#historyDaily').onclick = null;
+});
+async function openHistory() {
+  const id = space.id;
+  $('#historySpace').textContent = space.name + ' · Saved in this browser';
+  historyList.textContent = 'Loading versions…';
+  historyDialog.showModal();
+  try {
+    await saveNow();
+    const history = await dbGet(historyKey(id));
+    if (!historyDialog.open || id !== space.id) return;
+    function show(group) {
+      const daily = group === 'daily';
+      $('#historyRecent').setAttribute('aria-pressed', String(!daily));
+      $('#historyDaily').setAttribute('aria-pressed', String(daily));
+      historyList.replaceChildren();
+      historyList.scrollTop = 0;
+      const list = history?.[group] || [];
+      if (!list.length) {
+        const p = document.createElement('p');
+        p.textContent = 'No earlier versions yet. Arbor saves versions as you edit this space.';
+        historyList.append(p);
+      }
+      for (const v of list) {
+        const row = document.createElement('button'), label = document.createElement('span');
+        const detail = document.createElement('small'), action = document.createElement('b');
+        row.className = 'btn';
+        label.textContent = new Date(v.time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+        const n = Object.keys(v.space.nodes).length;
+        detail.textContent = v.space.name + ' · ' + n + (n === 1 ? ' note' : ' notes');
+        action.textContent = 'Preview';
+        label.append(detail);
+        row.append(label, action);
+        row.onclick = () => {
+          const snapshot = withSettings(normalizeSpace(v.space), v.space.settings);
+          snapshot.id = uid();
+          historyDialog.close();
+          showShared(snapshot, 'history');
+        };
+        historyList.append(row);
+      }
+    }
+    $('#historyRecent').onclick = () => show('recent');
+    $('#historyDaily').onclick = () => show('daily');
+    show('recent');
+  } catch (e) {
+    historyList.textContent = 'Version history is unavailable in this browser.';
+  }
+}
 
 /* ---------- Local recovery ----------
    Keep a single readable snapshot outside localStorage. Do not touch the
@@ -3039,6 +3175,7 @@ async function localCopy() {
   return copy;
 }
 async function showRecovery() {
+  historyDialog.close();
   clearTimeout(saveTimer);
   clearTimeout(backupTimer);
   backupState = 'off';
