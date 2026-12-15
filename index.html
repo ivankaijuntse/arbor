@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-mHDuqvyhinVhHZY1YysfvMFIMfuRD8fs7JwTFKOduDc='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-KtTgvU8Jqv/JExxkzxTdoxLcNn+lPii+nC3WDX6RktU='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -234,6 +234,18 @@
   }
   #savedPill.show { opacity: 1; transform: translate(-50%, 0); }
   #savedPill b { color: var(--accent); font-weight: 600; margin-right: 4px; }
+  #saveWarning:not([hidden]) {
+    position: fixed; top: 68px; left: 14px; z-index: 22; max-width: calc(100% - 28px);
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 10px;
+    font-size: 13px; border-color: var(--danger);
+  }
+  #saveWarning strong { color: var(--danger); margin-right: 4px; }
+  #retryError { width: 100%; color: var(--ink-soft); }
+  #saveWarning button { border-color: var(--rule); }
+  body.watching #saveWarning, body.previewing #saveWarning { top: 128px; }
+  @media (max-width: 480px) {
+    #saveWarning strong { width: 100%; }
+  }
   #toast button { margin-left: 12px; border: 1px solid var(--rule); background: var(--bubble); color: var(--ink); font: inherit; padding: 3px 10px; border-radius: 6px; cursor: pointer; }
 
   /* ---------- Sharing ---------- */
@@ -479,6 +491,12 @@
 <div id="menu" class="card" role="menu"></div>
 <div id="toast" class="card" role="status"></div>
 <div id="savedPill" class="card" aria-hidden="true"></div>
+<div id="saveWarning" class="card" hidden>
+  <strong role="alert">Changes not saved</strong>
+  <button class="btn" id="retrySave">Retry</button>
+  <button class="btn solid" id="saveBackup">Download backup</button>
+  <span id="retryError" role="status" hidden>Still unable to save. Download a backup before leaving.</span>
+</div>
 
 <script>
 (() => {
@@ -891,8 +909,27 @@ function loadStore() {
   }
 }
 let saveTimer = null;
-function save() {
+function warnBeforeLeaving(e) {
+  e.preventDefault();
+  e.returnValue = true;
+}
+function pendingEdits() {
+  addEventListener('beforeunload', warnBeforeLeaving);
+}
+function saveFailed() {
+  pendingEdits();
+  $('#saveWarning').hidden = false;
+  return false;
+}
+function savedLocally() {
+  removeEventListener('beforeunload', warnBeforeLeaving);
+  $('#saveWarning').hidden = true;
+  $('#retryError').hidden = true;
+  return true;
+}
+function save(edited = false) {
   if (readOnly()) return;
+  if (edited) pendingEdits();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 250);
   scheduleBackup();
@@ -906,7 +943,7 @@ function saveNow() {
     // Let the browser publish this task's localStorage changes before the next writer.
     await new Promise(resolve => setTimeout(resolve, 0));
     return ok;
-  }) : Promise.resolve(syncStore());
+  }).catch(saveFailed) : Promise.resolve(syncStore());
 }
 
 // Serialize read/merge/write across editors of different spaces. Only apply
@@ -919,6 +956,7 @@ function syncStore() {
     if (text === null && hasSaved) throw new Error('Missing browser save');
     if (text !== null) remote = decodeStore(text);
   } catch (e) {
+    if (text === undefined) return saveFailed();
     recovery = { text };
     showRecovery();
     return false;
@@ -928,7 +966,7 @@ function syncStore() {
       const initial = JSON.stringify(store);
       persistStore(initial);
       baseline = initial;
-      return true;
+      return savedLocally();
     }
     hasSaved = true;
     const before = JSON.parse(baseline);
@@ -989,11 +1027,9 @@ function syncStore() {
       applyTheme();
       updateAutoTidySwitch();
     }
-    return true;
+    return savedLocally();
   } catch (e) {
-    if (!saveNow.warned) toast('Could not save — browser storage is full, unreadable or blocked here.');
-    saveNow.warned = true;
-    return false;
+    return saveFailed();
   }
 }
 
@@ -1703,7 +1739,7 @@ function commit() {
   syncPositions();
   refreshPanel();
   updatePickBar();   // undo can remove selected notes
-  save();
+  save(true);
 }
 
 function editable() {
@@ -2083,7 +2119,7 @@ textEl.addEventListener('input', () => {
   n.text = textEl.value;
   space.updated = Date.now();
   if (hadText !== !!n.text.trim()) syncDom();
-  save();
+  save(true);
 });
 $('#panelClose').onclick = () => closePanel();
 $('#pickDuplicate').onclick = () => duplicateNotes([...picked]);
@@ -2632,7 +2668,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && watching) requestEditor(false);
 });
 
-nameEl.addEventListener('input', () => { if (readOnly()) return; space.name = nameEl.value; space.updated = Date.now(); document.title = (space.name || 'Untitled') + ' — Arbor'; save(); });
+nameEl.addEventListener('input', () => { if (readOnly()) return; space.name = nameEl.value; space.updated = Date.now(); document.title = (space.name || 'Untitled') + ' — Arbor'; save(true); });
 nameEl.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') nameEl.blur(); });
 nameEl.addEventListener('blur', () => { if (!readOnly() && !nameEl.value.trim()) { space.name = 'Untitled space'; nameEl.value = space.name; save(); } });
 
@@ -2647,6 +2683,7 @@ $('#spacesBtn').onclick = e => {
     }),
     '-',
     { text: '＋ New space', run: () => {
+      pendingEdits();
       const s = newSpace('New inquiry');
       store.spaces[s.id] = s; store.order.push(s.id);
       switchSpace(s.id);
@@ -2674,6 +2711,7 @@ function deleteSpace() {
   if (!editable()) return;
   const c = Object.keys(space.nodes).length;
   if (c && !confirm(`Delete “${space.name}” and its ${c} note${c === 1 ? '' : 's'}? This cannot be undone.`)) return;
+  pendingEdits();
   const id = space.id;
   closePanel(true);
   delete store.spaces[id];
@@ -2825,6 +2863,7 @@ addEventListener('drop', e => {
 });
 
 $('#saveCopyBtn').onclick = () => {
+  pendingEdits();
   const copy = normalizeSpace(JSON.parse(JSON.stringify(space)));
   copy.id = uid();
   copy.created = copy.updated = Date.now();
@@ -2840,7 +2879,7 @@ $('#saveCopyBtn').onclick = () => {
   space = copy;
   loadSpaceView();
   scheduleBackup();
-  toast(`Saved “${copy.name}” to your spaces. It's yours to edit now.`);
+  saveNow().then(ok => { if (ok) toast(`Saved “${copy.name}” to your spaces. It's yours to edit now.`); });
 };
 $('#closePreviewBtn').onclick = () => {
   closePanel(true);
@@ -2928,6 +2967,7 @@ function setHelp(hidden) {
 }
 $('#autoTidyBtn').onclick = () => {
   if (!editable()) return;
+  pendingEdits();
   if (store.autoTidy[space.id]) {
     delete store.autoTidy[space.id];
     toast('Auto tidy is off. Notes stay where you put them.');
@@ -3038,6 +3078,7 @@ async function replaceDamaged(text, action) {
   };
   if (navigator.locks) await navigator.locks.request(STORE_KEY, replace);
   else replace();
+  savedLocally();
   location.reload();
 }
 function recoveryError(e) {
@@ -3175,8 +3216,8 @@ function stopBackup() {
   dbDelete('backupDir').catch(() => {});
   toast(`Automatic backup is off. The files already in “${folder}” stay there.`);
 }
-function downloadAllSpaces() {
-  saveNow();
+// Export directly from memory, including edits the browser could not save.
+function downloadBackupFile() {
   const obj = { format: BACKUP_FORMAT, version: 3, created: Date.now(), spaces: store.order.map(id => SpaceCodec.encode(store.spaces[id]).space) };
   const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' }));
   const a = document.createElement('a');
@@ -3186,6 +3227,18 @@ function downloadAllSpaces() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+$('#saveBackup').onclick = downloadBackupFile;
+$('#retrySave').onclick = async e => {
+  const button = e.currentTarget;
+  button.disabled = true;
+  const ok = await saveNow();
+  button.disabled = false;
+  if (ok) toast('Changes saved.');
+  else $('#retryError').hidden = false;
+};
+function downloadAllSpaces() {
+  downloadBackupFile();
   store.backup.last = Date.now();
   saveNow();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -3212,6 +3265,7 @@ function restoreBackup(obj) {
     store.order.push(s.id);
     added++;
   }
+  if (added) pendingEdits();
   saveNow();
   scheduleBackup();
   if (!added) toast(same ? 'Everything in this backup is already here.' : 'This backup has no spaces in it.');

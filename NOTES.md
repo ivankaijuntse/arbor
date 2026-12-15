@@ -9,6 +9,12 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Added a persistent save-failure banner in `index.html` and
+  documented Retry, emergency downloads and browser prompts in the README.
+  Simulated full storage in isolated Chrome. Verified pending text in the backup,
+  failed and successful retries, native reload and close prompts, no prompt after
+  saving, and the dark layout at 320px. Physical mobile devices were not tested.
+
 - **2026-12-15** — Added recovery in `index.html` and documented it in the README.
   Keep one validated snapshot in IndexedDB. Pause editing and folder backups while
   resolving a missing or unreadable save. Verified cancellation, a raw download,
@@ -109,6 +115,11 @@ purpose (the owner asked for no arrows or curves).
 - **Copies keep no links at all**, not even between the copied notes. The owner asked for this.
 
 **Spaces and sharing**
+- `pendingEdits` requests a browser leave warning while note edits are waiting to
+  save. `saveFailed` keeps the warning and shows the banner. `savedLocally` clears
+  both after a successful sync. `downloadBackupFile` reads the in-memory store so
+  Download backup works even if local writes are blocked. Keep this independent of
+  the normal backup reminder and do not treat a download as a successful local save.
 - Tabs in the same browser profile coordinate edits by space ID. A viewer can read,
   pan and zoom independently. **Take over editing** hands off after the editor saves.
   A shared link is still a preview. It cannot take over a local space.
