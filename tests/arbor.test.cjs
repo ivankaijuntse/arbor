@@ -479,3 +479,102 @@ test('a failed outgoing save keeps the draft open during cross-space search', as
   assert.equal(await page.inputValue('#noteText'), 'Unsaved idea');
   assert.ok(await page.isVisible('#noteText'));
 });
+
+function focusExample(t) {
+  return layoutExample(t, [
+    ['a', [], 0, -120], ['b', ['a'], 0, 0], ['c', ['a'], -160, -120],
+    ['d', ['b', 'c'], -40, 140], ['e', ['d'], -40, 270], ['f', [], 140, 0],
+    ['g', [], 260, 140], ['h', [], 180, -130], ['i', ['a'], -300, -100],
+    ['island', [], -400, 190],
+  ], [['b', 'f'], ['f', 'g'], ['h', 'b'], ['h', 'f']]);
+}
+
+test('Focus follows shortest links or a whole branch without changing the graph', async t => {
+  const page = await focusExample(t);
+  const original = await page.evaluate(() => Arbor.space);
+  const camera = await page.getAttribute('#world', 'transform');
+  const focused = () => page.locator('.node:not(.outside-focus)').evaluateAll(all => all.map(n => n.dataset.id).sort());
+  await page.click('.node[data-id="b"] .body');
+  await page.click('#focusBtn');
+  assert.deepEqual(await focused(), ['a', 'b', 'd', 'f', 'h']);
+  assert.equal(await page.textContent('#focusCount'), '5 of 10');
+  assert.ok(await page.locator('.node[data-id="c"]').evaluate(n => Number(getComputedStyle(n).opacity) < 1));
+  assert.equal(await page.locator('.edge.opposition:not(.outside-focus)').count(), 3);
+  await page.selectOption('#focusRange', '2');
+  assert.deepEqual(await focused(), ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']);
+  await page.selectOption('#focusRange', 'branch');
+  assert.deepEqual(await focused(), ['a', 'b', 'd', 'e', 'f', 'h']);
+  await page.check('#focusHide');
+  assert.equal(await page.locator('.node:visible').count(), 6);
+  assert.equal(await page.locator('.edge.outside-focus:visible').count(), 0);
+  await page.click('#branches ul:not(.opposed) li');
+  assert.equal(await page.inputValue('#noteTitle'), 'd');
+  assert.deepEqual(await focused(), ['a', 'b', 'c', 'd', 'e']);
+  await page.click('#focusBtn');
+  assert.equal(await page.locator('.node:visible').count(), 10);
+  assert.equal(await page.getAttribute('#world', 'transform'), camera);
+  assert.deepEqual(await page.evaluate(() => Arbor.space), original);
+  assert.ok(await page.isDisabled('#undoBtn'));
+});
+
+test('Focus protects hidden ties, yields to search and clears when closing the note', async t => {
+  const page = await focusExample(t);
+  await page.click('.node[data-id="b"] .body');
+  const edge = page.locator('.edge[data-p="a"][data-c="c"] .vis');
+  const box = await edge.boundingBox();
+  await page.click('#focusBtn');
+  await page.check('#focusHide');
+  assert.ok(await edge.isHidden());
+  const x = box.x + box.width / 2;
+  await page.mouse.move(x, box.y - 30);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(x, box.y + 30);
+  await page.mouse.up({ button: 'middle' });
+  assert.deepEqual(await page.evaluate(() => Arbor.space.nodes.c.parents), ['a']);
+  await page.keyboard.press('Control+k');
+  await page.fill('#searchInput', 'island');
+  assert.equal(await page.locator('.node.match:visible').count(), 1);
+  await page.keyboard.press('Escape');
+  assert.ok(await page.locator('.node[data-id="island"]').isHidden());
+  await page.keyboard.press('Control+k');
+  await page.fill('#searchInput', 'island');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.inputValue('#noteTitle'), 'island');
+  assert.equal(await page.locator('.node:visible').count(), 1);
+  await page.click('#fitBtn');
+  assert.equal(await page.textContent('#zoomLabel'), '140%');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.node:visible').count(), 10);
+  await page.click('.node[data-id="island"] .body');
+  assert.equal(await page.getAttribute('#focusBtn', 'aria-pressed'), 'false');
+});
+
+test('Focus works in a read-only preview at phone width', async t => {
+  const page = await focusExample(t);
+  await page.click('#themeBtn');
+  const link = await page.evaluate(() => Arbor.SpaceCodec.toLink(Arbor.space, location.origin + '/'));
+  await page.goto(link);
+  await page.waitForSelector('body.previewing');
+  await page.click(root);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.click('#focusBtn');
+  await page.selectOption('#focusRange', 'branch');
+  await page.check('#focusHide');
+  assert.equal(await page.locator('.node:visible').count(), 6);
+  assert.ok(await page.locator('#noteText').evaluate(el => el.readOnly));
+  for (const id of ['focusBtn', 'focusRange', 'focusHide', 'focusCount']) {
+    const box = await page.locator('#' + id).boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 320, id);
+  }
+  assert.ok((await page.locator('#noteTitle').boundingBox()).height >= 30);
+  await page.click('#fitBtn');
+  const banner = await page.locator('#previewBar').boundingBox();
+  const controls = await page.locator('#viewbar').boundingBox();
+  for (const bubble of await page.locator('.node:visible .body').all()) {
+    const box = await bubble.boundingBox();
+    assert.ok(box.y >= banner.y + banner.height && box.y + box.height <= controls.y);
+  }
+  await page.click('#closePreviewBtn');
+  await editable(page);
+  assert.equal(await page.locator('.node:visible').count(), 10);
+});

@@ -9,6 +9,14 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Added adjustable Focus to the note header in `index.html`,
+  updated README and added Chrome tests in `tests/arbor.test.cjs`. Kept Focus
+  local to the view. Moved the mobile preview banner clear of the controls and
+  made Fit use the visible area above the note sheet. All 18 Chrome tests
+  passed locally, including opposition cycles, shared descendants, search,
+  hidden tie cuts and preview isolation. Inspected light desktop and dark
+  320px phone layouts in Chrome. No physical phones tested.
+
 - **2026-12-15** — Added local search across spaces, live canvas highlights,
   keyboard navigation and a current-space filter in `index.html`. Updated the
   README and added four Chrome checks in `tests/arbor.test.cjs`. Tested title
@@ -231,6 +239,10 @@ purpose (the owner asked for no arrows or curves).
   appears after 7 days without a backup, if there are notes.
 
 **Other**
+- **Focus** follows the open note. Choose a link distance or Whole branch
+  and dim or hide other bubbles and ties. Fit frames the focused set. Search
+  temporarily suspends Focus. Closing the note exits it and loading another
+  space resets its controls.
 - **Undo/redo:** Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z use native text history in fields.
   Elsewhere they use the same space history as the toolbar arrows.
 - **Dark mode:** sun/moon button. It follows the system until it's clicked once, and is set
@@ -275,6 +287,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | Mutations | `checkpoint`/`restore`/`commit` (undo), link/unlink/detach/delete |
 | Selecting several notes | box select, `copyNotes`, `pasteNotes`, `duplicateNotes`, `deleteNotes` |
 | Panel | `select`, `closePanel`, `fillPanel`, field listeners |
+| Focus | `focusNotes`, `syncFocus`, `hiddenByFocus`, `focusedIds` |
 | Search | `findNotes`, `moreResults`, `highlightMatch`, `openMatch` |
 | Moving the note panel | `placePanel`, `togglePanelDock`, drag on `.panel-head` |
 | View helpers | `visibleWidth`, `zoomAt`, `fit`, `nodeAt` |
@@ -330,6 +343,11 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
   - The original `#s=z` and `#s=j` JSON links (v1–4) still open.
 
 **Gotchas**
+- Focus is a view filter. Keep it out of storage, undo, sharing and Tidy.
+  Link distance uses breadth-first traversal over parents, children and mutual
+  oppositions. Whole branch traverses ancestors and descendants separately
+  and includes only the selected note's direct opponents. Keep hidden ties
+  out of cut gestures and hidden bubbles out of drop targets and box selection.
 - Search is transient. Keep previews separate from `store.spaces`, and use
   both space and note IDs for matches because copies can share note IDs.
   Render imported strings as text. Search checks the live model, draws rows
