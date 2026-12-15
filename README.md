@@ -93,6 +93,16 @@ Use **Download file** for larger spaces or when a messaging app cuts off a link.
 
 ## Your data
 
+**Version history** — Open the spaces menu and choose **Version history…**. Pick
+**15 minutes** for the ten most recent checkpoints or **Daily** for up to seven
+days with edits. Choose **Preview** to inspect a version, then **Restore copy** to
+open it as a separate space. The current version stays intact.
+
+Arbor records the previous contents just before a change, at most once per local
+day for Daily and at least 15 minutes apart for recent versions. Leaving Arbor idle
+uses no slots. History is local to this browser and is excluded from shares and
+backup files. Deleting a space also removes its history.
+
 **Changes not saved** — If a save fails, keep this tab open. Choose **Download backup**
 to save a file containing your latest edits, then **Retry** when browser storage is
 available again. The banner stays until your changes are saved locally. Downloading
