@@ -55,6 +55,7 @@ The app opens with an example epistemology tree you can explore or delete.
 | Open a note | Click its bubble |
 | Search notes | Magnifying glass or Ctrl+K (⌘K on Mac) |
 | Focus on a note | Open the note and click **Focus** in its header |
+| Collapse or expand branches | Open the parent note or right-click its bubble. Click the count to expand. |
 | Make a note a branch of another | Right-drag it onto the other (or Alt+drag) |
 | Show mutual opposition | Ctrl + right-drag, or choose **Oppose…** and select another bubble |
 | Cut branches or opposition ties | Middle-drag across lines and release. Esc cancels. |
@@ -107,6 +108,22 @@ Focus follows the note you open. Search temporarily reveals the whole space.
 Click **Focus** again or close the note to exit. Focus also works in read-only
 previews. It only changes your view, so shares still include the entire space.
 
+## Collapse branches
+
+Open a parent note and click **Collapse branches**, or right-click its bubble
+and choose the same action. The count on the bubble shows how many notes are
+hidden below it. Click the count or choose **Expand branches** to reopen it.
+Inner branches remember their own collapsed state.
+
+A shared note stays visible if another expanded path reaches it. A **+0** badge
+means every child is still reachable elsewhere. Opposition ties do not count
+as parent paths. Search can reveal a hidden note while you read it. Close the
+note to return to the collapsed view.
+
+Arbor saves collapsed branches with the space. Undo and Redo also work for
+collapse and expand. Opening or closing branches in a read-only preview is
+temporary. **Save a copy** keeps the original shared state.
+
 ## More features
 
 - **Spaces:** keep separate trees, switch between them, and rename them from the top bar.
@@ -130,8 +147,9 @@ Click **Share** in the top bar.
 - **Download file** saves the space as `<name>.arbor.json`. Drop it onto Arbor or use
   **Open a file…** in the spaces menu. Files and backups over 8 MiB ask for confirmation.
 
-Both options include the light or dark theme you see and the space's **Auto tidy** setting.
-The preview keeps your layout. **Save a copy** carries both settings into the new space.
+Both options include your layout, collapsed branches, theme and **Auto tidy** setting.
+**Recipients can expand collapsed branches and read every hidden note.**
+**Save a copy** carries the shared layout and settings into the new space.
 Changing the theme there leaves the recipient's other spaces alone.
 
 Arbor compresses links in your browser. Their length still depends on how much you write.
@@ -231,7 +249,7 @@ npm --prefix tests test
 
 The first command installs Playwright Core for testing only. The suite starts
 a temporary local server and uses isolated browser storage with disposable
-notes. It checks editing, search, focus, layout, saving, recovery, tab handoff, sharing, version
+notes. It checks editing, search, focus, branch collapse, layout, saving, recovery, tab handoff, sharing, version
 history and Recently Deleted. Running Arbor itself still needs only a browser.
 
 ## Files
