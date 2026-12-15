@@ -252,3 +252,94 @@ test('Recently Deleted restores a note and its branch after a reload', async t =
   assert.deepEqual(nodes[id].parents, [parent]);
   assert.ok(nodes[parent].children.includes(id));
 });
+
+async function layoutExample(t, rows, oppositions = []) {
+  const context = await profile(t);
+  const page = await context.newPage();
+  await page.goto(url + 'fixture');
+  await page.evaluate(({ key, rows, oppositions }) => {
+    const nodes = {};
+    for (const [id, parents, x, y] of rows) {
+      nodes[id] = { id, title: id, text: '', parents, children: [], x, y, created: 1 };
+      for (const p of parents) nodes[p].children.push(id);
+    }
+    const s = { id: 's', name: 'Layout', rootId: rows[0][0], nodes, oppositions };
+    localStorage.setItem(key, JSON.stringify({ spaces: { s }, currentId: 's', order: ['s'], helpHidden: true }));
+  }, { key, rows, oppositions });
+  await page.goto(url);
+  await editable(page);
+  return page;
+}
+
+test('Tidy preserves a triangle and divides the remaining arc evenly', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], 0, 0], ['b', ['a'], 0, -120], ['c', ['a'], 90, -80],
+    ['d', ['a'], 120, 0], ['e', ['a'], 0, 120], ['f', ['a'], -120, 0],
+  ], [['b', 'c']]);
+  const read = () => page.evaluate(() => Arbor.space.nodes);
+  const initial = await read();
+  await page.click(root);
+  await page.click('#tidyBtn');
+  const nodes = await read();
+  assert.deepEqual(nodes.a, initial.a);
+  const angles = nodes.a.children.map(k => Math.atan2(nodes[k].y, nodes[k].x) * 180 / Math.PI)
+    .sort((a, b) => a - b);
+  const gaps = angles.map((v, i) => Math.round((angles[i + 1] ?? angles[0] + 360) - v));
+  assert.deepEqual(gaps.sort((a, b) => a - b), [60, 75, 75, 75, 75]);
+  await page.click('#undoBtn');
+  assert.deepEqual(await read(), initial);
+  await page.click('#redoBtn');
+  await page.click('#tidyBtn');
+  assert.deepEqual(await read(), nodes);
+  assert.deepEqual(await page.evaluate(() => Arbor.space.oppositions), [['b', 'c']]);
+});
+
+test('Auto tidy clears a crowded shared branch once across two roots', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], -150, 0], ['b', [], 150, 0], ['c', ['a', 'b'], 0, 30],
+    ['d', ['c'], 0, 160], ['e', ['c'], 80, 110], ['f', ['c'], -80, 110],
+    ['g', ['d'], 0, 290], ['h', ['a'], -80, -100], ['i', ['b'], 80, -100],
+    ['j', [], 0, 115],
+  ]);
+  const read = () => page.evaluate(() => Arbor.space.nodes);
+  const initial = await read();
+  const cycle = async () => {
+    await page.click('#autoTidyBtn');
+    await page.click('#autoTidyBtn');
+  };
+  await cycle();
+  const nodes = await read();
+  for (const id of ['a', 'b', 'j']) assert.deepEqual(nodes[id], initial[id]);
+  const radii = await page.locator('.node').evaluateAll(all => Object.fromEntries(
+    all.map(el => [el.dataset.id, Number(el.querySelector('.body').getAttribute('r'))])));
+  for (const a of Object.values(nodes)) {
+    assert.deepEqual(a.parents, initial[a.id].parents);
+    assert.deepEqual(a.children, initial[a.id].children);
+    for (const b of Object.values(nodes)) {
+      if (a.id >= b.id) continue;
+      const gap = Math.hypot(a.x - b.x, a.y - b.y) - radii[a.id] - radii[b.id];
+      assert.ok(gap >= 15.99, a.id + ' too close to ' + b.id);
+    }
+  }
+  await cycle();
+  assert.deepEqual(await read(), nodes);
+  await page.reload();
+  await editable(page);
+  await cycle();
+  assert.deepEqual(await read(), nodes);
+});
+
+test('manual Tidy steers a whole branch around an unrelated note', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], 0, 0], ['b', ['a'], 120, 0], ['c', ['b'], 240, 0], ['d', [], 0, -216],
+  ]);
+  await page.click(root);
+  await page.click('#tidyBtn');
+  const nodes = await page.evaluate(() => Arbor.space.nodes);
+  const { a, b, c, d } = nodes;
+  assert.deepEqual([a.x, a.y, d.x, d.y], [0, 0, 0, -216]);
+  assert.ok(Math.hypot(c.x - d.x, c.y - d.y) >= 79.99);
+  assert.ok(Math.abs(b.x * c.y - b.y * c.x) < 1e-6, 'branch stays straight');
+  await page.click('#tidyBtn');
+  assert.deepEqual(await page.evaluate(() => Arbor.space.nodes), nodes);
+});

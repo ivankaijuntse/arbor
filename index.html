@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-484LVUthSed/Cjd+RW6+qAxN/gQgCbyL+fC/vBijepQ='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-8uwyVzL6d1/SIP2Dx40+847Y51UfPE2A1pi9dZIV4Jg='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -1185,8 +1185,8 @@ const radius = id => metrics(N(id).title).r;
    equally spaced in angle. A parentless note's children spread around
    the full circle. Each child's branch is the shortest at which no
    bubbles in the subtree overlap. Only children with a single parent
-   take part in the fan; notes with several parents are placed between
-   their parents afterwards (see Tidy).
+   take part in a fan. Tidy arranges the paths joining shared notes
+   first, then fits independent fans into the open angles.
    ===================================================================== */
 // Tidy uses T for its working graph. N always reads the actual notes.
 let tidyNodes = null;
@@ -1230,13 +1230,19 @@ function layoutGraph(start) {
 const GAP = 16, MIN_EDGE = 44;
 const FAN_ARC = 150 * Math.PI / 180;    // widest fan for a non-root note
 const MAX_STEP = 50 * Math.PI / 180;    // widest angle between two siblings
-let fanSkip = null;   // during Tidy: notes already placed with their group, which fans leave alone
+let fanSkip = null;   // while arranging groups, skip deferred branches and already placed hubs
 const fanChildren = id => T(id).children.filter(c => T(c).parents.length === 1 && !(fanSkip && fanSkip.has(c)));
 
 function layoutSubtree(id, isRoot) {
   const r = radius(id);
   const kids = fanChildren(id);
   if (!kids.length) return { pts: [{ id, x: 0, y: 0, r }], ext: r };
+  // The group pass needs a stable seed independent of the previous layout.
+  // Sort ordinary fans on a copy so Tidy never changes the graph's child order.
+  if (!fanSkip && kids.length > 1) {
+    const n = T(id);
+    orderAround(kids, n, n.parents.length ? directionInto(n) - Math.PI : -Math.PI / 2);
+  }
   const m = kids.length;
   const step = isRoot ? 2 * Math.PI / m : (m > 1 ? Math.min(MAX_STEP, FAN_ARC / (m - 1)) : 0);
   const angles = kids.map((_, i) => isRoot ? -Math.PI / 2 + i * step : (i - (m - 1) / 2) * step);
@@ -1334,25 +1340,17 @@ function directionInto(n) {
   }
   return x || y ? Math.atan2(y, x) : 0;
 }
-function sortChildrenByPlacement(id, heading) {
-  const n = T(id);
-  if (n.children.length > 1) {
-    const ref = heading !== undefined ? heading : n.parents.length ? directionInto(n) : -Math.PI / 2;
-    const rel = c => {
-      const a = Math.atan2(T(c).y - n.y, T(c).x - n.x) - ref;
-      return n.parents.length ? ((a + Math.PI) % TAU + TAU) % TAU - Math.PI   // -180°..180° around "straight on"
-                              : (a % TAU + TAU) % TAU;                         // clockwise from 12 o'clock
-    };
-    const angle = new Map(n.children.map(c => [c, rel(c)]));
-    n.children.sort((a, b) => angle.get(a) - angle.get(b));
-  }
-  for (const c of fanChildren(id)) sortChildrenByPlacement(c);
+function orderAround(kids, origin, start) {
+  const angle = new Map(kids.map(k => {
+    const a = Math.atan2(T(k).y - origin.y, T(k).x - origin.x) - start;
+    return [k, (a % TAU + TAU) % TAU];
+  }));
+  kids.sort((a, b) => angle.get(a) - angle.get(b));
 }
 /** Fan out id's single-parent descendants around it, heading in its own direction unless told
     otherwise. Returns the notes it placed. */
 function fanOut(id, heading) {
   const n = T(id);
-  sortChildrenByPlacement(id, heading);
   const base = heading !== undefined ? heading : directionInto(n), c = Math.cos(base), s = Math.sin(base);
   const placed = [];
   for (const p of layoutSubtree(id, !n.parents.length).pts) {
@@ -1528,52 +1526,195 @@ function placeGroup(group, rootId, region, settled, allowShape = true) {
   }
   return free;
 }
-/** Arrange everything that stems from id, without undo or saving. */
-function tidyPositions(id) {
-  const region = new Set(subtreeIds(id, T));
-  const settled = new Set(), waiting = new Set(), queue = [id], heading = new Map();
-  let noteOrder;
-  fanSkip = new Set();
-  try {
-    while (queue.length || waiting.size) {
-      if (queue.length) {
-        const q = queue.shift();
-        for (const p of fanOut(q, heading.get(q))) {
-          settled.add(p);
-          for (const c of T(p).children) if (T(c).parents.length > 1 && !settled.has(c)) waiting.add(c);
-        }
-        continue;
-      }
-      // Equally ready groups can compete for the same hub. Their positions after
-      // Tidy may reverse their angular order, so break ties by stored note order.
-      const candidates = [...waiting];
-      if (candidates.length > 1) {
-        noteOrder ??= new Map(Object.keys(space.nodes).map((k, i) => [k, i]));
-        candidates.sort((a, b) => noteOrder.get(a) - noteOrder.get(b));
-      }
-      const group = new Set(candidates);
-      for (let changed = true; changed;) {
-        changed = false;
-        for (const j of group) if (T(j).parents.some(p => region.has(p) && !settled.has(p) && !group.has(p))) { group.delete(j); changed = true; }
-      }
-      if (!group.size) group.add(candidates[0]);
-      // ...and of those, just the first and the ones linked to it, so that unrelated shared notes
-      // are placed one at a time, each after the branches of the one before have been fanned out.
-      const first = group.values().next().value, linkedGroup = new Set([first]), todo = [first];
-      while (todo.length) {
-        const a = todo.pop();
-        for (const b of [...T(a).parents, ...T(a).children]) if (group.has(b) && !linkedGroup.has(b)) { linkedGroup.add(b); todo.push(b); }
-      }
-      for (const j of [...group]) if (!linkedGroup.has(j)) group.delete(j);
-      for (const j of group) { waiting.delete(j); }
-      const moved = placeGroup([...group], id, region, settled);
-      for (const j of group) if (moved.includes(j)) settled.add(j); else waiting.add(j);
-      const placed = k => settled.has(k) || !region.has(k);
-      for (const m of moved) heading.set(m, awayFromLinks(m, placed));
-      queue.push(...moved);   // fan out their ordinary branches, away from the group
+/** Keep every path to a shared note together. What remains is a collection
+    of independent trees that can be rotated and moved without splitting a tie. */
+function groupPaths(region) {
+  const core = new Set();
+  const todo = [...region].filter(k => T(k).parents.length > 1);
+  while (todo.length) {
+    const k = todo.pop();
+    if (core.has(k)) continue;
+    core.add(k);
+    for (const p of T(k).parents) if (region.has(p)) todo.push(p);
+  }
+  return core;
+}
+
+/** Divide open angles between fixed ties. At a root, fill the widest
+    remaining interval first. Elsewhere keep a compact outward fan. */
+function branchSlots(n, fixed, count) {
+  if (!fixed.length) {
+    const step = TAU / count;
+    const slots = Array.from({ length: count }, (_, i) =>
+      ({ angle: i * step - Math.PI / 2, turn: Math.min(Math.PI / 3, 0.45 * step) }));
+    return { start: -Math.PI / 2 - step / 2, slots };
+  }
+  const angles = fixed.map(k => Math.atan2(T(k).y - n.y, T(k).x - n.x)).sort((a, b) => a - b);
+  const gaps = angles.map((a, i) => ({
+    start: a, width: (angles[i + 1] ?? angles[0] + TAU) - a, count: 0,
+  }));
+  const step = gap => gap.width / (gap.count + 1);
+  const widest = () => gaps.reduce((best, g) => step(g) > step(best) + 1e-9 ? g : best);
+  if (n.parents.length) {
+    const gap = widest();
+    gap.count = count;
+  } else {
+    for (let i = 0; i < count; i++) widest().count++;
+  }
+  const slots = [];
+  for (const gap of gaps) {
+    if (!gap.count) continue;
+    const spacing = n.parents.length
+      ? Math.min(step(gap), MAX_STEP, FAN_ARC / Math.max(1, gap.count - 1)) : step(gap);
+    const middle = gap.start + gap.width / 2;
+    for (let i = 0; i < gap.count; i++) {
+      const angle = middle + (i - (gap.count - 1) / 2) * spacing;
+      const turn = Math.min(Math.PI / 3, 0.45 * (gap.count === 1 ? step(gap) : spacing));
+      slots.push({ angle, turn });
     }
-  } finally {
-    fanSkip = null;
+  }
+  return { start: angles[0], slots };
+}
+
+/** Slide a whole branch along a ray. Each pair of bubbles rules out one
+    interval of distances along it, so the first free distance is exact. */
+function branchDistance(origin, pts, obstacles, c, s, min) {
+  const blocked = [];
+  for (const o of obstacles) {
+    const dx = o.x - origin.x, dy = o.y - origin.y;
+    const along = dx * c + dy * s, across = dy * c - dx * s;
+    for (const p of pts) {
+      const r = p.r + o.r + GAP, offset = across - p.y;
+      if (Math.abs(offset) >= r) continue;
+      const half = Math.sqrt(r * r - offset * offset);
+      const d = along - p.x;
+      if (d + half > min) blocked.push([d - half, d + half]);
+    }
+  }
+  blocked.sort((a, b) => a[0] - b[0]);
+  for (const [lo, hi] of blocked) {
+    if (lo >= min) break;
+    if (hi > min) min = hi + 0.01;
+  }
+  return min;
+}
+
+function fitBranch(origin, pts, slot, obstacles) {
+  const min = radius(origin.id) + pts[0].r + MIN_EDGE;
+  let best;
+  // Prefer the evenly spaced angle. Try small turns before accepting a long
+  // branch. Staying inside each slot keeps siblings in the same order.
+  for (const i of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+    const turn = i * slot.turn / 4, penalty = Math.abs(turn) * min;
+    if (best && min + penalty >= best.cost - 1e-6) break;
+    const c = Math.cos(slot.angle + turn), s = Math.sin(slot.angle + turn);
+    const d = branchDistance(origin, pts, obstacles, c, s, min);
+    const cost = d + penalty;
+    if (!best || cost < best.cost - 1e-6) best = { c, s, d, cost };
+  }
+  const { c, s, d } = best;
+  for (const p of pts) {
+    const n = T(p.id);
+    n.x = origin.x + (d + p.x) * c - p.y * s;
+    n.y = origin.y + (d + p.x) * s + p.y * c;
+    obstacles.push({ x: n.x, y: n.y, r: p.r });
+  }
+}
+
+/** A path between two groups can cross a previously settled bubble.
+    Keep the root and earlier paths fixed and clear only actual conflicts. */
+function settlePaths(roots, region, core, obstacles) {
+  for (const k of region) {
+    if (!core.has(k)) continue;
+    const n = T(k), r = radius(k);
+    const hit = !roots.has(k) && obstacles.find(o => Math.hypot(n.x - o.x, n.y - o.y) < r + o.r + GAP - 1e-6);
+    if (hit) {
+      const away = Math.atan2(n.y - hit.y, n.x - hit.x);
+      let best;
+      for (let i = 0; i < 12; i++) {
+        const angle = away + i * TAU / 12, c = Math.cos(angle), s = Math.sin(angle);
+        const d = branchDistance(n, [{ x: 0, y: 0, r }], obstacles, c, s, 0);
+        if (!best || d < best.d - 1e-6) best = { d, c, s };
+      }
+      n.x += best.d * best.c;
+      n.y += best.d * best.s;
+    }
+    obstacles.push({ x: n.x, y: n.y, r });
+  }
+}
+
+/** Visit shared descendants just once, even when they join separate roots. */
+function tidyPositions(id, roots = new Set([id])) {
+  const region = new Set(roots);
+  for (const k of region) for (const c of T(k).children) region.add(c);
+  const core = groupPaths(region);
+  const obstacles = Object.keys(space.nodes).filter(k => !region.has(k))
+    .map(k => ({ x: T(k).x, y: T(k).y, r: radius(k) }));
+  if (!core.size && roots.size === 1 && !obstacles.length) { fanOut(id); return; }
+  const hasGroups = core.size > 0;
+  for (const root of roots) core.add(root);
+
+  const fans = [], trees = new Map();
+  for (const k of core) {
+    const n = T(k), kids = n.children.filter(c => !core.has(c));
+    if (!kids.length) continue;
+    // Measure before moving the parent, while the user's sibling order is intact.
+    for (const c of kids) trees.set(c, layoutSubtree(c, false).pts);
+    fans.push({ n, kids, origin: { x: n.x, y: n.y } });
+  }
+  if (hasGroups) {
+    fanSkip = new Set([...region].filter(k => !core.has(k)));
+    try { arrangeGroups(id, region, roots); }
+    finally { fanSkip = null; }
+  }
+  settlePaths(roots, region, core, obstacles);
+  for (const { n, kids, origin } of fans) {
+    const fixed = n.parents.concat(n.children.filter(c => core.has(c)));
+    const { start, slots } = branchSlots(n, fixed, kids.length);
+    orderAround(kids, origin, start);
+    kids.forEach((c, i) => fitBranch(n, trees.get(c), slots[i], obstacles));
+  }
+}
+
+function arrangeGroups(id, region, roots) {
+  const settled = new Set(), waiting = new Set(), queue = [...roots], heading = new Map();
+  let noteOrder;
+  while (queue.length || waiting.size) {
+    if (queue.length) {
+      const q = queue.shift();
+      for (const p of fanOut(q, heading.get(q))) {
+        settled.add(p);
+        for (const c of T(p).children) if (T(c).parents.length > 1 && !settled.has(c)) waiting.add(c);
+      }
+      continue;
+    }
+    // Equally ready groups can compete for the same hub. Their positions after
+    // Tidy may reverse their angular order, so break ties by stored note order.
+    const candidates = [...waiting];
+    if (candidates.length > 1) {
+      noteOrder ??= new Map(Object.keys(space.nodes).map((k, i) => [k, i]));
+      candidates.sort((a, b) => noteOrder.get(a) - noteOrder.get(b));
+    }
+    const group = new Set(candidates);
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const j of group) if (T(j).parents.some(p => region.has(p) && !settled.has(p) && !group.has(p))) { group.delete(j); changed = true; }
+    }
+    if (!group.size) group.add(candidates[0]);
+    // ...and of those, just the first and the ones linked to it, so that unrelated shared notes
+    // are placed one at a time, each after the branches of the one before have been fanned out.
+    const first = group.values().next().value, linkedGroup = new Set([first]), todo = [first];
+    while (todo.length) {
+      const a = todo.pop();
+      for (const b of [...T(a).parents, ...T(a).children]) if (group.has(b) && !linkedGroup.has(b)) { linkedGroup.add(b); todo.push(b); }
+    }
+    for (const j of [...group]) if (!linkedGroup.has(j)) group.delete(j);
+    for (const j of group) { waiting.delete(j); }
+    const moved = placeGroup([...group], id, region, settled);
+    for (const j of group) if (moved.includes(j)) settled.add(j); else waiting.add(j);
+    const placed = k => settled.has(k) || !region.has(k);
+    for (const m of moved) heading.set(m, awayFromLinks(m, placed));
+    queue.push(...moved);   // fan out their ordinary branches, away from the group
   }
 }
 /** Run the same fan and shape rules for both kinds of line. Only coordinates
@@ -1586,7 +1727,7 @@ function runTidy(id = null) {
     else {
       const tops = Object.values(tidyNodes || space.nodes).filter(n => !n.parents.length && n.children.length);
       tops.sort((a, b) => (b.id === start) - (a.id === start));
-      for (const t of tops) tidyPositions(t.id);
+      if (tops.length) tidyPositions(tops[0].id, new Set(tops.map(t => t.id)));
     }
     if (tidyNodes) for (const n of Object.values(tidyNodes)) {
       N(n.id).x = n.x; N(n.id).y = n.y;
