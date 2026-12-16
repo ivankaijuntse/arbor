@@ -20,9 +20,14 @@ It runs entirely in your browser. There's no account or sign-up, and nothing is 
 
 Tidy places linked groups first, then spreads the remaining branches into the
 available gaps. In crowded areas it turns or extends a branch as a unit to keep
-its bubbles clear of nearby notes. The selected note stays put. **Auto tidy**
-balances the whole space, keeping each tree's root in place. If two roots already
-overlap, drag one apart. Straight connecting lines can still cross.
+its bubbles clear of nearby notes. Straight connecting lines can still cross.
+
+A **root** is a note with no parent. If roots overlap, select one and press
+**Tidy** to separate that group, even if the notes have no branches.
+**Auto tidy** checks the entire space. The starting root stays put. Arbor
+keeps other clear roots where you placed them and moves each overlapping
+root to the nearest spot with the usual gap. Opposing notes still follow
+the same layout rules as linked branches.
 
 ### Move a shared branch
 
@@ -72,7 +77,7 @@ The app opens with an example epistemology tree you can explore or delete.
 | Cut branches or opposition ties | Middle-drag across lines and release. Esc cancels. |
 | More actions (unlink, detach, tidy, delete…) | Right-click a bubble or a line |
 | Move a note with its branches | Drag it (hold Shift to move only that note) |
-| Arrange branches and opposition ties | Tidy in the panel, right-click menu, or T |
+| Arrange branches and opposition ties or separate overlapping roots | Tidy in the panel, right-click menu, or T |
 | Select several notes | Shift+drag on empty space, or Shift+click |
 | Copy / paste notes | Ctrl+C / Ctrl+V (pasted at the pointer, without links) |
 | Delete | Delete key, or Delete in the panel |

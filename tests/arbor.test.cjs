@@ -662,6 +662,113 @@ test('dragging two of three parents in a narrow dark layout keeps the shared not
   assert.deepEqual(await readGraph(page), translated(initial, ['a', 'b'], 12, -40));
 });
 
+test('manual Tidy separates isolated roots locally, keeping the starting root fixed', async t => {
+  const page = await layoutExample(t, [
+    ['b', [], 280, 300], ['a', [], 250, 260], ['c', [], 600, 300], ['d', [], 620, 300],
+  ], [], dragView);
+  await page.click('.node[data-id="a"] .body', { button: 'right' });
+  await page.getByText('Make this the starting note', { exact: true }).click();
+  const initial = await readGraph(page);
+  await page.click('.node[data-id="b"] .body');
+  await page.click('#tidyBtn');
+  const after = await readGraph(page);
+  assert.deepEqual(after, translated(initial, ['b'], 18, 24));
+  assert.ok(await page.isDisabled('#tidyBtn'));
+  await page.click('#undoBtn');
+  assert.deepEqual(await readGraph(page), initial);
+  await page.click('#redoBtn');
+  assert.deepEqual(await readGraph(page), after);
+});
+
+test('Auto tidy chooses the nearest clear point between roots and leaves narrow gaps alone', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], 0, 0], ['b', [], 40, 10], ['c', [], 120, 0], ['d', [], 185, 0],
+  ]);
+  const initial = await readGraph(page);
+  await page.click('#themeBtn');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.click('#autoTidyBtn');
+  const after = await readGraph(page);
+  for (const id of ['a', 'c', 'd']) assert.deepEqual(after[id], initial[id]);
+  assert.ok(Math.abs(after.b.x - 60) < 1e-6);
+  assert.ok(Math.abs(after.b.y - Math.sqrt(80 ** 2 - 60 ** 2)) < 1e-6);
+  await page.click('#autoTidyBtn');
+  await page.click('#autoTidyBtn');
+  assert.deepEqual(await readGraph(page), after);
+});
+
+test('Auto tidy separates stacked roots once, using title sizes and preserving shared branches', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], 0, 0], ['largeTitleHere', [], 0, 0], ['c', [], 0, 0], ['d', [], 0, 0],
+    ['join', ['a', 'c'], 50, 90], ['leaf', ['largeTitleHere'], 80, 130],
+  ]);
+  const initial = await readGraph(page);
+  const radii = await page.locator('.node').evaluateAll(all => Object.fromEntries(
+    all.map(el => [el.dataset.id, Number(el.querySelector('.body').getAttribute('r'))])));
+  assert.ok(radii.largeTitleHere > radii.a);
+  await page.click('#autoTidyBtn');
+  const after = await readGraph(page);
+  assert.deepEqual(after.a, initial.a);
+  for (const a of Object.values(after)) {
+    assert.deepEqual(a.parents, initial[a.id].parents);
+    assert.deepEqual(a.children, initial[a.id].children);
+    for (const b of Object.values(after)) {
+      if (b.id <= a.id) continue;
+      assert.ok(Math.hypot(b.x - a.x, b.y - a.y) >= radii[a.id] + radii[b.id] + 15.99, a.id + ' / ' + b.id);
+    }
+  }
+  await page.click('#undoBtn');
+  assert.deepEqual(await readGraph(page), initial);
+  await page.click('#redoBtn');
+  assert.deepEqual(await readGraph(page), after);
+  await page.reload();
+  await editable(page);
+  await page.click('#autoTidyBtn');
+  await page.click('#autoTidyBtn');
+  assert.deepEqual(await readGraph(page), after);
+});
+
+test('Tidy from an opposing root keeps the starting note and mutual tie intact', async t => {
+  const page = await layoutExample(t, [['a', [], 250, 300], ['b', [], 294, 300]], [['a', 'b']], dragView);
+  const initial = await readGraph(page);
+  await page.click('.node[data-id="b"] .body');
+  await page.click('#tidyBtn');
+  const after = await readGraph(page);
+  assert.deepEqual(after.a, initial.a);
+  assert.ok(Math.hypot(after.a.x - after.b.x, after.a.y - after.b.y) >= 80);
+  assert.deepEqual(await page.evaluate(() => Arbor.space.oppositions), [['a', 'b']]);
+  await page.click('#tidyBtn');
+  assert.deepEqual(await readGraph(page), after);
+});
+
+test('manual Tidy clears a stacked root without covering an unrelated branch', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], 240, 300], ['b', [], 280, 300], ['c', [], 550, 300], ['d', ['c'], 365, 300],
+  ], [], dragView);
+  const initial = await readGraph(page);
+  await page.click('.node[data-id="a"] .body');
+  await page.click('#tidyBtn');
+  const after = await readGraph(page);
+  for (const id of ['a', 'c', 'd']) assert.deepEqual(after[id], initial[id]);
+  for (const n of [after.a, after.d]) assert.ok(Math.hypot(after.b.x - n.x, after.b.y - n.y) >= 79.99);
+});
+
+test('Tidy keeps the starting root in place through an indirect opposition', async t => {
+  const pairs = [['a', 'c'], ['b', 'c']];
+  const page = await layoutExample(t, [
+    ['a', [], 250, 300], ['b', [], 294, 300], ['c', [], 450, 300],
+  ], pairs, dragView);
+  const initial = await readGraph(page);
+  await page.click('.node[data-id="b"] .body');
+  await page.click('#tidyBtn');
+  const after = await readGraph(page);
+  assert.deepEqual(after.a, initial.a);
+  assert.ok(Math.hypot(after.a.x - after.b.x, after.a.y - after.b.y) >= 80);
+  assert.deepEqual(await page.evaluate(() => Arbor.space.oppositions), pairs);
+  await page.click('#tidyBtn');
+  assert.deepEqual(await readGraph(page), after);
+});
+
 test('Tidy preserves a triangle and divides the remaining arc evenly', async t => {
   const page = await layoutExample(t, [
     ['a', [], 0, 0], ['b', ['a'], 0, -120], ['c', ['a'], 90, -80],
