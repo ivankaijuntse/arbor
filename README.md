@@ -176,6 +176,10 @@ temporary. **Save a copy** keeps the original shared state.
   rename the current space. On phones, tap the name to expand it across the bar.
   Edits save as you type. Tap **Done**, press Enter or tap empty canvas to bring
   back the toolbar. That first tap on the canvas won't create a note.
+- **Folders** organize spaces in the spaces menu. **＋ New folder** creates one with
+  the current space in it; **Folder “…”** moves the current space there, renames the
+  folder, or deletes it (its spaces stay, just unfiled). A new space made while you
+  are in a filed space joins the same folder. Folders travel in backup files.
 - **Auto tidy:** a switch in the bottom bar, set separately for each space. While it's on, the
   space re-arranges itself after every change.
 - **Notes with several parents** start between their parents. Tidy can adjust their positions

@@ -826,6 +826,60 @@ test('backup state sits quietly in the top bar instead of toasts', async t => {
   await stale.waitForFunction(() => document.querySelector('#backupStatus').hidden);
 });
 
+test('folders organize spaces in the menu, persist, and ride along in backups', async t => {
+  const context = await profile(t);
+  const page = await context.newPage();
+  await page.goto(url + 'fixture');
+  await page.evaluate(k => {
+    const mk = (id, name) => ({ id, name, rootId: null, oppositions: [], nodes: {} });
+    localStorage.setItem(k, JSON.stringify({
+      spaces: { s1: mk('s1', 'Loose space'), s2: mk('s2', 'Filed space') },
+      order: ['s1', 's2'], currentId: 's1', views: {}, helpHidden: true,
+      folders: [{ id: 'f1', name: 'Philosophy' }], spaceFolders: { s2: 'f1' },
+    }));
+  }, key);
+  await page.goto(url);
+  await editable(page);
+  await page.click('#spacesBtn');
+  const menuText = await page.locator('#menu').textContent();
+  assert.ok(menuText.indexOf('Loose space') < menuText.indexOf('📁 Philosophy'));
+  assert.ok(menuText.indexOf('📁 Philosophy') < menuText.indexOf('Filed space'));
+  assert.equal(await page.getByRole('menuitem', { name: /Filed space/ }).evaluate(b => b.style.paddingLeft), '26px');
+  await page.keyboard.press('Escape');
+  await page.click('#canvas', { position: { x: 600, y: 500 } });
+
+  // Creating a folder files the current space in it.
+  page.once('dialog', d => d.accept('Ethics'));
+  await menu(page, '＋ New folder');
+  await page.waitForFunction(k => {
+    const s = JSON.parse(localStorage.getItem(k));
+    return s.folders.length === 2 && s.spaceFolders.s1 === s.folders[1].id;
+  }, key);
+
+  // Backups carry folders (version 5) and restoring does not duplicate them.
+  const download = page.waitForEvent('download');
+  await menu(page, 'Download all spaces');
+  const backup = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
+  assert.equal(backup.version, 5);
+  assert.deepEqual(backup.folders.map(f => f.name), ['Philosophy', 'Ethics']);
+  await page.setInputFiles('#fileInput', { name: 'backup.arbor.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
+  await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('already here'));
+  assert.equal(await page.evaluate(k => JSON.parse(localStorage.getItem(k)).folders.length, key), 2);
+
+  // Deleting a folder unfiles its spaces without deleting them.
+  page.once('dialog', d => d.accept());
+  await menu(page, 'Folder “Ethics”…');
+  await page.getByRole('menuitem', { name: 'Delete folder…' }).click();
+  await page.waitForFunction(k => {
+    const s = JSON.parse(localStorage.getItem(k));
+    return s.folders.length === 1 && !s.spaceFolders.s1 && s.spaces.s1;
+  }, key);
+  await page.reload();
+  await editable(page);
+  await page.click('#spacesBtn');
+  assert.match(await page.locator('#menu').textContent(), /📁 Philosophy/);
+});
+
 test('Tidy keeps the starting root in place through an indirect opposition', async t => {
   const pairs = [['a', 'c'], ['b', 'c']];
   const page = await layoutExample(t, [

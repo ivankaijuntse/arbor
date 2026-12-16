@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-8bkQGTrXdLWqNr7ogIRnob0cphJkTHILFwAhzl6x0nw='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-+ltvPbIC8jPbhOlX3VodlGUoEXWz4HcC3Mkn4iBZetY='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -1154,7 +1154,17 @@ function decodeStore(text) {
   for (const id of Object.keys(spaces)) if (!order.includes(id)) order.push(id);
   const spaceThemes = {};
   for (const id of order) if (['light', 'dark'].includes(raw.spaceThemes?.[id])) spaceThemes[id] = raw.spaceThemes[id];
-  return { spaces, order, currentId: Object.hasOwn(spaces, raw.currentId) ? raw.currentId : order[0],
+  // Folders organize spaces in the menu. They are local organization, like views.
+  const folders = [], folderIds = new Set();
+  for (const f of Array.isArray(raw.folders) ? raw.folders : []) {
+    if (record(f) && typeof f.id === 'string' && f.id && !folderIds.has(f.id)) {
+      folderIds.add(f.id);
+      folders.push({ id: f.id, name: String(f.name || 'Folder') });
+    }
+  }
+  const spaceFolders = {};
+  for (const id of order) if (folderIds.has(raw.spaceFolders?.[id])) spaceFolders[id] = raw.spaceFolders[id];
+  return { spaces, order, folders, spaceFolders, currentId: Object.hasOwn(spaces, raw.currentId) ? raw.currentId : order[0],
            views: record(raw.views) ? raw.views : {}, helpHidden: !!raw.helpHidden, spaceThemes,
            theme: raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : null,
            autoTidy: record(raw.autoTidy) ? raw.autoTidy : {}, backup: record(raw.backup) ? raw.backup : {},
@@ -1166,7 +1176,7 @@ function decodeStore(text) {
 }
 function emptyStore() {
   const s = newSpace('First inquiry');
-  return { spaces: { [s.id]: s }, order: [s.id], currentId: s.id, views: {}, helpHidden: false, theme: null, spaceThemes: {}, autoTidy: {}, panelPos: null, panelSizes: {}, backup: {} };
+  return { spaces: { [s.id]: s }, order: [s.id], folders: [], spaceFolders: {}, currentId: s.id, views: {}, helpHidden: false, theme: null, spaceThemes: {}, autoTidy: {}, panelPos: null, panelSizes: {}, backup: {} };
 }
 function loadStore() {
   let text;
@@ -1250,7 +1260,7 @@ function syncStore() {
       else delete latest[key];
       dirty = true;
     }
-    for (const field of ['spaces', 'views', 'autoTidy', 'spaceThemes']) {
+    for (const field of ['spaces', 'views', 'autoTidy', 'spaceThemes', 'spaceFolders']) {
       for (const id of new Set([...Object.keys(before[field]), ...Object.keys(store[field])])) {
         // Only the editor can change this record. If a concurrent save of
         // another space observed an older storage snapshot, keep our edit.
@@ -1264,7 +1274,7 @@ function syncStore() {
         merge(before[field], store[field], remote[field], id, owned);
       }
     }
-    for (const key of ['currentId', 'theme', 'helpHidden', 'panelPos', 'backup']) {
+    for (const key of ['currentId', 'theme', 'helpHidden', 'panelPos', 'backup', 'folders']) {
       merge(before, store, remote, key);
     }
     for (const key of new Set([...Object.keys(before.panelSizes), ...Object.keys(store.panelSizes)])) {
@@ -3647,6 +3657,7 @@ function showMenu(items, x, y) {
     if (it.hint) { const h = document.createElement('span'); h.className = 'hint'; h.textContent = it.hint; b.append(h); }
     if (it.danger) b.classList.add('danger');
     if (it.current) b.classList.add('current');
+    if (it.indent) b.style.paddingLeft = '26px';
     b.disabled = !!it.disabled;
     b.onclick = () => { hideMenu(); it.run(); };
     menu.append(b);
@@ -4047,23 +4058,83 @@ function dismissSearch(e) {
 document.addEventListener('pointerdown', dismissSearch);
 document.addEventListener('focusin', dismissSearch);
 
+function folderNameTaken(name, exceptId) {
+  return store.folders.some(f => f.id !== exceptId && f.name.toLowerCase() === name.toLowerCase());
+}
+function newFolder() {
+  const name = (prompt('Folder name') || '').trim();
+  if (!name) return;
+  if (folderNameTaken(name)) { toast(`There is already a folder called “${name}”.`); return; }
+  const folder = { id: uid(), name };
+  store.folders.push(folder);
+  if (!preview && store.spaces[space.id]) store.spaceFolders[space.id] = folder.id;
+  pendingEdits();
+  saveNow();
+  toast(`Folder “${name}” created${preview ? '' : ' with this space in it'}.`);
+}
+function folderMenu(folder, x, y) {
+  showMenu([
+    { label: 'Folder “' + folder.name + '”' },
+    ...(preview || store.spaceFolders[space.id] === folder.id ? [] :
+      [{ text: 'Move this space here', run: () => { store.spaceFolders[space.id] = folder.id; pendingEdits(); saveNow(); } }]),
+    { text: 'Rename folder…', run: () => {
+      const name = (prompt('Folder name', folder.name) || '').trim();
+      if (!name || name === folder.name) return;
+      if (folderNameTaken(name, folder.id)) { toast(`There is already a folder called “${name}”.`); return; }
+      folder.name = name;
+      pendingEdits();
+      saveNow();
+    } },
+    { text: 'Delete folder…', danger: true, run: () => {
+      const count = store.order.filter(id => store.spaceFolders[id] === folder.id).length;
+      if (!confirm(`Delete the folder “${folder.name}”? Its ${count === 1 ? 'space stays' : count + ' spaces stay'} in Arbor, just unfiled.`)) return;
+      store.folders = store.folders.filter(f => f.id !== folder.id);
+      for (const id of Object.keys(store.spaceFolders)) {
+        if (store.spaceFolders[id] === folder.id) delete store.spaceFolders[id];
+      }
+      pendingEdits();
+      saveNow();
+    } },
+  ], x, y);
+}
 $('#spacesBtn').onclick = e => {
   if (menu.classList.contains('open')) { hideMenu(); return; }
   const r = $('#topbar').getBoundingClientRect();
+  const spaceItem = (id, indent) => {
+    const s = store.spaces[id], c = Object.keys(s.nodes).length;
+    return { text: s.name || 'Untitled space', hint: c + (c === 1 ? ' note' : ' notes'),
+             current: id === space.id && !preview, indent, run: () => switchSpace(id) };
+  };
+  const unfiled = store.order.filter(id => !store.spaceFolders[id]);
+  const currentFolder = preview ? null : store.spaceFolders[space.id];
   showMenu([
     { label: 'Spaces' },
-    ...store.order.map(id => {
-      const s = store.spaces[id], c = Object.keys(s.nodes).length;
-      return { text: s.name || 'Untitled space', hint: c + (c === 1 ? ' note' : ' notes'), current: id === space.id && !preview, run: () => switchSpace(id) };
+    ...unfiled.map(id => spaceItem(id, false)),
+    ...store.folders.flatMap(folder => {
+      const ids = store.order.filter(id => store.spaceFolders[id] === folder.id);
+      return [
+        { label: '📁 ' + folder.name },
+        ...(ids.length ? ids.map(id => spaceItem(id, true)) : [{ text: '(empty)', indent: true, disabled: true, run: () => {} }]),
+      ];
     }),
     '-',
     { text: '＋ New space', run: () => {
       pendingEdits();
       const s = newSpace('New inquiry');
       store.spaces[s.id] = s; store.order.push(s.id);
+      if (currentFolder) store.spaceFolders[s.id] = currentFolder;
       switchSpace(s.id);
       nameEl.focus(); nameEl.select();
     } },
+    ...(readOnly() ? [] : [{ text: '＋ New folder', run: newFolder }]),
+    ...(!preview && currentFolder ? [{ text: 'Remove this space from its folder', run: () => {
+      delete store.spaceFolders[space.id];
+      pendingEdits();
+      saveNow();
+    } }] : []),
+    ...(readOnly() ? [] : store.folders.map(folder => ({
+      text: 'Folder “' + folder.name + '”…', run: () => folderMenu(folder, r.left, r.bottom + 6),
+    }))),
     { text: 'Open a file…', run: () => { fileInput.value = ''; fileInput.click(); } },
     ...(preview ? [] : [{ text: 'Version history…', run: openHistory }]),
     ...(preview ? [] : [{ text: 'Recently Deleted…', run: openTrash }]),
@@ -4097,6 +4168,7 @@ async function deleteSpace() {
   delete store.views[id];
   delete store.autoTidy[id];
   delete store.spaceThemes[id];
+  delete store.spaceFolders[id];
   if (!store.order.length) { const s = newSpace('First inquiry'); store.spaces[s.id] = s; store.order.push(s.id); }
   store.currentId = store.order[0];
   space = store.spaces[store.currentId];
@@ -4939,7 +5011,7 @@ $('#recoveryFile').onchange = async e => {
   try {
     const obj = await SpaceCodec.readFile(file);
     let list;
-    if (obj?.format === BACKUP_FORMAT && !(obj.version > 4)) list = obj.spaces;
+    if (obj?.format === BACKUP_FORMAT && !(obj.version > 5)) list = obj.spaces;
     else if (obj?.format === SpaceCodec.FORMAT && !(obj.version > SpaceCodec.VERSION)) list = [obj.space];
     if (!Array.isArray(list) || !list.length) throw new Error('Choose a supported Arbor backup or space file.');
     const next = { ...emptyStore(), spaces: {}, order: [] };
@@ -4954,6 +5026,12 @@ $('#recoveryFile').onchange = async e => {
       }
       next.spaces[s.id] = s;
       next.order.push(s.id);
+    }
+    if (Array.isArray(obj.folders)) {
+      next.folders = obj.folders.filter(f => record(f) && typeof f.id === 'string')
+        .map(f => ({ id: f.id, name: String(f.name || 'Folder') }));
+      const ids = new Set(next.folders.map(f => f.id));
+      for (const id of next.order) if (ids.has(obj.spaceFolders?.[id])) next.spaceFolders[id] = obj.spaceFolders[id];
     }
     next.currentId = next.order[0];
     await replaceDamaged(JSON.stringify(next), 'Restore from this file');
@@ -5076,7 +5154,8 @@ function stopBackup() {
 // Export directly from memory, including edits the browser could not save.
 function downloadBackupFile() {
   const spaces = store.order.map(id => SpaceCodec.encode(store.spaces[id]).space);
-  const obj = { format: BACKUP_FORMAT, version: spaces.some(hasCollapsed) ? 4 : 3, created: Date.now(), spaces };
+  const obj = { format: BACKUP_FORMAT, version: store.folders.length ? 5 : spaces.some(hasCollapsed) ? 4 : 3, created: Date.now(), spaces };
+  if (store.folders.length) { obj.folders = store.folders; obj.spaceFolders = store.spaceFolders; }
   const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' }));
   const a = document.createElement('a');
   a.href = url;
@@ -5108,7 +5187,20 @@ function downloadAllSpaces() {
 /** A backup file: add its spaces, skipping ones that are already here unchanged. */
 function restoreBackup(obj) {
   if (!Array.isArray(obj.spaces)) { toast('This backup file is damaged.'); return; }
-  if (obj.version > 4) { toast('This backup was made with a newer version of Arbor.'); return; }
+  if (obj.version > 5) { toast('This backup was made with a newer version of Arbor.'); return; }
+  // Folders merge by ID, then by name, so restoring twice does not duplicate them.
+  const folderMap = new Map();
+  for (const f of Array.isArray(obj.folders) ? obj.folders : []) {
+    if (!record(f) || typeof f.id !== 'string') continue;
+    const name = String(f.name || 'Folder');
+    let mine = store.folders.find(x => x.id === f.id) || store.folders.find(x => x.name === name);
+    if (!mine) { mine = { id: uid(), name }; store.folders.push(mine); }
+    folderMap.set(f.id, mine.id);
+  }
+  const fileSpace = (spaceId, rawId) => {
+    const folderId = folderMap.get(obj.spaceFolders?.[rawId]);
+    if (folderId) store.spaceFolders[spaceId] = folderId;
+  };
   let added = 0, same = 0;
   for (const raw of obj.spaces) {
     let s;
@@ -5117,12 +5209,14 @@ function restoreBackup(obj) {
     const mine = store.spaces[s.id];
     if (mine && mine.name === s.name && JSON.stringify(mine.nodes) === JSON.stringify(s.nodes)
         && JSON.stringify(mine.oppositions) === JSON.stringify(s.oppositions)
-        && (!s.settings || JSON.stringify(shareSettings(mine)) === JSON.stringify(s.settings))) { same++; continue; }
+        && (!s.settings || JSON.stringify(shareSettings(mine)) === JSON.stringify(s.settings))) { fileSpace(s.id, s.id); same++; continue; }
+    const rawId = s.id;
     if (mine || !s.id) { s.id = uid(); s.name = (s.name || 'Untitled space') + ' (from backup)'; }
     importSettings(s.id, s.settings);
     delete s.settings;
     store.spaces[s.id] = s;
     store.order.push(s.id);
+    fileSpace(s.id, rawId);
     added++;
   }
   if (added) pendingEdits();
