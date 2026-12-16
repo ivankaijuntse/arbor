@@ -195,15 +195,17 @@ and copy the entire space. You can’t revoke a snapshot after sending it.
 
 - **Copy link:** the whole space is packed into the link itself, so it isn't stored on any
   server. Whoever opens it sees a read-only preview and can save their own copy.
-- **Download file** saves the space as `<name>.arbor.json`. Drop it onto Arbor or use
-  **Open a file…** in the spaces menu. Files and backups over 8 MiB ask for confirmation.
+- **Download file** saves the space as `<name>.arbor`, a compact binary file
+  (about a quarter of the size of the old JSON format, which still opens).
+  Drop it onto Arbor or use **Open a file…** in the spaces menu. Files and
+  backups over 8 MiB ask for confirmation.
 
 ### Protect a link or file
 
 1. Select **Protect with a password**. Enter and confirm a unique passphrase
    of at least 12 characters. A longer phrase of random words is a good choice.
 2. Choose **Create protected share**, then **Copy link** or **Download file**.
-   The file is named `Protected.arbor.json` to keep the space name private.
+   The file is named `Protected.arbor` to keep the space name private.
 3. Send the password separately, ideally through a different channel. The
    recipient enters it to unlock a read-only preview. **Arbor can’t recover
    lost passwords.** If you still have the original, create a new share.

@@ -9,6 +9,17 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Files now save as compact binary in `index.html`
+  instead of pretty-printed JSON. Measured on the 13-note example:
+  6,465 bytes of JSON vs 1,566 bytes binary. Format: `ARBOR` magic, kind
+  byte (`S` space, `B` backup, `P` protected), version 1, flags (deflate),
+  then a varint/length-prefixed payload preserving space/note IDs,
+  timestamps, exact float positions, child order, settings, folds and
+  folders, so backup recognition is unchanged. Share files, folder-backup
+  files, all-space backups and protected files are all `.arbor` now;
+  protected payloads compress before encryption with a flag byte. Old
+  `.arbor.json` space/backup/protected files still open. Updated README
+  and tests (downloaded files are read back through `SpaceCodec.readFile`).
 - **2026-12-15** — Added folders for organizing spaces in `index.html`.
   `store.folders` (`[{id, name}]`) and `store.spaceFolders`
   (`{spaceId: folderId}`) are local organization, validated in
@@ -307,9 +318,10 @@ purpose (the owner asked for no arrows or curves).
   the current space's folder. Folder actions hide in previews/read-only.
 - **Share link:** the whole space travels in the URL after `#s=`, so nothing is uploaded.
   Opening a link shows a read-only **preview** with "Save a copy".
-- **Share file:** `<name>.arbor.json` can be downloaded, or opened by drag-and-drop or the file
-  picker. Files and backups over 8 MiB require confirmation before reading.
-- Ordinary snapshots remain readable. Selecting password protection clears the
+- **Share file:** `<name>.arbor` (binary, see Data shapes) can be downloaded, or opened by
+  drag-and-drop or the file picker. Older `<name>.arbor.json` files still open.
+  Files and backups over 8 MiB require confirmation before reading.
+- Ordinary snapshots are not encrypted. Selecting password protection clears the
   plain outputs. Require 12 characters excluding outer whitespace, then derive
   keys from the exact input. Opening a protected preview asks for a password.
   Re-sharing that preview starts with protection selected and a new password
@@ -347,12 +359,15 @@ purpose (the owner asked for no arrows or curves).
 - **Back up automatically…** (Chrome and Edge on a computer, via the File System Access API):
   - You pick a folder once, ideally one synced by OneDrive or Google Drive.
   - Arbor writes every space there 3 seconds after a change, as
-    `<name> (<id8>).arbor.json`, in the normal space-file format.
+    `<name> (<id8>).arbor`, in the normal space-file format. (Files written
+    by older versions as `.arbor.json` are replaced on the next backup.)
   - Renaming a space replaces its file. Deleted spaces keep their last file.
   - The folder handle is stored in IndexedDB (`arbor` db, `kv` store, key `backupDir`).
-  - After a browser restart, the browser may ask again: a toast offers **Resume**.
-- **Download all spaces** works in every browser. It saves one file,
-  `Arbor backup <date>.arbor.json`, as `{ format: 'arbor-backup', version, created, spaces: [...] }`.
+  - After a browser restart, the browser may ask again: the top bar shows
+    **Backup paused**; click it to resume.
+- **Download all spaces** works in every browser. It saves one binary file,
+  `Arbor backup <date>.arbor`, carrying the same
+  `{ format: 'arbor-backup', version, created, spaces: [...] }` object.
   Backups with folders use version 5 and carry `folders`/`spaceFolders`;
   with collapsed branches version 4, others version 3. Versions
   1 and 2 still open. Collapse, opposition and shared settings count as changes.
@@ -500,6 +515,14 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
   `space.settings = { theme, autoTidy }`. Versions 1–3 still open. Only portable
   snapshots and previews keep settings directly on a space. Imported preferences live
   outside undo snapshots in `store.spaceThemes` and `store.autoTidy`.
+- Files save that envelope as binary: `ARBOR` magic, kind byte (`S` space,
+  `B` backup, `P` protected), format version 1, flags (bit 0: deflate-raw),
+  then a payload of varints, length-prefixed UTF-8 and float64 positions
+  (`binaryFile`, `writeSpacePayload`/`readSpacePayload`,
+  `encodeBackupPayload`/`decodeBackupPayload`). Unlike links, payloads keep
+  space/note IDs, timestamps, exact positions and child order. `readFile`
+  sniffs the magic and falls back to JSON, so `.arbor.json` files still open.
+  Version any payload change and keep old readers.
 - Link versions 5 and 6 use `#s=d` + base64url(raw DEFLATE of binary data) or `#s=b` + base64url(bytes)
   when compression is unavailable or doesn't shrink the payload. No data goes to a server.
   - `encodeLink` and `decodeLink` use unsigned base-128 integers and length-prefixed UTF-8.
@@ -514,8 +537,11 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
 - Protected shares use Web Crypto. `#s=e` carries a base64url envelope around
   the ASCII kind byte (`b` or `d`) and binary link payload. Compress before
   encryption. Apply the original link limits after allowing 46 extra bytes.
-  Files contain `{ format: 'arbor-encrypted', data }` with a base64url envelope
-  around UTF-8 JSON from `SpaceCodec.encode`. Never use link limits for files.
+  Protected files are binary (`ARBOR` + `P`): the raw envelope around a flag
+  byte plus the (usually deflated) binary space payload. Older files with a
+  `{ format: 'arbor-encrypted', data }` JSON envelope around UTF-8 JSON still
+  open; their payload starts with `{` instead of a flag byte. Never use link
+  limits for files.
   - Envelope v1 starts with byte 1, 16 random salt bytes and a 12-byte random
     IV, then AES-256-GCM ciphertext with a 16-byte tag. Authenticate the UTF-8
     context `arbor/link/v1` or `arbor/file/v1`. Derive independent nonextractable
