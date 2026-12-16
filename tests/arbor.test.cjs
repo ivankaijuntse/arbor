@@ -897,6 +897,7 @@ test('folders organize spaces in the menu, persist, and ride along in backups', 
   const backup = await readDownloaded(page, readFileSync(await (await download).path()));
   assert.equal(backup.version, 5);
   assert.deepEqual(backup.folders.map(f => f.name), ['Philosophy', 'Ethics']);
+  page.once('dialog', d => d.accept());
   await page.setInputFiles('#fileInput', { name: 'backup.arbor.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
   await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('already here'));
   assert.equal(await page.evaluate(k => JSON.parse(localStorage.getItem(k)).folders.length, key), 2);
@@ -968,6 +969,97 @@ test('pins, colors and tie descriptions round-trip and Tidy respects pins', asyn
     return [n.x, n.y];
   }, before.childTitle);
   assert.deepEqual(after, before.pinnedAt);
+});
+
+test('exports as Markdown, SVG and PNG', async t => {
+  const page = await example(t);
+  let download = page.waitForEvent('download');
+  await menu(page, 'Export as Markdown');
+  let file = await download;
+  assert.match(file.suggestedFilename(), /\.md$/);
+  const md = readFileSync(await file.path(), 'utf8');
+  assert.match(md, /^# /);
+  assert.match(md, /Reliabilism.*opposes.*Virtue epistemology/);
+  download = page.waitForEvent('download');
+  await menu(page, 'Export as SVG');
+  file = await download;
+  assert.match(file.suggestedFilename(), /\.svg$/);
+  assert.match(readFileSync(await file.path(), 'utf8'), /<svg[\s\S]*<rect/);
+  download = page.waitForEvent('download');
+  await menu(page, 'Export as PNG');
+  file = await download;
+  assert.match(file.suggestedFilename(), /\.png$/);
+  assert.deepEqual([...readFileSync(await file.path()).subarray(1, 4)], [0x50, 0x4e, 0x47]);
+});
+
+test('minimap, presentation mode and privacy mode', async t => {
+  const page = await example(t);
+  await menu(page, 'Show minimap');
+  await page.waitForSelector('#minimap:not([hidden])');
+  await menu(page, 'Hide minimap');
+  await page.waitForSelector('#minimap[hidden]', { state: 'attached' });
+  await menu(page, 'Present');
+  await page.waitForSelector('#presentBar:not([hidden])');
+  assert.match(await page.locator('#presentCount').textContent(), /1 \/ 13/);
+  await page.click('#presentNext');
+  assert.match(await page.locator('#presentCount').textContent(), /2 \/ 13/);
+  await page.keyboard.press('ArrowRight');
+  assert.match(await page.locator('#presentCount').textContent(), /3 \/ 13/);
+  await page.click('#presentClose');
+  await page.waitForSelector('#presentBar[hidden]', { state: 'attached' });
+  await menu(page, 'Privacy mode');
+  assert.equal(await page.evaluate(() => document.body.classList.contains('privacy')), true);
+  await menu(page, 'Privacy mode off');
+  assert.equal(await page.evaluate(() => document.body.classList.contains('privacy')), false);
+});
+
+test('deep trees pack and normalize without recursion; backup restore asks first', async t => {
+  const page = await example(t);
+  const depth = await page.evaluate(async () => {
+    const nodes = {};
+    for (let i = 0; i < 3000; i++) {
+      nodes['n' + i] = { id: 'n' + i, title: 'N' + i, text: '', parents: i ? ['n' + (i - 1)] : [],
+                         children: i < 2999 ? ['n' + (i + 1)] : [], x: i * 10, y: 0, created: 1 };
+    }
+    const deep = { id: 'deep', name: 'Deep', rootId: 'n0', nodes, oppositions: [] };
+    const link = await Arbor.SpaceCodec.toLink(deep, 'https://example.test/');
+    const back = await Arbor.SpaceCodec.fromLink(link);
+    return Object.keys(back.nodes).length;
+  });
+  assert.equal(depth, 3000);
+  // Cancelling the restore confirmation changes nothing.
+  const before = await page.evaluate(k => JSON.parse(localStorage.getItem(k)).order.length, key);
+  page.once('dialog', d => d.dismiss());
+  await page.setInputFiles('#fileInput', {
+    name: 'backup.arbor.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ format: 'arbor-backup', version: 3, created: 1,
+      spaces: [{ id: 'x1', name: 'Other', rootId: null, nodes: {}, oppositions: [] }] })),
+  });
+  await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('Restore cancelled'));
+  assert.equal(await page.evaluate(k => JSON.parse(localStorage.getItem(k)).order.length, key), before);
+});
+
+test('protected backup downloads encrypted and restores after unlock', async t => {
+  const page = await example(t);
+  const answers = ['correct horse battery', 'correct horse battery'];
+  page.on('dialog', d => d.accept(answers.shift()));
+  const download = page.waitForEvent('download');
+  await menu(page, 'Download protected backup');
+  const file = await download;
+  assert.equal(file.suggestedFilename(), 'Protected backup.arbor');
+  const buffer = readFileSync(await file.path());
+  assert.equal(String.fromCharCode(buffer[5]), 'P');
+  assert.ok(!buffer.includes('knowledge'));
+  const recipient = await profile(t);
+  const copy = await recipient.newPage();
+  await copy.goto(url);
+  await editable(copy);
+  copy.on('dialog', d => d.accept());
+  await copy.setInputFiles('#fileInput', { name: 'Protected backup.arbor', mimeType: 'application/octet-stream', buffer });
+  await copy.waitForSelector('#unlockDialog[open]');
+  await copy.fill('#unlockPassword', 'correct horse battery');
+  await copy.click('#unlockBtn');
+  await copy.waitForFunction(() => document.querySelector('#toast').textContent.includes('Restored'));
 });
 
 test('files save as compact binary, keep full fidelity, and old JSON files still open', async t => {
@@ -1675,6 +1767,7 @@ test('nested collapses survive uncompressed links and restoring a backup', async
   const copy = await recipient.newPage();
   await copy.goto(url);
   await editable(copy);
+  copy.once('dialog', d => d.accept());
   await copy.setInputFiles('#fileInput', { name: 'backup.arbor.json', mimeType: 'application/json', buffer: backup });
   await copy.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces.s, key);
   await menu(copy, 'Layout');
