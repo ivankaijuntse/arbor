@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-cX3/jIC9L+KYsvGajehZBB9MQVj3hxWwBegZRLDhhvo='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-j/a5KK9xo1LE8zq8dx5KLIJIjI9CWMwpjXMKXWW31Eg='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -391,16 +391,17 @@
   #recovery button { display: block; width: 100%; padding: 10px; margin-top: 8px; }
   #recovery button[hidden] { display: none; }
   #recoveryError { color: var(--danger); }
-  #historyDialog, #trashDialog { width: min(470px, calc(100% - 24px)); padding: 20px; color: var(--ink); background: var(--paper); }
-  #historyDialog::backdrop, #trashDialog::backdrop { background: var(--backdrop); }
-  #historyDialog h2, #trashDialog h2 { font: 400 24px var(--serif); margin: 0 0 4px; }
-  #historyDialog p, #trashDialog p { margin: 6px 0 14px; color: var(--ink-soft); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+  #historyDialog, #trashDialog, #statsDialog { width: min(470px, calc(100% - 24px)); padding: 20px; color: var(--ink); background: var(--paper); }
+  #historyDialog::backdrop, #trashDialog::backdrop, #statsDialog::backdrop { background: var(--backdrop); }
+  #historyDialog h2, #trashDialog h2, #statsDialog h2 { font: 400 24px var(--serif); margin: 0 0 4px; }
+  #historyDialog p, #trashDialog p, #statsDialog p { margin: 6px 0 14px; color: var(--ink-soft); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
   #historyClose, #trashClose { float: right; }
   #trashList { max-height: 58vh; overflow: auto; }
   #trashList section { border-top: 1px solid var(--rule); padding: 12px 0; overflow-wrap: anywhere; }
   #trashList strong { font: 500 16px var(--serif); }
   #trashList p { font-size: 12px; margin: 4px 0 8px; }
   #trashList .danger { margin-left: 6px; }
+  .stats-row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid var(--paper-2); font-size: 13.5px; }
   #historyDialog [aria-pressed="true"] { color: var(--paper); background: var(--ink); }
   #historyList { max-height: 48vh; overflow: auto; margin-top: 12px; }
   #historyList button { display: flex; justify-content: space-between; width: 100%; border-top: 1px solid var(--rule); border-radius: 0; padding: 12px 4px; }
@@ -691,6 +692,12 @@
   <button class="btn" id="historyDaily" aria-pressed="false">Daily</button>
   <div id="historyList" aria-live="polite"></div>
   <p>Preview a version, then restore it as a separate space. Your current space stays intact.</p>
+</dialog>
+<dialog class="card" id="statsDialog" aria-labelledby="statsTitle">
+  <button class="btn icon" id="statsClose" aria-label="Close statistics" autofocus>×</button>
+  <h2 id="statsTitle">Space statistics</h2>
+  <p id="statsSpace"></p>
+  <div id="statsList"></div>
 </dialog>
 <dialog class="card" id="recovery" aria-labelledby="recoveryTitle">
   <h2 id="recoveryTitle">Recover your spaces</h2>
@@ -2176,6 +2183,64 @@ function lineCovers({ a, b }, p) {
   const x = b.x - a.x, y = b.y - a.y, dx = p.x - a.x, dy = p.y - a.y;
   const dot = dx * x + dy * y, len2 = x * x + y * y;
   return dot > 0 && dot < len2 && (dx * y - dy * x) ** 2 < p.r ** 2 * len2;
+}
+
+/* Mathematical tidiness: one comparable number for a layout. Crossings and
+   overlaps dominate; covered notes, long lines and (when `before` positions
+   are given) movement count for less. 100 is a layout with nothing to fix;
+   the score only falls as problems accumulate, so layouts of the same space
+   can be compared before and after Tidy. */
+function layoutScore(before = null) {
+  const points = new Map(Object.keys(space.nodes).map(k => [k, layoutCircle(T(k))]));
+  const edges = [];
+  for (const [id, a] of points) for (const c of N(id).children) edges.push({ a, b: points.get(c) });
+  for (const [p, c] of space.oppositions) {
+    if (!N(p).parents.includes(c) && !N(c).parents.includes(p)) edges.push({ a: points.get(p), b: points.get(c) });
+  }
+  let crossings = 0, covered = 0, length = 0;
+  for (let i = 0; i < edges.length; i++) {
+    length += Math.hypot(edges[i].b.x - edges[i].a.x, edges[i].b.y - edges[i].a.y);
+    for (let j = i + 1; j < edges.length; j++) if (tiesCross(edges[i], edges[j])) crossings++;
+    for (const p of points.values()) if (lineCovers(edges[i], p)) covered++;
+  }
+  let overlaps = 0;
+  const list = [...points.values()];
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    if ((list[i].x - list[j].x) ** 2 + (list[i].y - list[j].y) ** 2 < (list[i].r + list[j].r + GAP) ** 2) overlaps++;
+  }
+  let movement = 0;
+  if (before) for (const [id, p] of points) {
+    const was = before.get(id);
+    if (was) movement += Math.hypot(p.x - was.x, p.y - was.y);
+  }
+  const meanLength = edges.length ? length / edges.length : 0;
+  const penalty = crossings * 6 + overlaps * 10 + covered * 3
+    + Math.max(0, meanLength - 3 * MIN_EDGE) / MIN_EDGE
+    + (before ? movement / (50 * MIN_EDGE) : 0);
+  return { score: Math.max(0, Math.round(100 / (1 + penalty / 25))), crossings, overlaps, covered, meanLength, movement };
+}
+function spaceStats() {
+  const nodes = Object.values(space.nodes);
+  const depth = new Map();
+  const queue = nodes.filter(n => !n.parents.length).map(n => [n.id, 0]);
+  while (queue.length) {
+    const [id, d] = queue.shift();
+    if ((depth.get(id) ?? -1) >= d) continue;
+    depth.set(id, d);
+    for (const c of N(id).children) queue.push([c, d + 1]);
+  }
+  const words = nodes.reduce((k, n) => k + (n.title + ' ' + n.text).trim().split(/\s+/).filter(Boolean).length, 0);
+  return {
+    notes: nodes.length,
+    branches: nodes.reduce((k, n) => k + n.children.length, 0),
+    oppositions: space.oppositions.length,
+    roots: nodes.filter(n => !n.parents.length).length,
+    leaves: nodes.filter(n => !n.children.length).length,
+    shared: nodes.filter(n => n.parents.length > 1).length,
+    depth: depth.size ? Math.max(...depth.values()) + 1 : 0,
+    words,
+    ...layoutScore(),
+  };
 }
 
 /** Compare small, local alternatives to the normal layout. Keep the original
@@ -4382,6 +4447,7 @@ function openSpacesMenu() {
     { text: 'Open a file', run: () => { fileInput.value = ''; fileInput.click(); } },
     ...(preview ? [] : [{ text: 'Version history', run: openHistory }]),
     ...(preview ? [] : [{ text: 'Recently Deleted', run: openTrash }]),
+    { text: 'Space statistics', run: openStats },
     '-',
     ...backupMenuItems(),
     ...(readOnly() ? [] : [{ text: 'Delete this space', danger: true, run: deleteSpace }]),
@@ -5116,6 +5182,29 @@ async function recordVersion(prior, next) {
   });
   historyHint.set(key, saved);
 }
+const statsDialog = $('#statsDialog');
+$('#statsClose').onclick = () => statsDialog.close();
+function openStats() {
+  const st = spaceStats();
+  $('#statsSpace').textContent = space.name;
+  const rows = [
+    ['Tidiness score', st.score + ' / 100'],
+    ['Notes', st.notes], ['Branches', st.branches], ['Oppositions', st.oppositions],
+    ['Starting notes', st.roots], ['End notes', st.leaves],
+    ['Notes with several parents', st.shared], ['Deepest chain', st.depth],
+    ['Words', st.words], ['Crossing lines', st.crossings],
+    ['Overlapping notes', st.overlaps], ['Notes under a line', st.covered],
+  ];
+  $('#statsList').replaceChildren(...rows.map(([label, value]) => {
+    const row = document.createElement('div');
+    row.className = 'stats-row';
+    const a = document.createElement('span'); a.textContent = label;
+    const b = document.createElement('b'); b.textContent = value;
+    row.append(a, b);
+    return row;
+  }));
+  statsDialog.showModal();
+}
 const historyDialog = $('#historyDialog');
 const historyList = $('#historyList');
 $('#historyClose').onclick = () => historyDialog.close();
@@ -5593,7 +5682,7 @@ async function boot() {
 boot();
 
 // Exposed for future sharing work and for debugging.
-window.Arbor = { SpaceCodec, get space() { return space; } };
+window.Arbor = { SpaceCodec, layoutScore, spaceStats, get space() { return space; } };
 })();
 </script>
 </body>
