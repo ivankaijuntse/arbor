@@ -176,10 +176,11 @@ temporary. **Save a copy** keeps the original shared state.
   rename the current space. On phones, tap the name to expand it across the bar.
   Edits save as you type. Tap **Done**, press Enter or tap empty canvas to bring
   back the toolbar. That first tap on the canvas won't create a note.
-- **Folders** organize spaces in the spaces menu. **＋ New folder** creates one with
-  the current space in it; **Folder “…”** moves the current space there, renames the
-  folder, or deletes it (its spaces stay, just unfiled). A new space made while you
-  are in a filed space joins the same folder. Folders travel in backup files.
+- **Folders** organize spaces in the spaces menu, marked with a small tree.
+  **＋ New folder** creates an empty one; drag a space onto a folder to file it,
+  or onto **Spaces** to unfile it. Click a folder to rename or delete it (its
+  spaces stay, just unfiled). A new space made while you are in a filed space
+  joins the same folder. Folders travel in backup files.
 - **Auto tidy:** a switch in the bottom bar, set separately for each space. While it's on, the
   space re-arranges itself after every change.
 - **Notes with several parents** start between their parents. Tidy can adjust their positions
@@ -197,7 +198,7 @@ and copy the entire space. You can’t revoke a snapshot after sending it.
   server. Whoever opens it sees a read-only preview and can save their own copy.
 - **Download file** saves the space as `<name>.arbor`, a compact binary file
   (about a quarter of the size of the old JSON format, which still opens).
-  Drop it onto Arbor or use **Open a file…** in the spaces menu. Files and
+  Drop it onto Arbor or use **Open a file** in the spaces menu. Files and
   backups over 8 MiB ask for confirmation.
 
 ### Protect a link or file
@@ -228,7 +229,7 @@ Use **Download file** for larger spaces or when a messaging app cuts off a link.
 
 ## Your data
 
-**Recently Deleted** — Open the spaces menu and choose **Recently Deleted…**
+**Recently Deleted** — Open the spaces menu and choose **Recently Deleted**
 to recover notes and whole spaces for 30 days. Notes deleted together return as
 a group. Arbor reconnects them where possible, skipping missing notes and loops.
 Restoring a whole space brings back its settings and version history.
@@ -238,7 +239,7 @@ backups. **Delete forever** removes an item from Recently Deleted immediately.
 Existing backups and earlier versions can still contain those notes. If Arbor
 cannot store a recovery copy, it cancels the deletion.
 
-**Version history** — Open the spaces menu and choose **Version history…**. Pick
+**Version history** — Open the spaces menu and choose **Version history**. Pick
 **15 minutes** for the ten most recent checkpoints or **Daily** for up to seven
 days with edits. Choose **Preview** to inspect a version, then **Restore copy** to
 open it as a separate space. The current version stays intact.
@@ -284,15 +285,15 @@ by anyone with access to them, including through a synced folder.
 
 - Clearing your browser's site data deletes them.
 - They don't sync between devices or browsers.
-- **Automatic backup** (Chrome or Edge on a computer): click **Back up…** in the top bar
-  (or **Back up automatically…** in the spaces menu) and pick a folder. A folder inside
+- **Automatic backup** (Chrome or Edge on a computer): click **Back up** in the top bar
+  (or **Back up automatically** in the spaces menu) and pick a folder. A folder inside
   OneDrive or Google Drive also syncs it to the cloud. Arbor then saves every space there
   a few seconds after each change, and the top bar quietly shows **✓ Backed up**, like
   Google Docs' save status. If the folder needs permission again, it shows
   **Backup paused** there; click it to resume.
 - **Any browser:** **Download all spaces** in the spaces menu saves one backup file. If you
   haven't backed up for a week, **Download backup** appears in the top bar.
-- **Restoring:** open a backup file with **Open a file…**, or drop it onto Arbor. Spaces that
+- **Restoring:** open a backup file with **Open a file**, or drop it onto Arbor. Spaces that
   aren't already there are added back.
 
 ## Running it locally

@@ -9,6 +9,11 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Folder menu rework in `index.html`: folders are created
+  empty (no space needed), spaces drag onto folder headers to file and onto
+  **Spaces** to unfile, the folder icon is the tree logo, the duplicate
+  per-folder menu line and "(empty)" line are gone, and ellipses were removed
+  from top-bar/spaces-menu labels. Updated README and tests.
 - **2026-12-15** — Files now save as compact binary in `index.html`
   instead of pretty-printed JSON. Measured on the 13-note example:
   6,465 bytes of JSON vs 1,566 bytes binary. Format: `ARBOR` magic, kind
@@ -311,11 +316,13 @@ purpose (the owner asked for no arrows or curves).
   A shared link is still a preview. It cannot take over a local space.
 - Several **spaces** (separate trees) can be switched and renamed from the top bar.
 - **Folders** organize spaces in the spaces menu: unfiled spaces first, then
-  each folder (`📁` label) with its spaces indented. `＋ New folder` files
-  the current space; the `Folder "…"` submenu moves the current space there,
-  renames, or deletes the folder (spaces become unfiled, never deleted).
+  each folder as one header line (tree icon, like the brand) with its spaces
+  indented; no extra per-folder lines. `＋ New folder` creates an empty folder.
+  Drag a space onto a folder header (or a space in it) to file it, and onto
+  the **Spaces** label or an unfiled space to unfile it. Clicking a folder
+  header renames or deletes it (spaces become unfiled, never deleted).
   Duplicate folder names are refused case-insensitively. A new space inherits
-  the current space's folder. Folder actions hide in previews/read-only.
+  the current space's folder. Dragging hides in previews/read-only.
 - **Share link:** the whole space travels in the URL after `#s=`, so nothing is uploaded.
   Opening a link shows a read-only **preview** with "Save a copy".
 - **Share file:** `<name>.arbor` (binary, see Data shapes) can be downloaded, or opened by
@@ -356,7 +363,7 @@ purpose (the owner asked for no arrows or curves).
   or initialize folder backups while `recovery` is set. `replaceDamaged` checks
   that the primary record is unchanged under the store lock and asks for consent
   before replacing it. Keep recovery data local and separate from `backupDir`.
-- **Back up automatically…** (Chrome and Edge on a computer, via the File System Access API):
+- **Back up automatically** (Chrome and Edge on a computer, via the File System Access API):
   - You pick a folder once, ideally one synced by OneDrive or Google Drive.
   - Arbor writes every space there 3 seconds after a change, as
     `<name> (<id8>).arbor`, in the normal space-file format. (Files written
@@ -373,12 +380,12 @@ purpose (the owner asked for no arrows or curves).
   1 and 2 still open. Collapse, opposition and shared settings count as changes.
   Restoring merges folders by ID, then by name, and files restored spaces
   (including unchanged ones) accordingly.
-- Opening a backup file with "Open a file…" or by dropping it **restores** it:
+- Opening a backup file with "Open a file" or by dropping it **restores** it:
   - Spaces not already present are added.
   - Unchanged ones are skipped.
   - A changed one comes back as "<name> (from backup)".
 - Backup state shows quietly in the top bar (`#backupStatus`,
-  `updateBackupStatus`), like Google Docs' save status: "Back up…" until a
+  `updateBackupStatus`), like Google Docs' save status: "Back up" until a
   folder is chosen, then "✓ Backed up" (the folder name is in the tooltip).
   Clicking it chooses/changes the folder, resumes a paused backup, or
   downloads a backup, depending on state. Icon only at phone width; hidden
