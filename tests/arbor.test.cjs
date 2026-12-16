@@ -804,7 +804,7 @@ test('backup state sits quietly in the top bar instead of toasts', async t => {
   await page.goto(url);
   await editable(page);
   const status = page.locator('#backupStatus');
-  await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Back up…');
+  await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Back up');
   assert.equal(await page.locator('#savedPill').count(), 0);
   assert.equal(await page.locator('#toast.show').count(), 0);   // no prompt on open
   await status.click();
@@ -848,19 +848,47 @@ test('folders organize spaces in the menu, persist, and ride along in backups', 
   await editable(page);
   await page.click('#spacesBtn');
   const menuText = await page.locator('#menu').textContent();
-  assert.ok(menuText.indexOf('Loose space') < menuText.indexOf('📁 Philosophy'));
-  assert.ok(menuText.indexOf('📁 Philosophy') < menuText.indexOf('Filed space'));
+  assert.ok(menuText.indexOf('Loose space') < menuText.indexOf('Philosophy'));
+  assert.ok(menuText.indexOf('Philosophy') < menuText.indexOf('Filed space'));
+  assert.ok(!menuText.includes('📁') && !menuText.includes('…') && !menuText.includes('Folder “'));
+  assert.equal(await page.locator('#menu button.folder-head svg').count(), 1);   // tree icon, not a folder emoji
   assert.equal(await page.getByRole('menuitem', { name: /Filed space/ }).evaluate(b => b.style.paddingLeft), '26px');
   await page.keyboard.press('Escape');
   await page.click('#canvas', { position: { x: 600, y: 500 } });
 
-  // Creating a folder files the current space in it.
+  // Creating a folder stands alone: it does not file the current space.
   page.once('dialog', d => d.accept('Ethics'));
   await menu(page, '＋ New folder');
   await page.waitForFunction(k => {
     const s = JSON.parse(localStorage.getItem(k));
-    return s.folders.length === 2 && s.spaceFolders.s1 === s.folders[1].id;
+    return s.folders.length === 2 && !s.spaceFolders.s1;
   }, key);
+  assert.ok(!(await page.locator('#menu').textContent()).includes('(empty)'));
+
+  // Drag a space onto a folder to file it, then onto Spaces to unfile it.
+  const dragSpace = (from, to) => page.evaluate(([from, to]) => {
+    const items = [...document.querySelectorAll('#menu button, #menu .label')];
+    const source = items.find(el => el.textContent.includes(from));
+    const target = items.find(el => el.textContent.trim() === to || el.textContent.includes(to));
+    const dataTransfer = new DataTransfer();
+    source.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }));
+    target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer }));
+    target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+  }, [from, to]);
+  await dragSpace('Loose space', 'Ethics');
+  await page.waitForFunction(k => {
+    const s = JSON.parse(localStorage.getItem(k));
+    return s.spaceFolders.s1 === s.folders[1].id;
+  }, key);
+  assert.ok(!(await page.locator('#menu').textContent()).includes('Remove this space'));
+  await dragSpace('Loose space', 'Spaces');
+  await page.waitForFunction(k => !JSON.parse(localStorage.getItem(k)).spaceFolders.s1, key);
+  await dragSpace('Loose space', 'Ethics');
+  await page.waitForFunction(k => {
+    const s = JSON.parse(localStorage.getItem(k));
+    return s.spaceFolders.s1 === s.folders[1].id;
+  }, key);
+  await page.click('#canvas', { position: { x: 600, y: 500 } });
 
   // Backups carry folders (version 5) and restoring does not duplicate them.
   const download = page.waitForEvent('download');
@@ -874,8 +902,9 @@ test('folders organize spaces in the menu, persist, and ride along in backups', 
 
   // Deleting a folder unfiles its spaces without deleting them.
   page.once('dialog', d => d.accept());
-  await menu(page, 'Folder “Ethics”…');
-  await page.getByRole('menuitem', { name: 'Delete folder…' }).click();
+  await page.click('#spacesBtn');
+  await page.locator('#menu button.folder-head', { hasText: 'Ethics' }).click();
+  await page.getByRole('menuitem', { name: 'Delete folder' }).click();
   await page.waitForFunction(k => {
     const s = JSON.parse(localStorage.getItem(k));
     return s.folders.length === 1 && !s.spaceFolders.s1 && s.spaces.s1;
@@ -883,7 +912,7 @@ test('folders organize spaces in the menu, persist, and ride along in backups', 
   await page.reload();
   await editable(page);
   await page.click('#spacesBtn');
-  assert.match(await page.locator('#menu').textContent(), /📁 Philosophy/);
+  assert.equal(await page.locator('#menu button.folder-head').textContent(), 'Philosophy');
 });
 
 test('files save as compact binary, keep full fidelity, and old JSON files still open', async t => {

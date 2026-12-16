@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-vyUY+XGEcvsxplpwLMW38xD/GWmCj586GKWGz5QrdD4='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-cX3/jIC9L+KYsvGajehZBB9MQVj3hxWwBegZRLDhhvo='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -308,6 +308,13 @@
   #menu .hint { color: var(--ink-soft); font-size: 12px; }
   #menu hr { border: 0; border-top: 1px solid var(--paper-2); margin: 4px 2px; }
   #menu .label { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-soft); padding: 6px 10px 3px; }
+  #menu button.folder-head { font-weight: 600; align-items: center; justify-content: flex-start; }
+  #menu button.folder-head svg { width: 15px; height: 15px; flex: none; }
+  #menu button.folder-head .logo-bg { fill: var(--paper-2); }
+  #menu button.folder-head .logo-tree { fill: var(--ink); }
+  #menu button.folder-head .logo-branches { stroke: var(--paper-2); }
+  #menu [draggable="true"] { cursor: grab; }
+  #menu .drop-hover { background: var(--paper-2); outline: 1.5px dashed var(--ink-soft); outline-offset: -1.5px; }
   #toast { position: fixed; left: 50%; top: 18px; transform: translate(-50%, -10px); opacity: 0; z-index: 30; padding: 9px 16px; font-size: 13.5px; transition: opacity .2s, transform .2s; pointer-events: none; }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
   #toast.show.has-action { pointer-events: auto; }
@@ -654,7 +661,7 @@
       <hr class="share-rule">
       <div class="share-section">As a file</div>
       <div class="file-row">
-        <p id="fileInfo">Use “Open a file…” in the spaces menu or drop the file onto Arbor. Large files ask for confirmation.</p>
+        <p id="fileInfo">Use “Open a file” in the spaces menu or drop the file onto Arbor. Large files ask for confirmation.</p>
         <button class="btn" id="downloadBtn">Download file</button>
       </div>
     </div>
@@ -3855,19 +3862,45 @@ addEventListener('resize', requestFrame);
    Menus
    ===================================================================== */
 const menu = $('#menu');
+function makeDropTarget(el, onDrop) {
+  el.ondragover = e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; el.classList.add('drop-hover'); };
+  el.ondragleave = () => el.classList.remove('drop-hover');
+  el.ondrop = e => {
+    e.preventDefault();
+    el.classList.remove('drop-hover');
+    const id = e.dataTransfer.getData('text/plain');
+    if (id) onDrop(id);
+  };
+}
+const TREE_ICON = '<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" class="logo-bg"/><path class="logo-tree" d="M14 27v-5h-3a6 6 0 0 1-2-11.66 7.2 7.2 0 0 1 14 0A6 6 0 0 1 21 22h-3v5z"/><path class="logo-branches" d="M16 22V11m0 7-5-4m5 4 5-4" fill="none" stroke-width="2.2" stroke-linecap="round"/></svg>';
 function showMenu(items, x, y) {
   menu.textContent = '';
   for (const it of items) {
     if (it === '-') { menu.append(document.createElement('hr')); continue; }
-    if (it.label && !it.run) { const d = document.createElement('div'); d.className = 'label'; d.textContent = it.label; menu.append(d); continue; }
+    if (it.label && !it.run) {
+      const d = document.createElement('div'); d.className = 'label'; d.textContent = it.label;
+      if (it.onDrop) makeDropTarget(d, it.onDrop);
+      menu.append(d); continue;
+    }
     const b = document.createElement('button');
     b.setAttribute('role', 'menuitem');
+    if (it.icon === 'tree') b.innerHTML = TREE_ICON;
     const t = document.createElement('span'); t.textContent = it.text; b.append(t);
     if (it.hint) { const h = document.createElement('span'); h.className = 'hint'; h.textContent = it.hint; b.append(h); }
     if (it.danger) b.classList.add('danger');
     if (it.current) b.classList.add('current');
+    if (it.className) b.classList.add(it.className);
     if (it.indent) b.style.paddingLeft = '26px';
     b.disabled = !!it.disabled;
+    if (it.dragSpace) {
+      b.draggable = true;
+      b.title = 'Drag onto a folder to file this space, or onto Spaces to unfile it';
+      b.ondragstart = e => {
+        e.dataTransfer.setData('text/plain', it.dragSpace);
+        e.dataTransfer.effectAllowed = 'move';
+      };
+    }
+    if (it.onDrop) makeDropTarget(b, it.onDrop);
     b.onclick = () => { hideMenu(); it.run(); };
     menu.append(b);
   }
@@ -4274,56 +4307,66 @@ function newFolder() {
   const name = (prompt('Folder name') || '').trim();
   if (!name) return;
   if (folderNameTaken(name)) { toast(`There is already a folder called “${name}”.`); return; }
-  const folder = { id: uid(), name };
-  store.folders.push(folder);
-  if (!preview && store.spaces[space.id]) store.spaceFolders[space.id] = folder.id;
+  store.folders.push({ id: uid(), name });
   pendingEdits();
   saveNow();
-  toast(`Folder “${name}” created${preview ? '' : ' with this space in it'}.`);
+  toast(`Folder “${name}” created. Drag spaces onto it to file them.`);
+  openSpacesMenu();
+}
+function fileSpaceIn(id, folderId) {
+  if (!store.spaces[id]) return;
+  if (folderId) store.spaceFolders[id] = folderId;
+  else delete store.spaceFolders[id];
+  pendingEdits();
+  saveNow();
+  openSpacesMenu();
 }
 function folderMenu(folder, x, y) {
   showMenu([
-    { label: 'Folder “' + folder.name + '”' },
-    ...(preview || store.spaceFolders[space.id] === folder.id ? [] :
-      [{ text: 'Move this space here', run: () => { store.spaceFolders[space.id] = folder.id; pendingEdits(); saveNow(); } }]),
-    { text: 'Rename folder…', run: () => {
+    { label: folder.name },
+    { text: 'Rename folder', run: () => {
       const name = (prompt('Folder name', folder.name) || '').trim();
-      if (!name || name === folder.name) return;
-      if (folderNameTaken(name, folder.id)) { toast(`There is already a folder called “${name}”.`); return; }
+      if (!name || name === folder.name) { openSpacesMenu(); return; }
+      if (folderNameTaken(name, folder.id)) { toast(`There is already a folder called “${name}”.`); openSpacesMenu(); return; }
       folder.name = name;
       pendingEdits();
       saveNow();
+      openSpacesMenu();
     } },
-    { text: 'Delete folder…', danger: true, run: () => {
+    { text: 'Delete folder', danger: true, run: () => {
       const count = store.order.filter(id => store.spaceFolders[id] === folder.id).length;
-      if (!confirm(`Delete the folder “${folder.name}”? Its ${count === 1 ? 'space stays' : count + ' spaces stay'} in Arbor, just unfiled.`)) return;
+      if (!confirm(`Delete the folder “${folder.name}”? Its ${count === 1 ? 'space stays' : count + ' spaces stay'} in Arbor, just unfiled.`)) { openSpacesMenu(); return; }
       store.folders = store.folders.filter(f => f.id !== folder.id);
       for (const id of Object.keys(store.spaceFolders)) {
         if (store.spaceFolders[id] === folder.id) delete store.spaceFolders[id];
       }
       pendingEdits();
       saveNow();
+      openSpacesMenu();
     } },
   ], x, y);
 }
-$('#spacesBtn').onclick = e => {
-  if (menu.classList.contains('open')) { hideMenu(); return; }
+function openSpacesMenu() {
   const r = $('#topbar').getBoundingClientRect();
+  const canFile = !readOnly();
   const spaceItem = (id, indent) => {
     const s = store.spaces[id], c = Object.keys(s.nodes).length;
     return { text: s.name || 'Untitled space', hint: c + (c === 1 ? ' note' : ' notes'),
-             current: id === space.id && !preview, indent, run: () => switchSpace(id) };
+             current: id === space.id && !preview, indent, run: () => switchSpace(id),
+             ...(canFile ? { dragSpace: id, onDrop: dragId => fileSpaceIn(dragId, store.spaceFolders[id] || null) } : {}) };
   };
   const unfiled = store.order.filter(id => !store.spaceFolders[id]);
   const currentFolder = preview ? null : store.spaceFolders[space.id];
   showMenu([
-    { label: 'Spaces' },
+    { label: 'Spaces', ...(canFile ? { onDrop: id => fileSpaceIn(id, null) } : {}) },
     ...unfiled.map(id => spaceItem(id, false)),
     ...store.folders.flatMap(folder => {
       const ids = store.order.filter(id => store.spaceFolders[id] === folder.id);
       return [
-        { label: '📁 ' + folder.name },
-        ...(ids.length ? ids.map(id => spaceItem(id, true)) : [{ text: '(empty)', indent: true, disabled: true, run: () => {} }]),
+        { text: folder.name, icon: 'tree', className: 'folder-head',
+          ...(canFile ? { onDrop: id => fileSpaceIn(id, folder.id) } : {}),
+          run: () => folderMenu(folder, r.left, r.bottom + 6) },
+        ...ids.map(id => spaceItem(id, true)),
       ];
     }),
     '-',
@@ -4336,21 +4379,17 @@ $('#spacesBtn').onclick = e => {
       nameEl.focus(); nameEl.select();
     } },
     ...(readOnly() ? [] : [{ text: '＋ New folder', run: newFolder }]),
-    ...(!preview && currentFolder ? [{ text: 'Remove this space from its folder', run: () => {
-      delete store.spaceFolders[space.id];
-      pendingEdits();
-      saveNow();
-    } }] : []),
-    ...(readOnly() ? [] : store.folders.map(folder => ({
-      text: 'Folder “' + folder.name + '”…', run: () => folderMenu(folder, r.left, r.bottom + 6),
-    }))),
-    { text: 'Open a file…', run: () => { fileInput.value = ''; fileInput.click(); } },
-    ...(preview ? [] : [{ text: 'Version history…', run: openHistory }]),
-    ...(preview ? [] : [{ text: 'Recently Deleted…', run: openTrash }]),
+    { text: 'Open a file', run: () => { fileInput.value = ''; fileInput.click(); } },
+    ...(preview ? [] : [{ text: 'Version history', run: openHistory }]),
+    ...(preview ? [] : [{ text: 'Recently Deleted', run: openTrash }]),
     '-',
     ...backupMenuItems(),
-    ...(readOnly() ? [] : [{ text: 'Delete this space…', danger: true, run: deleteSpace }]),
+    ...(readOnly() ? [] : [{ text: 'Delete this space', danger: true, run: deleteSpace }]),
   ], r.left, r.bottom + 6);
+}
+$('#spacesBtn').onclick = () => {
+  if (menu.classList.contains('open')) { hideMenu(); return; }
+  openSpacesMenu();
 };
 
 function switchSpace(id) {
@@ -4818,11 +4857,11 @@ $('#autoTidyBtn').onclick = () => {
    Where the browser allows it (Chrome and Edge on a computer), you pick a
    folder once and Arbor writes every space there a few seconds after each
    change, as "<name> (<id>).arbor": the same format as a shared
-   file, so "Open a file…" brings one back. The folder handle is kept in
+   file, so "Open a file" brings one back. The folder handle is kept in
    IndexedDB (localStorage can't hold it); after a restart the browser
    may ask again before Arbor can write there. Every browser also gets
    "Download all spaces": one "Arbor backup <date>.arbor" holding all
-   spaces, which "Open a file…" restores. Without automatic backup, a
+   spaces, which "Open a file" restores. Without automatic backup, a
    reminder appears after a week without one.
    store.backup = { folder, files: { spaceId: fileName }, last, since } */
 const BACKUP_FORMAT = 'arbor-backup';
@@ -5277,7 +5316,7 @@ function updateBackupStatus() {
   } else if (backupState === 'error') {
     show('!', 'Backup failed', `The backup folder “${store.backup.folder}” is gone. Click to choose another.`, true);
   } else if (canPickFolder) {
-    show('☁', 'Back up…', 'Your notes live only in this browser. Click to choose a folder and Arbor will back them up there automatically.');
+    show('☁', 'Back up', 'Your notes live only in this browser. Click to choose a folder and Arbor will back them up there automatically.');
   } else if (backupReminder) {
     show('☁', 'Download backup', 'Your notes live only in this browser and haven’t been backed up for a week. Click to download a backup.', true);
   } else {
@@ -5396,7 +5435,7 @@ async function downloadAllSpaces() {
   updateBackupStatus();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   const n = store.order.length;
-  toast(`Downloaded a backup of ${n === 1 ? 'your space' : `all ${n} spaces`}. Open it with “Open a file…” to restore.`);
+  toast(`Downloaded a backup of ${n === 1 ? 'your space' : `all ${n} spaces`}. Open it with “Open a file” to restore.`);
 }
 /** A backup file: add its spaces, skipping ones that are already here unchanged. */
 function restoreBackup(obj) {
@@ -5444,7 +5483,7 @@ function backupMenuItems() {
   if (canPickFolder) {
     if (backupState === 'on') items.push({ text: `Backing up to “${store.backup.folder}”`, hint: 'change', run: chooseBackupFolder }, { text: 'Stop backing up', run: stopBackup });
     else if (backupState === 'paused') items.push({ text: `Resume backup to “${store.backup.folder}”`, run: resumeBackup }, { text: 'Stop backing up', run: stopBackup });
-    else items.push({ text: 'Back up automatically…', run: chooseBackupFolder });
+    else items.push({ text: 'Back up automatically', run: chooseBackupFolder });
   }
   items.push({ text: 'Download all spaces', run: downloadAllSpaces });
   return items;
