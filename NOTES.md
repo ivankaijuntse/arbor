@@ -9,6 +9,12 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-16** — Pinned notes, note colors and tie descriptions in
+  `index.html`. Node `pinned`/`color` (palette index) and space `tieNotes`
+  (`"a|b"` → text; opposition keys sorted) are new format version 6 (space/
+  backup) and link v7, emitted only when used; older formats still open and
+  plain spaces still emit v4/v5 links. Tidy treats pinned notes as fixed
+  obstacles. Right-click bubble/line menus edit them. README/tests updated.
 - **2026-12-16** — Added mathematical tidiness scoring (`layoutScore`:
   crossings, overlaps, covered notes, mean line length and optional movement
   folded into 0–100) and a **Space statistics** dialog (`spaceStats`) in

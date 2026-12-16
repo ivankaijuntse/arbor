@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-j/a5KK9xo1LE8zq8dx5KLIJIjI9CWMwpjXMKXWW31Eg='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-VBuHSzkme3zx2oqliB+Boy80wvpR5ord11XyccigUsI='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -111,6 +111,7 @@
   .node text { font-family: var(--serif); font-size: 15px; fill: var(--ink); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
   .node text.untitled { fill: var(--ink-soft); font-style: italic; }
   .node .has-text { fill: var(--ink-soft); pointer-events: none; }
+  .node .pin { font-size: 11px; pointer-events: none; }
   .edge line.vis { stroke: var(--line); stroke-width: 1.6; stroke-linecap: round; }
   .edge line.hit { stroke: transparent; stroke-width: 14; cursor: context-menu; }
   .edge:hover line.vis { stroke: var(--accent); stroke-width: 2.2; }
@@ -813,14 +814,28 @@ function checkLinkGraph(rows, oppositions) {
   checkLinkSize(ties <= LINK_TIES);
 }
 
+const NOTE_COLORS = [
+  { name: 'Sage', light: '#dce8d2', dark: '#33402c' },
+  { name: 'Sky', light: '#d7e6f2', dark: '#2c3a48' },
+  { name: 'Rose', light: '#f2dadd', dark: '#482f33' },
+  { name: 'Sand', light: '#f0e4c8', dark: '#453a24' },
+  { name: 'Lilac', light: '#e3dcf2', dark: '#3a3350' },
+  { name: 'Mint', light: '#d2ece4', dark: '#27423b' },
+];
+const nodeFlags = n => (n.collapsed ? 1 : 0) | (n.pinned ? 2 : 0) | ((n.color || 0) << 2);
+const hasExtras = s => Object.values(s.nodes).some(n => n.pinned || n.color)
+  || !!(s.tieNotes && Object.keys(s.tieNotes).length);
+const spaceVersion = s => hasExtras(s) ? 6 : hasCollapsed(s) ? 5 : 4;
+const tieKey = (a, b, opposition) => opposition ? [a, b].sort().join('|') : a + '|' + b;
+
 const SpaceCodec = {
   FORMAT: 'arbor-space',
-  VERSION: 5,   // 5 adds collapsed branches. Keep emitting v4 for expanded spaces.
+  VERSION: 6,   // 6 adds pins, colors and tie descriptions; 5 folds. Emit the oldest that fits.
   /** Space -> portable plain object (what a space file carries). */
   encode(space) {
     const copy = JSON.parse(JSON.stringify(space));
     copy.settings = shareSettings(space);
-    return { format: this.FORMAT, version: hasCollapsed(copy) ? this.VERSION : 4, space: copy };
+    return { format: this.FORMAT, version: spaceVersion(copy), space: copy };
   },
   /** Portable object -> validated space. */
   decode(obj) {
@@ -882,24 +897,36 @@ const SpaceCodec = {
     };
     if (space.rootId && N[space.rootId]) visit(space.rootId);
     Object.keys(N).forEach(visit);
+    const v = hasExtras(space) ? 7 : hasCollapsed(space) ? 6 : 5;
     const d = order.map(id => {
       const n = N[id], ps = n.parents.map(p => index.get(p));
       const row = [n.title, n.text, ps.length === 0 ? -1 : ps.length === 1 ? ps[0] : ps, Math.round(n.x), Math.round(n.y)];
-      if (n.collapsed) row.push(true);
+      if (v === 7) row.push(nodeFlags(n));
+      else if (n.collapsed) row.push(true);
       return row;
     });
     const o = space.oppositions.map(([a, b]) => [index.get(a), index.get(b)]);
-    return { f: 'arbor', v: hasCollapsed(space) ? 6 : 5, n: space.name, r: index.get(space.rootId) ?? 0, d, o, settings: shareSettings(space) };
+    const t = Object.entries(space.tieNotes || {}).map(([key, text]) => {
+      const [a, b] = key.split('|');
+      return [index.get(a), index.get(b), text];
+    }).filter(([a, b]) => a !== undefined && b !== undefined);
+    return { f: 'arbor', v, n: space.name, r: index.get(space.rootId) ?? 0, d, o, t, settings: shareSettings(space) };
   },
   unpack(o) {
     if (!o || o.f !== 'arbor' || !Array.isArray(o.d)) throw new Error('This link does not contain an Arbor space.');
-    if (o.v > 6) throw new Error('This link was made with a newer version of Arbor.');
+    if (o.v > 7) throw new Error('This link was made with a newer version of Arbor.');
     checkLinkGraph(o.d, o.o);
     const ids = o.d.map(() => uid()), nodes = {}, now = Date.now();
     o.d.forEach((e, i) => {
       nodes[ids[i]] = { id: ids[i], title: String(e[0] || ''), text: String(e[1] || ''), parents: [], children: [],
                         x: Number(e[3]) || 0, y: Number(e[4]) || 0, created: now };
       if (o.v === 6 && e[5] === true) nodes[ids[i]].collapsed = true;
+      if (o.v === 7 && Number.isInteger(e[5])) {
+        if (e[5] & 1) nodes[ids[i]].collapsed = true;
+        if (e[5] & 2) nodes[ids[i]].pinned = true;
+        const color = e[5] >> 2;
+        if (color >= 1 && color <= NOTE_COLORS.length) nodes[ids[i]].color = color;
+      }
     });
     o.d.forEach((e, i) => {
       const ps = Array.isArray(e[2]) ? e[2] : [e[2]];
@@ -915,7 +942,13 @@ const SpaceCodec = {
         oppositions.push([ids[pair[0]], ids[pair[1]]]);
       }
     }
-    const space = normalizeSpace({ id: uid(), name: String(o.n || 'Shared space'), rootId: ids[o.r] || ids[0] || null, nodes, oppositions });
+    const tieNotes = {};
+    for (const row of Array.isArray(o.t) ? o.t : []) {
+      if (Array.isArray(row) && ids[row[0]] && ids[row[1]] && typeof row[2] === 'string' && row[2]) {
+        tieNotes[ids[row[0]] + '|' + ids[row[1]]] = row[2];
+      }
+    }
+    const space = normalizeSpace({ id: uid(), name: String(o.n || 'Shared space'), rootId: ids[o.r] || ids[0] || null, nodes, oppositions, tieNotes });
     if (!(o.v >= 2)) Object.defineProperty(space, 'needsTidy', { value: true });   // not saved or shared
     return withSettings(space, o.settings);
   },
@@ -978,7 +1011,7 @@ const SpaceCodec = {
 
 // Small numbers take one byte. Positions are signed offsets from the first
 // parent (or the origin), so distant clusters still have short coordinates.
-function encodeLink({ v, settings, n, r, d, o }) {
+function encodeLink({ v, settings, n, r, d, o, t = [] }) {
   const out = [v, (settings.theme === 'dark' ? 1 : 0) | (settings.autoTidy ? 2 : 0)];
   const encoder = new TextEncoder();
   function uint(x) {
@@ -993,10 +1026,10 @@ function encodeLink({ v, settings, n, r, d, o }) {
     for (const b of bytes) out.push(b);
   }
   str(n); uint(r); uint(d.length);
-  d.forEach(([title, text, parents, x, y, collapsed], i) => {
+  d.forEach(([title, text, parents, x, y, extra], i) => {
     const ps = Array.isArray(parents) ? parents : parents < 0 ? [] : [parents];
-    // In v6 the low bit of the parent count records the fold without a separate ID list.
-    uint(v === 6 ? ps.length * 2 + (collapsed ? 1 : 0) : ps.length);
+    // v6 packs the fold in the low bit; v7 packs fold/pin/color flags below the count.
+    uint(v === 7 ? ps.length * 32 + (extra || 0) : v === 6 ? ps.length * 2 + (extra ? 1 : 0) : ps.length);
     for (const p of ps) uint(i - p);
     const anchor = d[ps[0]];
     signed(x - (anchor?.[3] ?? 0)); signed(y - (anchor?.[4] ?? 0));
@@ -1004,6 +1037,10 @@ function encodeLink({ v, settings, n, r, d, o }) {
   });
   uint(o.length);
   for (const [a, b] of o) { uint(a); uint(b); }
+  if (v === 7) {
+    uint(t.length);
+    for (const [a, b, text] of t) { uint(a); uint(b); str(text); }
+  }
   return Uint8Array.from(out);
 }
 
@@ -1029,15 +1066,15 @@ function decodeLink(bytes) {
     return decoder.decode(bytes.subarray(at - length, at));
   }
   const v = uint(), flags = uint();
-  if (v > 6) throw new Error('This link was made with a newer version of Arbor.');
-  check((v === 5 || v === 6) && flags < 4);
+  if (v > 7) throw new Error('This link was made with a newer version of Arbor.');
+  check((v === 5 || v === 6 || v === 7) && flags < 4);
   const settings = { theme: flags & 1 ? 'dark' : 'light', autoTidy: !!(flags & 2) };
   const n = str(), r = uint(), count = uint(), d = [], o = [];
   checkLinkSize(count <= LINK_NOTES);
   let branches = 0;
   check(r < Math.max(1, count) && count <= (bytes.length - at) / 5);
   for (let i = 0; i < count; i++) {
-    const parents = [], field = uint(), size = v === 6 ? Math.floor(field / 2) : field;
+    const parents = [], field = uint(), size = v === 7 ? Math.floor(field / 32) : v === 6 ? Math.floor(field / 2) : field;
     branches += size;
     checkLinkSize(branches <= LINK_TIES);
     check(size <= i);
@@ -1048,7 +1085,7 @@ function decodeLink(bytes) {
     }
     const anchor = d[parents[0]];
     const x = signed() + (anchor?.[3] ?? 0), y = signed() + (anchor?.[4] ?? 0);
-    d.push([str(), str(), parents, x, y, v === 6 && field % 2 === 1]);
+    d.push([str(), str(), parents, x, y, v === 7 ? field % 32 : v === 6 && field % 2 === 1]);
   }
   const pairs = uint();
   checkLinkSize(pairs + branches <= LINK_TIES);
@@ -1057,8 +1094,18 @@ function decodeLink(bytes) {
     check(a < count && b < count && a !== b);
     o.push([a, b]);
   }
+  const t = [];
+  if (v === 7) {
+    const notes = uint();
+    checkLinkSize(notes <= LINK_TIES);
+    for (let j = 0; j < notes; j++) {
+      const a = uint(), b = uint(), text = str();
+      check(a < count && b < count && a !== b);
+      t.push([a, b, text]);
+    }
+  }
   check(at === bytes.length);
-  return { f: 'arbor', v, settings, n, r, d, o };
+  return { f: 'arbor', v, settings, n, r, d, o, t };
 }
 
 /* Binary files: "ARBOR" + kind (S space, B backup, P protected) + version +
@@ -1149,11 +1196,22 @@ function writeSpacePayload(w, { version, space }) {
     for (const c of children) w.uint(index.get(c));
     w.float(n.x); w.float(n.y);
     w.uint(n.created || 0);
-    w.uint(n.collapsed ? 1 : 0);
+    w.uint(version >= 6 ? nodeFlags(n) : n.collapsed ? 1 : 0);
   }
   const oppositions = (space.oppositions || []).filter(([a, b]) => index.has(a) && index.has(b));
   w.uint(oppositions.length);
   for (const [a, b] of oppositions) { w.uint(index.get(a)); w.uint(index.get(b)); }
+  if (version >= 6) {
+    const notes = Object.entries(space.tieNotes || {}).filter(([key]) => {
+      const [a, b] = key.split('|');
+      return index.has(a) && index.has(b);
+    });
+    w.uint(notes.length);
+    for (const [key, text] of notes) {
+      const [a, b] = key.split('|');
+      w.uint(index.get(a)); w.uint(index.get(b)); w.str(text);
+    }
+  }
 }
 function readSpacePayload(r) {
   const version = r.uint();
@@ -1168,7 +1226,13 @@ function readSpacePayload(r) {
     const children = Array.from({ length: r.uint() }, () => r.uint());
     node.x = r.float(); node.y = r.float();
     node.created = r.uint();
-    if (r.uint()) node.collapsed = true;
+    const nodeFlag = r.uint();
+    if (version >= 6) {
+      if (nodeFlag & 1) node.collapsed = true;
+      if (nodeFlag & 2) node.pinned = true;
+      const color = nodeFlag >> 2;
+      if (color >= 1 && color <= NOTE_COLORS.length) node.color = color;
+    } else if (nodeFlag) node.collapsed = true;
     rows.push({ node, parents, children });
     space.nodes[node.id] = node;
   }
@@ -1180,6 +1244,14 @@ function readSpacePayload(r) {
   for (let i = 0; i < pairs; i++) {
     const a = rows[r.uint()]?.node.id, b = rows[r.uint()]?.node.id;
     if (a && b) space.oppositions.push([a, b]);
+  }
+  if (version >= 6) {
+    const notes = {};
+    for (let i = 0, n = r.uint(); i < n; i++) {
+      const a = rows[r.uint()]?.node.id, b = rows[r.uint()]?.node.id, text = r.str();
+      if (a && b && text) notes[a + '|' + b] = text;
+    }
+    if (Object.keys(notes).length) space.tieNotes = notes;
   }
   return { format: SpaceCodec.FORMAT, version, space };
 }
@@ -1200,7 +1272,7 @@ function encodeBackupPayload(obj) {
   w.uint(obj.created || 0);
   w.uint(obj.spaces.length);
   for (const space of obj.spaces) {
-    writeSpacePayload(w, { version: hasCollapsed(space) ? SpaceCodec.VERSION : 4, space });
+    writeSpacePayload(w, { version: spaceVersion(space), space });
   }
   const folders = obj.folders || [];
   w.uint(folders.length);
@@ -1348,6 +1420,19 @@ function normalizeSpace(s) {
   };
   for (const id of Object.keys(N)) if (!state[id]) visit(id);
   for (const n of Object.values(N)) if (n.children.length && s.nodes[n.id].collapsed === true) n.collapsed = true;
+  for (const n of Object.values(N)) {
+    if (s.nodes[n.id].pinned === true) n.pinned = true;
+    const color = s.nodes[n.id].color;
+    if (Number.isInteger(color) && color >= 1 && color <= NOTE_COLORS.length) n.color = color;
+  }
+  if (s.tieNotes && typeof s.tieNotes === 'object') {
+    const notes = {};
+    for (const [key, text] of Object.entries(s.tieNotes)) {
+      const [a, b] = String(key).split('|');
+      if (N[a] && N[b] && a !== b && typeof text === 'string' && text.trim()) notes[a + '|' + b] = text.slice(0, 1000);
+    }
+    if (Object.keys(notes).length) out.tieNotes = notes;
+  }
   if (!N[out.rootId]) out.rootId = Object.keys(N)[0] || null;
   return out;
 }
@@ -2517,6 +2602,8 @@ function separateRoots(id, main) {
 /** Run the same fan and shape rules for both kinds of line. Only coordinates
     come back from the temporary graph, never its parent or child lists. */
 function runTidy(id = null, fixed = null) {
+  const pinned = Object.values(space.nodes).filter(n => n.pinned).map(n => n.id);
+  if (pinned.length) fixed = new Set([...(fixed || []), ...pinned]);
   const main = mainRootId();
   if (space.oppositions.length || fixed?.size) tidyNodes = layoutGraph(id || main, fixed);
   try {
@@ -2737,6 +2824,17 @@ function syncBubble(n, e) {
     e.hasText = hasText;
     e.dot.style.display = hasText ? '' : 'none';
   }
+  const colorKey = (n.color || 0) + ':' + document.documentElement.dataset.theme + ':' + !!n.pinned;
+  if (e.colorKey !== colorKey) {
+    e.colorKey = colorKey;
+    const c = NOTE_COLORS[(n.color || 0) - 1];
+    e.body.style.fill = c ? c[document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'] : '';
+    if (e.pin) {
+      e.pin.textContent = n.pinned ? '📌' : '';
+      e.pin.setAttribute('x', e.r - 4);
+      e.pin.setAttribute('y', -e.r + 6);
+    }
+  }
 }
 
 function syncDom() {
@@ -2755,6 +2853,14 @@ function syncDom() {
     // Give a branch and a tie between the same notes separate hit targets.
     const offset = opposition && (N(p).parents.includes(c) || N(c).parents.includes(p)) ? 12 : 0;
     if (e.offset !== offset) { e.offset = offset; e.segment = null; }
+    const note = space.tieNotes?.[tieKey(p, c, opposition)];
+    const titleText = note || (opposition ? 'Mutual opposition' : '');
+    if (e.titleText !== titleText) {
+      e.titleText = titleText;
+      let title = e.g.querySelector('title');
+      if (!title && titleText) title = el('title', {}, e.g);
+      if (title) title.textContent = titleText;
+    }
   }
   const main = mainRootId();
   // A note tied to the main tree only by opposition is still attached:
@@ -2782,7 +2888,7 @@ function syncDom() {
     if (!e) {
       const g = el('g', { class: 'node', 'data-id': n.id }, nodesG);
       e = { g, halo: el('circle', { class: 'halo' }, g), body: el('circle', { class: 'body' }, g),
-            text: el('text', {}, g), dot: el('circle', { class: 'has-text', r: 2.6 }, g), key: null };
+            text: el('text', {}, g), dot: el('circle', { class: 'has-text', r: 2.6 }, g), pin: el('text', { class: 'pin' }, g), key: null };
       els.set(n.id, e);
     }
     syncBubble(n, e);
@@ -2881,7 +2987,7 @@ function draw() {
 // Share unchanged notes between history entries, never with the live graph.
 const sameList = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 function sameNode(n, old) {
-  return old && n.title === old.title && n.text === old.text && n.created === old.created && n.collapsed === old.collapsed &&
+  return old && n.title === old.title && n.text === old.text && n.created === old.created && n.collapsed === old.collapsed && n.pinned === old.pinned && n.color === old.color &&
     n.x === old.x && n.y === old.y && sameList(n.parents, old.parents) && sameList(n.children, old.children);
 }
 function sameOppositions(old) {
@@ -2903,7 +3009,7 @@ function matchesSnapshot(s) {
   // Check the active note first to avoid scanning the graph on each keystroke.
   if (selectedId && N(selectedId) && !sameNode(N(selectedId), s.nodes[selectedId])) return false;
   return sameList(Object.keys(space.nodes), Object.keys(s.nodes)) &&
-    Object.values(space.nodes).every(n => sameNode(n, s.nodes[n.id])) && sameOppositions(s.oppositions);
+    Object.values(space.nodes).every(n => sameNode(n, s.nodes[n.id])) && sameOppositions(s.oppositions) && JSON.stringify(space.tieNotes || {}) === JSON.stringify(s.tieNotes || {});
 }
 function checkpoint() {
   if (readOnly()) return;
@@ -3001,6 +3107,7 @@ function createNote(x, y, parentId = null) {
 function cutLink(p, c) {
   N(p).children = N(p).children.filter(k => k !== c);
   N(c).parents = N(c).parents.filter(k => k !== p);
+  if (space.tieNotes) delete space.tieNotes[tieKey(p, c, false)];
 }
 
 /** Commit a whole stroke at once so Auto tidy can't move uncut lines mid-drag. */
@@ -3058,7 +3165,7 @@ function setOpposition(a, b, on) {
   if (!on && i < 0) return;
   checkpoint();
   if (on) space.oppositions.push([a, b]);
-  else space.oppositions.splice(i, 1);
+  else { space.oppositions.splice(i, 1); if (space.tieNotes) delete space.tieNotes[tieKey(a, b, true)]; }
   autoTidy();
   commit();
 }
@@ -3998,6 +4105,17 @@ function nodeMenu(id, x, y) {
     { text: 'Oppose another note…', hint: 'Ctrl + right-drag', disabled: Object.keys(space.nodes).length < 2, run: () => chooseOpposition(id) },
     '-',
     { text: 'Tidy', hint: 'T', disabled: !canTidy(id), run: () => tidy(id) },
+    { text: n.pinned ? 'Unpin note' : 'Pin note in place', run: () => {
+      checkpoint();
+      if (n.pinned) delete n.pinned; else n.pinned = true;
+      commit();
+    } },
+    { text: 'Note color', hint: n.color ? NOTE_COLORS[n.color - 1].name : 'none', run: () => showMenu([
+      { label: 'Note color' },
+      { text: (n.color ? '' : '✓ ') + 'No color', run: () => { checkpoint(); delete n.color; commit(); } },
+      ...NOTE_COLORS.map((c, i) => ({ text: (n.color === i + 1 ? '✓ ' : '') + c.name,
+        run: () => { checkpoint(); n.color = i + 1; commit(); } })),
+    ], x, y) },
     { text: n.parents.length > 1 ? 'Detach from all parents' : 'Detach from parent', disabled: !n.parents.length, run: () => detach(id) },
     ...(!n.parents.length && id !== main ? [{ text: 'Make this the starting note', run: () => makeStartingNote(id) }] : []),
     '-',
@@ -4005,16 +4123,27 @@ function nodeMenu(id, x, y) {
   ], x, y);
 }
 function edgeMenu({ p: parentId, c: childId, opposition }, x, y) {
-  if (opposition) {
-    showMenu([
-      { label: label(parentId) + ' opposes ' + label(childId) },
-      { text: 'Remove opposition', danger: true, run: () => setOpposition(parentId, childId, false) },
-    ], x, y);
-    return;
-  }
+  const key = tieKey(parentId, childId, opposition);
+  const note = space.tieNotes?.[key];
+  const describe = readOnly() ? [] : [{ text: note ? 'Edit description' : 'Describe this ' + (opposition ? 'opposition' : 'connection'), run: () => {
+    const text = prompt(opposition ? 'Why do these notes oppose each other?' : 'Why does this note stem from that one?', note || '');
+    if (text === null) return;
+    checkpoint();
+    space.tieNotes = space.tieNotes || {};
+    if (text.trim()) space.tieNotes[key] = text.trim().slice(0, 1000);
+    else delete space.tieNotes[key];
+    if (!Object.keys(space.tieNotes).length) delete space.tieNotes;
+    commit();
+  } }];
+  const heading = opposition ? label(parentId) + ' opposes ' + label(childId)
+    : label(parentId) + ' → ' + label(childId);
   showMenu([
-    { label: label(parentId) + ' → ' + label(childId) },
-    { text: 'Remove connection', danger: true, run: () => unlink(parentId, childId) },
+    { label: heading },
+    ...(note ? [{ label: '“' + note + '”' }] : []),
+    ...describe,
+    ...(readOnly() ? [] : [opposition
+      ? { text: 'Remove opposition', danger: true, run: () => setOpposition(parentId, childId, false) }
+      : { text: 'Remove connection', danger: true, run: () => unlink(parentId, childId) }]),
   ], x, y);
 }
 function canvasMenu(x, y) {
@@ -5495,7 +5624,7 @@ function stopBackup() {
 // Export directly from memory, including edits the browser could not save.
 async function downloadBackupFile() {
   const spaces = store.order.map(id => SpaceCodec.encode(store.spaces[id]).space);
-  const obj = { format: BACKUP_FORMAT, version: store.folders.length ? 5 : spaces.some(hasCollapsed) ? 4 : 3, created: Date.now(), spaces };
+  const obj = { format: BACKUP_FORMAT, version: spaces.some(hasExtras) ? 6 : store.folders.length ? 5 : spaces.some(hasCollapsed) ? 4 : 3, created: Date.now(), spaces };
   if (store.folders.length) { obj.folders = store.folders; obj.spaceFolders = store.spaceFolders; }
   const bytes = await binaryFile('B', encodeBackupPayload(obj));
   const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
@@ -5529,7 +5658,7 @@ async function downloadAllSpaces() {
 /** A backup file: add its spaces, skipping ones that are already here unchanged. */
 function restoreBackup(obj) {
   if (!Array.isArray(obj.spaces)) { toast('This backup file is damaged.'); return; }
-  if (obj.version > 5) { toast('This backup was made with a newer version of Arbor.'); return; }
+  if (obj.version > 6) { toast('This backup was made with a newer version of Arbor.'); return; }
   // Folders merge by ID, then by name, so restoring twice does not duplicate them.
   const folderMap = new Map();
   for (const f of Array.isArray(obj.folders) ? obj.folders : []) {
@@ -5615,6 +5744,7 @@ function applyTheme() {
   const label = 'Switch to ' + (theme === 'dark' ? 'light' : 'dark') + ' mode';
   $('#themeBtn').title = label;
   $('#themeBtn').setAttribute('aria-label', label);
+  if (typeof space !== 'undefined' && space) syncDom();
 }
 systemDark.addEventListener('change', applyTheme);
 $('#themeBtn').onclick = () => {
