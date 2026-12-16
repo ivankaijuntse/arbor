@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-+ltvPbIC8jPbhOlX3VodlGUoEXWz4HcC3Mkn4iBZetY='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-vyUY+XGEcvsxplpwLMW38xD/GWmCj586GKWGz5QrdD4='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -691,13 +691,13 @@
   <p id="recoveryInfo" role="status">Checking for a local recovery copy…</p>
   <button class="btn solid" id="recoverCopy" hidden>Restore recovery copy</button>
   <button class="btn" id="recoverFile">Import a backup…</button>
-  <input type="file" id="recoveryFile" accept=".json,application/json" hidden>
+  <input type="file" id="recoveryFile" accept=".arbor,.json,application/json" hidden>
   <button class="btn" id="recoverRaw">Download unreadable data</button>
   <button class="btn" id="recoverRetry">Try again</button>
   <button class="btn danger" id="recoverEmpty" hidden>Start over with an empty space…</button>
   <p id="recoveryError" role="alert"></p>
 </dialog>
-<input type="file" id="fileInput" accept=".json,application/json" hidden>
+<input type="file" id="fileInput" accept=".arbor,.json,application/json" hidden>
 <div id="dropHint">Drop an Arbor file to open it</div>
 
 <div id="menu" class="card" role="menu"></div>
@@ -762,7 +762,7 @@ class LinkSizeError extends Error {}
 function checkLinkSize(ok) {
   if (!ok) throw new LinkSizeError('This space is too large for a link. Share it as a file instead.');
 }
-async function expandLink(bytes) {
+async function expandBytes(bytes, max = LINK_BYTES) {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   const reader = stream.getReader(), chunks = [];
   let total = 0;
@@ -771,13 +771,23 @@ async function expandLink(bytes) {
       const { value, done } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      checkLinkSize(total <= LINK_BYTES);
+      if (total > max) throw new LinkSizeError('This space is too large for a link. Share it as a file instead.');
       chunks.push(value);
     }
   } finally {
     await reader.cancel().catch(() => {});
   }
   return new Uint8Array(await new Blob(chunks).arrayBuffer());
+}
+const expandLink = bytes => expandBytes(bytes);
+async function compressBytes(bytes) {
+  if (typeof CompressionStream !== 'function') return { bytes, compressed: false };
+  try {
+    const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
+    if (compressed.length < bytes.length) return { bytes: compressed, compressed: true };
+  } catch (_) { /* Some browsers only support wrapped deflate. */ }
+  return { bytes, compressed: false };
 }
 function checkLinkGraph(rows, oppositions) {
   checkLinkSize(rows.length <= LINK_NOTES);
@@ -806,21 +816,30 @@ const SpaceCodec = {
   },
 
   /* ---------- Space files ----------
-     A file is the full encode() object as readable JSON, saved as
-     "<space name>.arbor.json". It has no size limit, unlike a link. */
-  FILE_EXT: '.arbor.json',
+     A file is the full encode() object in the binary format below, saved as
+     "<space name>.arbor". Binary plus deflate is far smaller than the old
+     pretty-printed JSON ("<name>.arbor.json"), which still opens. A file has
+     no size limit, unlike a link, and keeps IDs, timestamps and exact
+     positions, so backups still recognize their own spaces. */
+  FILE_EXT: '.arbor',
+  /** Space -> binary file bytes. */
+  async fileBytes(space) {
+    return binaryFile('S', encodeSpacePayload(this.encode(space)));
+  },
   /** Space -> { blob, name } ready to download. */
-  toFile(space) {
-    const json = JSON.stringify(this.encode(space), null, 1);
+  async toFile(space) {
     const base = (space.name || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
-    return { blob: new Blob([json], { type: 'application/json' }), name: (base || 'Arbor space') + this.FILE_EXT };
+    return { blob: new Blob([await this.fileBytes(space)], { type: 'application/octet-stream' }),
+             name: (base || 'Arbor space') + this.FILE_EXT };
   },
   /** Read once, before deciding whether this is a space or a full backup. */
   async readFile(file) {
     if (file.size > LINK_BYTES && !confirm('This file is over 8 MiB. Opening it may slow down this tab. Continue only if you trust the file.')) {
       throw new Error('Opening cancelled.');
     }
-    try { return JSON.parse(await file.text()); }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (isBinaryFile(bytes)) return readBinaryFile(bytes);
+    try { return JSON.parse(new TextDecoder().decode(bytes)); }
     catch (e) { throw new Error('This file is not an Arbor space.'); }
   },
   async fromFile(file) {
@@ -1028,6 +1047,187 @@ function decodeLink(bytes) {
   return { f: 'arbor', v, settings, n, r, d, o };
 }
 
+/* Binary files: "ARBOR" + kind (S space, B backup, P protected) + version +
+   flags (bit 0: deflate-raw payload). The payload uses the same varint and
+   length-prefixed UTF-8 strings as share links, plus float64 positions.
+   Unlike links it preserves space/note IDs, timestamps and child order.
+   Version any change and keep reading older payloads and JSON files. */
+const FILE_MAGIC = [0x41, 0x52, 0x42, 0x4f, 0x52];   // ARBOR
+const isBinaryFile = bytes => bytes.length > 7 && FILE_MAGIC.every((b, i) => bytes[i] === b);
+async function binaryFile(kind, payload) {
+  const { bytes, compressed } = await compressBytes(payload);
+  const out = new Uint8Array(8 + bytes.length);
+  out.set(FILE_MAGIC);
+  out[5] = kind.charCodeAt(0);
+  out[6] = 1;
+  out[7] = compressed ? 1 : 0;
+  out.set(bytes, 8);
+  return out;
+}
+function payloadWriter() {
+  const out = [], encoder = new TextEncoder(), view = new DataView(new ArrayBuffer(8));
+  return {
+    uint(x) {
+      if (!Number.isSafeInteger(x) || x < 0) throw new Error('Number out of range.');
+      while (x >= 128) { out.push((x & 127) | 128); x = Math.floor(x / 128); }
+      out.push(x);
+    },
+    str(s) {
+      const bytes = encoder.encode(String(s ?? ''));
+      this.uint(bytes.length);
+      for (const b of bytes) out.push(b);
+    },
+    float(x) {
+      view.setFloat64(0, Number(x) || 0);
+      for (let i = 0; i < 8; i++) out.push(view.getUint8(i));
+    },
+    bytes: () => Uint8Array.from(out),
+  };
+}
+function payloadReader(bytes) {
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let at = 0;
+  const check = ok => { if (!ok) throw new Error('This file is damaged.'); };
+  return {
+    uint() {
+      let x = 0;
+      for (let scale = 1; ; scale *= 128) {
+        check(at < bytes.length && scale <= Number.MAX_SAFE_INTEGER);
+        const b = bytes[at++];
+        x += (b & 127) * scale;
+        check(Number.isSafeInteger(x));
+        if (b < 128) return x;
+      }
+    },
+    str() {
+      const length = this.uint();
+      check(length <= bytes.length - at);
+      at += length;
+      return decoder.decode(bytes.subarray(at - length, at));
+    },
+    float() {
+      check(at + 8 <= bytes.length);
+      const x = view.getFloat64(at);
+      at += 8;
+      return x;
+    },
+    done() { check(at === bytes.length); },
+  };
+}
+function writeSpacePayload(w, { version, space }) {
+  const nodes = Object.values(space.nodes);
+  const index = new Map(nodes.map((n, i) => [n.id, i]));
+  w.uint(version);
+  w.str(space.id); w.str(space.name);
+  w.uint(space.created || 0); w.uint(space.updated || 0);
+  w.str(space.rootId || '');
+  const settings = space.settings;
+  w.uint(settings ? 1 + (settings.theme === 'dark' ? 2 : 0) + (settings.autoTidy ? 4 : 0) : 0);
+  w.uint(nodes.length);
+  for (const n of nodes) {
+    w.str(n.id); w.str(n.title); w.str(n.text);
+    const parents = n.parents.filter(p => index.has(p));
+    w.uint(parents.length);
+    for (const p of parents) w.uint(index.get(p));
+    const children = n.children.filter(c => index.has(c));
+    w.uint(children.length);
+    for (const c of children) w.uint(index.get(c));
+    w.float(n.x); w.float(n.y);
+    w.uint(n.created || 0);
+    w.uint(n.collapsed ? 1 : 0);
+  }
+  const oppositions = (space.oppositions || []).filter(([a, b]) => index.has(a) && index.has(b));
+  w.uint(oppositions.length);
+  for (const [a, b] of oppositions) { w.uint(index.get(a)); w.uint(index.get(b)); }
+}
+function readSpacePayload(r) {
+  const version = r.uint();
+  const space = { id: r.str(), name: r.str(), created: r.uint(), updated: r.uint(),
+                  rootId: r.str() || null, nodes: {}, oppositions: [] };
+  const flags = r.uint();
+  if (flags & 1) space.settings = { theme: flags & 2 ? 'dark' : 'light', autoTidy: !!(flags & 4) };
+  const count = r.uint(), rows = [];
+  for (let i = 0; i < count; i++) {
+    const node = { id: r.str(), title: r.str(), text: r.str(), parents: [], children: [] };
+    const parents = Array.from({ length: r.uint() }, () => r.uint());
+    const children = Array.from({ length: r.uint() }, () => r.uint());
+    node.x = r.float(); node.y = r.float();
+    node.created = r.uint();
+    if (r.uint()) node.collapsed = true;
+    rows.push({ node, parents, children });
+    space.nodes[node.id] = node;
+  }
+  for (const { node, parents, children } of rows) {
+    node.parents = parents.map(i => rows[i]?.node.id).filter(Boolean);
+    node.children = children.map(i => rows[i]?.node.id).filter(Boolean);
+  }
+  const pairs = r.uint();
+  for (let i = 0; i < pairs; i++) {
+    const a = rows[r.uint()]?.node.id, b = rows[r.uint()]?.node.id;
+    if (a && b) space.oppositions.push([a, b]);
+  }
+  return { format: SpaceCodec.FORMAT, version, space };
+}
+function encodeSpacePayload(obj) {
+  const w = payloadWriter();
+  writeSpacePayload(w, obj);
+  return w.bytes();
+}
+function decodeSpacePayload(bytes) {
+  const r = payloadReader(bytes);
+  const obj = readSpacePayload(r);
+  r.done();
+  return obj;
+}
+function encodeBackupPayload(obj) {
+  const w = payloadWriter();
+  w.uint(obj.version);
+  w.uint(obj.created || 0);
+  w.uint(obj.spaces.length);
+  for (const space of obj.spaces) {
+    writeSpacePayload(w, { version: hasCollapsed(space) ? SpaceCodec.VERSION : 4, space });
+  }
+  const folders = obj.folders || [];
+  w.uint(folders.length);
+  for (const f of folders) { w.str(f.id); w.str(f.name); }
+  const assignments = Object.entries(obj.spaceFolders || {});
+  w.uint(assignments.length);
+  for (const [spaceId, folderId] of assignments) { w.str(spaceId); w.str(folderId); }
+  return w.bytes();
+}
+function decodeBackupPayload(bytes) {
+  const r = payloadReader(bytes);
+  const obj = { format: 'arbor-backup', version: r.uint(), created: r.uint(), spaces: [] };
+  const count = r.uint();
+  for (let i = 0; i < count; i++) obj.spaces.push(readSpacePayload(r).space);
+  const folders = Array.from({ length: r.uint() }, () => ({ id: r.str(), name: r.str() }));
+  if (folders.length) obj.folders = folders;
+  const assignments = {};
+  for (let i = 0, n = r.uint(); i < n; i++) assignments[r.str()] = r.str();
+  if (folders.length) obj.spaceFolders = assignments;
+  r.done();
+  return obj;
+}
+async function readBinaryFile(bytes) {
+  const kind = String.fromCharCode(bytes[5]);
+  if (bytes[6] > 1) throw new Error('This file was made with a newer version of Arbor.');
+  if (kind === 'P') return { format: SEALED_FILE, bytes: bytes.subarray(8) };
+  let payload = bytes.subarray(8);
+  try {
+    if (bytes[7] & 1) {
+      if (typeof DecompressionStream !== 'function') throw new Error('This browser is too old to open this file.');
+      payload = await expandBytes(payload, Infinity);
+    }
+    if (kind === 'S') return decodeSpacePayload(payload);
+    if (kind === 'B') return decodeBackupPayload(payload);
+  } catch (e) {
+    if (/newer version|too old/.test(e.message)) throw e;
+    throw new Error('This file is damaged.');
+  }
+  throw new Error('This file is not an Arbor space.');
+}
+
 function b64url(bytes) {
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
@@ -1070,10 +1270,19 @@ async function sealShare(bytes, password, type) {
   return out;
 }
 async function protectedFile(snapshot, password) {
-  const bytes = new TextEncoder().encode(JSON.stringify(SpaceCodec.encode(snapshot)));
-  const data = b64url(await sealShare(bytes, password, 'file'));
-  const blob = new Blob([JSON.stringify({ format: SEALED_FILE, data })], { type: 'application/json' });
-  return { blob, name: 'Protected' + SpaceCodec.FILE_EXT };
+  // Compress before encryption, as with links. The flag byte says whether
+  // the sealed payload is deflated; old JSON payloads start with "{" instead.
+  const { bytes, compressed } = await compressBytes(encodeSpacePayload(SpaceCodec.encode(snapshot)));
+  const plain = new Uint8Array(bytes.length + 1);
+  plain[0] = compressed ? 1 : 0;
+  plain.set(bytes, 1);
+  const sealed = await sealShare(plain, password, 'file');
+  const out = new Uint8Array(8 + sealed.length);
+  out.set(FILE_MAGIC);
+  out[5] = 'P'.charCodeAt(0);
+  out[6] = 1;
+  out.set(sealed, 8);
+  return { blob: new Blob([out], { type: 'application/octet-stream' }), name: 'Protected' + SpaceCodec.FILE_EXT };
 }
 
 // Where share links point. A copy opened from disk (file://) links to the hosted app.
@@ -4265,7 +4474,7 @@ async function prepareShare(password) {
   const locked = password !== undefined;
   let link = '', linkError, file;
   try {
-    file = locked ? await protectedFile(snapshot, password) : SpaceCodec.toFile(snapshot);
+    file = locked ? await protectedFile(snapshot, password) : await SpaceCodec.toFile(snapshot);
   } catch (_) {
     if (job !== shareJob) return;
     if (!locked) { closeShare(); toast('Could not prepare this space for sharing.'); return; }
@@ -4429,13 +4638,17 @@ async function openSharedFile(file) {
     if (obj && obj.format === BACKUP_FORMAT) { restoreBackup(obj); return; }
     if (obj?.format === SEALED_FILE) {
       locked = true;
-      let bytes;
-      try { bytes = unb64url(obj.data); }
-      catch (_) { throw new Error('This protected file is damaged.'); }
+      let bytes = obj.bytes;
+      if (!bytes) {
+        try { bytes = unb64url(obj.data); }   // older JSON envelope
+        catch (_) { throw new Error('This protected file is damaged.'); }
+      }
       const plain = await requestUnlock(bytes, 'file');
       if (!plain) return;
-      try { obj = JSON.parse(new TextDecoder().decode(plain)); }
-      catch (_) { throw new Error('This protected file is damaged.'); }
+      try {
+        obj = plain[0] === 0x7b ? JSON.parse(new TextDecoder().decode(plain))   // older JSON payload
+          : decodeSpacePayload(plain[0] ? await expandBytes(plain.subarray(1), Infinity) : plain.subarray(1));
+      } catch (_) { throw new Error('This protected file is damaged.'); }
     }
     shared = SpaceCodec.importSpace(obj);
   }
@@ -4604,11 +4817,11 @@ $('#autoTidyBtn').onclick = () => {
 /* ---------- Automatic backup ----------
    Where the browser allows it (Chrome and Edge on a computer), you pick a
    folder once and Arbor writes every space there a few seconds after each
-   change, as "<name> (<id>).arbor.json": the same format as a shared
+   change, as "<name> (<id>).arbor": the same format as a shared
    file, so "Open a file…" brings one back. The folder handle is kept in
    IndexedDB (localStorage can't hold it); after a restart the browser
    may ask again before Arbor can write there. Every browser also gets
-   "Download all spaces": one "Arbor backup <date>.arbor.json" holding all
+   "Download all spaces": one "Arbor backup <date>.arbor" holding all
    spaces, which "Open a file…" restores. Without automatic backup, a
    reminder appears after a week without one.
    store.backup = { folder, files: { spaceId: fileName }, last, since } */
@@ -5100,7 +5313,7 @@ async function writeBackup() {
       const s = store.spaces[id], json = JSON.stringify(SpaceCodec.encode(s), null, 1), name = backupFileName(s);
       if (backupWritten.get(id) === json && files[id] === name) continue;
       const out = await (await backupDir.getFileHandle(name, { create: true })).createWritable();
-      await out.write(json);
+      await out.write(await SpaceCodec.fileBytes(s));
       await out.close();
       if (files[id] && files[id] !== name) await backupDir.removeEntry(files[id]).catch(() => {});   // the space was renamed
       files[id] = name;
@@ -5152,11 +5365,12 @@ function stopBackup() {
   toast(`Automatic backup is off. The files already in “${folder}” stay there.`);
 }
 // Export directly from memory, including edits the browser could not save.
-function downloadBackupFile() {
+async function downloadBackupFile() {
   const spaces = store.order.map(id => SpaceCodec.encode(store.spaces[id]).space);
   const obj = { format: BACKUP_FORMAT, version: store.folders.length ? 5 : spaces.some(hasCollapsed) ? 4 : 3, created: Date.now(), spaces };
   if (store.folders.length) { obj.folders = store.folders; obj.spaceFolders = store.spaceFolders; }
-  const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' }));
+  const bytes = await binaryFile('B', encodeBackupPayload(obj));
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
   const a = document.createElement('a');
   a.href = url;
   a.download = `Arbor backup ${new Date().toISOString().slice(0, 10)}${SpaceCodec.FILE_EXT}`;
@@ -5174,8 +5388,8 @@ $('#retrySave').onclick = async e => {
   if (ok) toast('Changes saved.');
   else $('#retryError').hidden = false;
 };
-function downloadAllSpaces() {
-  downloadBackupFile();
+async function downloadAllSpaces() {
+  await downloadBackupFile();
   store.backup.last = Date.now();
   backupReminder = false;
   saveNow();

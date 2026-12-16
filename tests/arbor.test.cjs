@@ -73,6 +73,12 @@ async function example(t) {
   return page;
 }
 
+// Downloaded files are binary now; read them back through the app's own codec.
+async function readDownloaded(page, buffer) {
+  return page.evaluate(async bytes =>
+    Arbor.SpaceCodec.readFile(new File([new Uint8Array(bytes)], 'download.arbor')), [...buffer]);
+}
+
 async function menu(page, name) {
   await page.click('#spacesBtn');
   await page.getByRole('menuitem', { name }).click();
@@ -116,7 +122,7 @@ test('a failed save warns, exports unsaved edits and persists them after Retry',
   await page.waitForSelector('#saveWarning:visible');
   const download = page.waitForEvent('download');
   await page.click('#saveBackup');
-  const backup = JSON.parse(readFileSync(await (await download).path(), 'utf8')).spaces[0];
+  const backup = (await readDownloaded(page, readFileSync(await (await download).path()))).spaces[0];
   assert.equal(backup.nodes[backup.rootId].text, 'Unsaved draft');
   assert.ok(!(await page.evaluate(k => localStorage.getItem(k), key)).includes('Unsaved draft'));
   await page.evaluate(() => window.allowWrites());
@@ -859,7 +865,7 @@ test('folders organize spaces in the menu, persist, and ride along in backups', 
   // Backups carry folders (version 5) and restoring does not duplicate them.
   const download = page.waitForEvent('download');
   await menu(page, 'Download all spaces');
-  const backup = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
+  const backup = await readDownloaded(page, readFileSync(await (await download).path()));
   assert.equal(backup.version, 5);
   assert.deepEqual(backup.folders.map(f => f.name), ['Philosophy', 'Ethics']);
   await page.setInputFiles('#fileInput', { name: 'backup.arbor.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) });
@@ -878,6 +884,44 @@ test('folders organize spaces in the menu, persist, and ride along in backups', 
   await editable(page);
   await page.click('#spacesBtn');
   assert.match(await page.locator('#menu').textContent(), /📁 Philosophy/);
+});
+
+test('files save as compact binary, keep full fidelity, and old JSON files still open', async t => {
+  const page = await example(t);
+  const before = await page.evaluate(() => Arbor.SpaceCodec.encode(Arbor.space));
+  const jsonSize = JSON.stringify(before, null, 1).length;
+  await page.click('#shareBtn');
+  await page.waitForFunction(() => document.querySelector('#shareLink').value.includes('#s='));
+  const download = page.waitForEvent('download');
+  await page.click('#downloadBtn');
+  const file = await download;
+  assert.match(file.suggestedFilename(), /\.arbor$/);
+  const buffer = readFileSync(await file.path());
+  assert.equal(buffer.subarray(0, 5).toString(), 'ARBOR');
+  assert.equal(String.fromCharCode(buffer[5]), 'S');
+  assert.ok(buffer.length < jsonSize / 2, `binary ${buffer.length} vs JSON ${jsonSize}`);
+  const roundTripped = await readDownloaded(page, buffer);
+  assert.deepEqual(roundTripped, before);   // IDs, timestamps, exact positions, opposition
+
+  // A legacy pretty-printed JSON space file still opens as a preview.
+  const recipient = await profile(t);
+  const copy = await recipient.newPage();
+  await copy.goto(url);
+  await editable(copy);
+  await copy.setInputFiles('#fileInput', {
+    name: 'legacy.arbor.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(before, null, 1)),
+  });
+  await copy.waitForSelector('body.previewing');
+  assert.equal(await copy.evaluate(() => Arbor.space.oppositions.length), 1);
+
+  // Backup downloads are binary too.
+  const backupDownload = page.waitForEvent('download');
+  await page.click('#shareClose');
+  await menu(page, 'Download all spaces');
+  const backupBuffer = readFileSync(await (await backupDownload).path());
+  assert.equal(String.fromCharCode(backupBuffer[5]), 'B');
+  assert.equal((await readDownloaded(page, backupBuffer)).spaces[0].id, before.space.id);
 });
 
 test('Tidy keeps the starting root in place through an indirect opposition', async t => {
@@ -1500,7 +1544,7 @@ test('files and links preserve folds across previews, saved copies and reloads',
   const download = sender.waitForEvent('download');
   await sender.click('#downloadBtn');
   const file = readFileSync(await (await download).path());
-  assert.equal(JSON.parse(file).space.nodes.a.collapsed, true);
+  assert.equal((await readDownloaded(sender, file)).space.nodes.a.collapsed, true);
   for (const type of ['file', 'link']) {
     const context = await profile(t);
     const page = await context.newPage();
@@ -1542,7 +1586,7 @@ test('nested collapses survive uncompressed links and restoring a backup', async
   const download = page.waitForEvent('download');
   await menu(page, 'Download all spaces');
   const backup = readFileSync(await (await download).path());
-  assert.equal(JSON.parse(backup).version, 4);
+  assert.equal((await readDownloaded(page, backup)).version, 4);
   const recipient = await profile(t);
   const copy = await recipient.newPage();
   await copy.goto(url);
@@ -1586,12 +1630,11 @@ test('password protection round-trips links and files with settings and hidden b
   const download = sender.waitForEvent('download');
   await sender.click('#downloadBtn');
   const file = await download;
-  assert.equal(file.suggestedFilename(), 'Protected.arbor.json');
+  assert.equal(file.suggestedFilename(), 'Protected.arbor');
   const buffer = readFileSync(await file.path());
-  const envelope = JSON.parse(buffer);
-  assert.equal(envelope.format, 'arbor-encrypted');
-  assert.deepEqual(Object.keys(envelope).sort(), ['data', 'format']);
-  assert.notEqual(envelope.data.slice(0, 32), link.split('#s=e')[1].slice(0, 32));
+  assert.equal(buffer.subarray(0, 5).toString(), 'ARBOR');
+  assert.equal(String.fromCharCode(buffer[5]), 'P');   // protected binary file
+  assert.notEqual(buffer.subarray(8, 40).toString('base64url'), link.split('#s=e')[1].slice(0, 32));
   for (const value of [link, buffer.toString(), await sender.evaluate(() => JSON.stringify(localStorage))]) {
     assert.ok(!value.includes(passphrase));
   }
@@ -1700,7 +1743,7 @@ test('protected files remain available when the space exceeds link limits', asyn
   const download = page.waitForEvent('download');
   await page.click('#downloadBtn');
   const file = readFileSync(await (await download).path());
-  assert.equal(JSON.parse(file).format, 'arbor-encrypted');
+  assert.equal(String.fromCharCode(file[5]), 'P');
 });
 
 test('closing Share cancels pending encryption and uncompressed protected links still open', async t => {
