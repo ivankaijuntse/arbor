@@ -915,6 +915,26 @@ test('folders organize spaces in the menu, persist, and ride along in backups', 
   assert.equal(await page.locator('#menu button.folder-head').textContent(), 'Philosophy');
 });
 
+test('tidiness score and space statistics describe the layout', async t => {
+  const page = await example(t);
+  const stats = await page.evaluate(() => Arbor.spaceStats());
+  assert.equal(stats.notes, 13);
+  assert.equal(stats.oppositions, 1);
+  assert.ok(stats.depth >= 3 && stats.words > 50);
+  assert.ok(stats.score > 0 && stats.score <= 100);
+  await menu(page, 'Space statistics');
+  await page.waitForSelector('#statsDialog[open]');
+  assert.match(await page.locator('#statsList').textContent(), /Tidiness score/);
+  await page.click('#statsClose');
+  // A crossed, overlapping layout scores below the same space after Tidy.
+  const scores = await page.evaluate(() => {
+    const nodes = Object.values(Arbor.space.nodes);
+    nodes.forEach((n, i) => { n.x = (i % 2) * 40; n.y = Math.floor(i / 2) * 10; });
+    return Arbor.layoutScore().score;
+  });
+  assert.ok(scores < stats.score, `${scores} !< ${stats.score}`);
+});
+
 test('files save as compact binary, keep full fidelity, and old JSON files still open', async t => {
   const page = await example(t);
   const before = await page.evaluate(() => Arbor.SpaceCodec.encode(Arbor.space));

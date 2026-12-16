@@ -181,6 +181,9 @@ temporary. **Save a copy** keeps the original shared state.
   or onto **Spaces** to unfile it. Click a folder to rename or delete it (its
   spaces stay, just unfiled). A new space made while you are in a filed space
   joins the same folder. Folders travel in backup files.
+- **Space statistics** in the spaces menu counts notes, branches, oppositions,
+  depth and words, and gives the layout a tidiness score out of 100 (crossing
+  lines and overlaps lower it; Tidy raises it).
 - **Auto tidy:** a switch in the bottom bar, set separately for each space. While it's on, the
   space re-arranges itself after every change.
 - **Notes with several parents** start between their parents. Tidy can adjust their positions

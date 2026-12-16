@@ -9,6 +9,11 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-16** — Added mathematical tidiness scoring (`layoutScore`:
+  crossings, overlaps, covered notes, mean line length and optional movement
+  folded into 0–100) and a **Space statistics** dialog (`spaceStats`) in
+  `index.html`. Crossing reduction and movement-aware tie-breaking in Tidy
+  already existed; the score makes layouts comparable. Updated README/tests.
 - **2026-12-15** — Folder menu rework in `index.html`: folders are created
   empty (no space needed), spaces drag onto folder headers to file and onto
   **Spaces** to unfile, the folder icon is the tree logo, the duplicate
