@@ -181,6 +181,10 @@ temporary. **Save a copy** keeps the original shared state.
   or onto **Spaces** to unfile it. Click a folder to rename or delete it (its
   spaces stay, just unfiled). A new space made while you are in a filed space
   joins the same folder. Folders travel in backup files.
+- **Pin, color, describe:** right-click a bubble to pin it in place (Tidy
+  arranges around it) or give it a color. Right-click a line to describe why
+  the notes are connected or opposed; the description shows on hover and in
+  exports. Pins, colors and descriptions travel in links, files and backups.
 - **Space statistics** in the spaces menu counts notes, branches, oppositions,
   depth and words, and gives the layout a tidiness score out of 100 (crossing
   lines and overlaps lower it; Tidy raises it).

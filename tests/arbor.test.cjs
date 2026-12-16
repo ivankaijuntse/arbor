@@ -676,7 +676,8 @@ test('manual Tidy separates isolated roots locally, keeping the starting root fi
   await page.getByText('Make this the starting note', { exact: true }).click();
   const initial = await readGraph(page);
   await page.click('.node[data-id="b"] .body');
-  await page.click('#tidyBtn');
+  await page.click('.node.root .body');
+  await page.keyboard.press('t');
   const after = await readGraph(page);
   assert.deepEqual(after, translated(initial, ['b'], 18, 24));
   assert.ok(await page.isDisabled('#tidyBtn'));
@@ -738,12 +739,12 @@ test('Tidy from an opposing root keeps the starting note and mutual tie intact',
   const page = await layoutExample(t, [['a', [], 250, 300], ['b', [], 294, 300]], [['a', 'b']], dragView);
   const initial = await readGraph(page);
   await page.click('.node[data-id="b"] .body');
-  await page.click('#tidyBtn');
+  await page.keyboard.press('t');
   const after = await readGraph(page);
   assert.deepEqual(after.a, initial.a);
   assert.ok(Math.hypot(after.a.x - after.b.x, after.a.y - after.b.y) >= 80);
   assert.deepEqual(await page.evaluate(() => Arbor.space.oppositions), [['a', 'b']]);
-  await page.click('#tidyBtn');
+  await page.keyboard.press('t');
   assert.deepEqual(await readGraph(page), after);
 });
 
@@ -753,7 +754,7 @@ test('manual Tidy clears a stacked root without covering an unrelated branch', a
   ], [], dragView);
   const initial = await readGraph(page);
   await page.click('.node[data-id="a"] .body');
-  await page.click('#tidyBtn');
+  await page.keyboard.press('t');
   const after = await readGraph(page);
   for (const id of ['a', 'c', 'd']) assert.deepEqual(after[id], initial[id]);
   for (const n of [after.a, after.d]) assert.ok(Math.hypot(after.b.x - n.x, after.b.y - n.y) >= 79.99);
@@ -935,6 +936,40 @@ test('tidiness score and space statistics describe the layout', async t => {
   assert.ok(scores < stats.score, `${scores} !< ${stats.score}`);
 });
 
+test('pins, colors and tie descriptions round-trip and Tidy respects pins', async t => {
+  const page = await example(t);
+  const before = await page.evaluate(async () => {
+    const nodes = Object.values(Arbor.space.nodes);
+    const root = Arbor.space.nodes[Arbor.space.rootId];
+    const child = Arbor.space.nodes[root.children[0]];
+    child.pinned = true;
+    child.color = 2;
+    Arbor.space.tieNotes = { [root.id + '|' + child.id]: 'supports the root' };
+    const link = await Arbor.SpaceCodec.toLink(Arbor.space, 'https://example.test/');
+    const fromLink = await Arbor.SpaceCodec.fromLink(link);
+    const file = await Arbor.SpaceCodec.readFile(new File([await Arbor.SpaceCodec.fileBytes(Arbor.space)], 'x.arbor'));
+    return {
+      pinnedAt: [child.x, child.y], childTitle: child.title,
+      linkPinned: Object.values(fromLink.nodes).filter(n => n.pinned).length,
+      linkColor: Object.values(fromLink.nodes).find(n => n.title === child.title)?.color,
+      linkNote: Object.values(fromLink.tieNotes || {}),
+      fileVersion: file.version,
+      fileNote: Object.values(file.space.tieNotes || {}),
+    };
+  });
+  assert.equal(before.linkPinned, 1);
+  assert.equal(before.linkColor, 2);
+  assert.deepEqual(before.linkNote, ['supports the root']);
+  assert.equal(before.fileVersion, 6);
+  assert.deepEqual(before.fileNote, ['supports the root']);
+  await page.keyboard.press('t');
+  const after = await page.evaluate(title => {
+    const n = Object.values(Arbor.space.nodes).find(n => n.title === title);
+    return [n.x, n.y];
+  }, before.childTitle);
+  assert.deepEqual(after, before.pinnedAt);
+});
+
 test('files save as compact binary, keep full fidelity, and old JSON files still open', async t => {
   const page = await example(t);
   const before = await page.evaluate(() => Arbor.SpaceCodec.encode(Arbor.space));
@@ -980,12 +1015,12 @@ test('Tidy keeps the starting root in place through an indirect opposition', asy
   ], pairs, dragView);
   const initial = await readGraph(page);
   await page.click('.node[data-id="b"] .body');
-  await page.click('#tidyBtn');
+  await page.keyboard.press('t');
   const after = await readGraph(page);
   assert.deepEqual(after.a, initial.a);
   assert.ok(Math.hypot(after.a.x - after.b.x, after.a.y - after.b.y) >= 80);
   assert.deepEqual(await page.evaluate(() => Arbor.space.oppositions), pairs);
-  await page.click('#tidyBtn');
+  await page.keyboard.press('t');
   assert.deepEqual(await readGraph(page), after);
 });
 
@@ -1065,12 +1100,12 @@ test('manual Tidy can clear a crossing with a fixed tree without moving that tre
   const before = await readGraph(page);
   assert.equal(await crossingCount(page), 1);
   await page.click(root);
-  await page.click('#tidyBtn');
+  await page.keyboard.press('t');
   const after = await readGraph(page);
   assert.equal(await crossingCount(page), 0);
   assertLayoutOnly(before, after);
   for (const id of ['a', 'c', 'd']) assert.deepEqual(after[id], before[id]);
-  await page.click('#tidyBtn');
+  await page.keyboard.press('t');
   assert.deepEqual(await readGraph(page), after);
 });
 
@@ -1097,7 +1132,7 @@ test('Tidy preserves a triangle and divides the remaining arc evenly', async t =
   const read = () => page.evaluate(() => Arbor.space.nodes);
   const initial = await read();
   await page.click(root);
-  await page.click('#tidyBtn');
+  await page.keyboard.press('t');
   const nodes = await read();
   assert.deepEqual(nodes.a, initial.a);
   const angles = nodes.a.children.map(k => Math.atan2(nodes[k].y, nodes[k].x) * 180 / Math.PI)
@@ -1107,7 +1142,7 @@ test('Tidy preserves a triangle and divides the remaining arc evenly', async t =
   await page.click('#undoBtn');
   assert.deepEqual(await read(), initial);
   await page.click('#redoBtn');
-  await page.click('#tidyBtn');
+  await page.keyboard.press('t');
   assert.deepEqual(await read(), nodes);
   assert.deepEqual(await page.evaluate(() => Arbor.space.oppositions), [['b', 'c']]);
 });
@@ -1152,13 +1187,13 @@ test('manual Tidy steers a whole branch around an unrelated note', async t => {
     ['a', [], 0, 0], ['b', ['a'], 120, 0], ['c', ['b'], 240, 0], ['d', [], 0, -216],
   ]);
   await page.click(root);
-  await page.click('#tidyBtn');
+  await page.keyboard.press('t');
   const nodes = await page.evaluate(() => Arbor.space.nodes);
   const { a, b, c, d } = nodes;
   assert.deepEqual([a.x, a.y, d.x, d.y], [0, 0, 0, -216]);
   assert.ok(Math.hypot(c.x - d.x, c.y - d.y) >= 79.99);
   assert.ok(Math.abs(b.x * c.y - b.y * c.x) < 1e-6, 'branch stays straight');
-  await page.click('#tidyBtn');
+  await page.keyboard.press('t');
   assert.deepEqual(await page.evaluate(() => Arbor.space.nodes), nodes);
 });
 
