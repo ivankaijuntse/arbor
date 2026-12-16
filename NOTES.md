@@ -9,6 +9,17 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Added folders for organizing spaces in `index.html`.
+  `store.folders` (`[{id, name}]`) and `store.spaceFolders`
+  (`{spaceId: folderId}`) are local organization, validated in
+  `decodeStore` and merged across tabs in `syncStore`. The spaces menu
+  lists unfiled spaces first, then each folder with its spaces indented.
+  New folder files the current space; a folder submenu moves the current
+  space, renames, or deletes the folder (spaces stay unfiled). New spaces
+  inherit the current space's folder. Backup files carry folders as
+  version 5; restoring merges folders by ID then name without duplicating.
+  Updated README and added a Chrome test for grouping, creation,
+  persistence, backup round-trip and deletion.
 - **2026-12-15** — Backup notifications moved into the top bar in
   `index.html`, Google Docs style: `#backupStatus` shows "Back up…",
   "✓ Backed up", "Backup paused"/"Backup failed", or the weekly
@@ -288,6 +299,12 @@ purpose (the owner asked for no arrows or curves).
   pan and zoom independently. **Take over editing** hands off after the editor saves.
   A shared link is still a preview. It cannot take over a local space.
 - Several **spaces** (separate trees) can be switched and renamed from the top bar.
+- **Folders** organize spaces in the spaces menu: unfiled spaces first, then
+  each folder (`📁` label) with its spaces indented. `＋ New folder` files
+  the current space; the `Folder "…"` submenu moves the current space there,
+  renames, or deletes the folder (spaces become unfiled, never deleted).
+  Duplicate folder names are refused case-insensitively. A new space inherits
+  the current space's folder. Folder actions hide in previews/read-only.
 - **Share link:** the whole space travels in the URL after `#s=`, so nothing is uploaded.
   Opening a link shows a read-only **preview** with "Save a copy".
 - **Share file:** `<name>.arbor.json` can be downloaded, or opened by drag-and-drop or the file
@@ -336,8 +353,11 @@ purpose (the owner asked for no arrows or curves).
   - After a browser restart, the browser may ask again: a toast offers **Resume**.
 - **Download all spaces** works in every browser. It saves one file,
   `Arbor backup <date>.arbor.json`, as `{ format: 'arbor-backup', version, created, spaces: [...] }`.
-  Backups with collapsed branches use version 4. Others use version 3. Versions
+  Backups with folders use version 5 and carry `folders`/`spaceFolders`;
+  with collapsed branches version 4, others version 3. Versions
   1 and 2 still open. Collapse, opposition and shared settings count as changes.
+  Restoring merges folders by ID, then by name, and files restored spaces
+  (including unchanged ones) accordingly.
 - Opening a backup file with "Open a file…" or by dropping it **restores** it:
   - Spaces not already present are added.
   - Unchanged ones are skipped.
@@ -428,7 +448,8 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 ```
 space = { id, name, created, updated, rootId, oppositions: [[id, id], ...],
           nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created, collapsed?: true } } }
-store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}},
+store = { spaces: {id: space}, order: [id], folders: [{id, name}],
+          spaceFolders: {spaceId: folderId}, currentId, views: {spaceId: {x,y,k}},
           helpHidden, theme: 'dark'|'light'|null, spaceThemes: {spaceId: 'dark'|'light'},
           autoTidy: {spaceId: true}, panelPos: 'right'|{x,y}|null,
           panelSizes: {dock?, width?, height?, top?, sheet?},
