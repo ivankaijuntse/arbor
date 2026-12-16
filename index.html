@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-T61b/RfgSwYkZiZoPu51h1pyJfh7WPsrZfy8qdpmLBI='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-6E/toI8e/yobTTd5MpXEhcyYrAkasyWUq/hZ65OELCI='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -539,7 +539,7 @@
   <b>Middle-drag</b> across lines — cut on release <span style="opacity:.75">(<kbd>Esc</kbd> cancels)</span><br>
   <kbd>Ctrl</kbd>+<b>right-drag</b> between bubbles — show opposition <span style="opacity:.75">(or choose <b>Oppose…</b> in a note)</span><br>
   <b>Drag</b> a bubble with its branches <span style="opacity:.75">(<kbd>Shift</kbd>: just the bubble)</span>. Shared notes follow only when all parents move.<br>
-  <b>Tidy</b> a bubble — arrange branches and opposing notes <span style="opacity:.75">(panel, right-click or <kbd>T</kbd>)</span><br>
+  <b>Tidy</b> — arrange branches and opposing notes, separate overlapping roots <span style="opacity:.75">(panel, right-click or <kbd>T</kbd>)</span><br>
   <b>Shift+drag</b> space — select several <span style="opacity:.75">(<kbd>Shift</kbd>+click: one more)</span><br>
   <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> — copy, paste unconnected copies at the pointer<br>
   <b>Drag</b> the note panel's top bar — move it anywhere<br>
@@ -584,7 +584,7 @@
     <div class="panel-foot">
       <button class="btn edit-only" id="addBranch" title="Create a new note stemming from this one">＋ Branch</button>
       <button class="btn edit-only" id="opposeBtn" title="Show mutual opposition with another note (Ctrl + right-drag)">Oppose…</button>
-      <button class="btn edit-only" id="tidyBtn" title="Arrange branches and opposing notes (T)">Tidy</button>
+      <button class="btn edit-only" id="tidyBtn" title="Arrange branches and opposing notes, separate overlapping roots (T)">Tidy</button>
       <button class="btn edit-only" id="detachBtn" title="Cut this note (and its branches) from its parent">Detach</button>
       <span class="spacer"></span>
       <button class="btn danger edit-only" id="deleteBtn" title="Delete this note (Del). Its branches move up to its parent.">Delete</button>
@@ -1988,16 +1988,94 @@ function arrangeGroups(id, region, roots) {
     queue.push(...moved);   // fan out their ordinary branches, away from the group
   }
 }
+const rootCircle = n => ({ id: n.id, x: n.x, y: n.y, r: radius(n.id) });
+function overlapsRoot(a, b) {
+  return a.id !== b.id && (a.x - b.x) ** 2 + (a.y - b.y) ** 2 < (a.r + b.r - 1e-6) ** 2;
+}
+
+/** The closest clear point is either directly away from one bubble or at
+    the intersection of two clearance circles. A clear ray bounds the search. */
+function clearRoot(n, circles) {
+  const r = n.r;
+  let best = branchDistance(n, [{ x: 0, y: 0, r }], circles, 1, 0, 0);
+  let x = n.x + best, y = n.y;
+  const nearby = circles.filter(o => Math.hypot(o.x - n.x, o.y - n.y) <= best + r + o.r + GAP);
+  function consider(px, py) {
+    const d = Math.hypot(px - n.x, py - n.y);
+    if (d >= best - 1e-6 || nearby.some(o =>
+      (px - o.x) ** 2 + (py - o.y) ** 2 < (r + o.r + GAP - 1e-6) ** 2)) return;
+    best = d; x = px; y = py;
+  }
+  for (const [i, a] of nearby.entries()) {
+    const ra = r + a.r + GAP;
+    const angle = Math.atan2(n.y - a.y, n.x - a.x);
+    consider(a.x + ra * Math.cos(angle), a.y + ra * Math.sin(angle));
+    for (let j = 0; j < i; j++) {
+      const b = nearby[j], rb = r + b.r + GAP;
+      const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
+      if (!d2 || d2 > (ra + rb) ** 2 || d2 < (ra - rb) ** 2) continue;
+      const d = Math.sqrt(d2);
+      const along = (ra * ra - rb * rb + d * d) / (2 * d);
+      const h = Math.sqrt(Math.max(0, ra * ra - along * along));
+      const mx = a.x + along * dx / d, my = a.y + along * dy / d;
+      consider(mx - h * dy / d, my + h * dx / d);
+      consider(mx + h * dy / d, my - h * dx / d);
+    }
+  }
+  n.x = x; n.y = y;
+  T(n.id).x = x; T(n.id).y = y;
+}
+
+/** Reserve clear roots before moving any conflicts. Manual Tidy only
+    separates the selected root's cluster. Opposition already places its
+    temporary children, and fixed shared branches are never real roots. */
+function separateRoots(id, main) {
+  if (id && N(id).parents.length) return [];
+  const region = id && space.oppositions.length ? new Set(subtreeIds(id, T)) : null;
+  const roots = Object.values(tidyNodes || space.nodes).filter(n =>
+    !N(n.id).parents.length && (n.id === id || !n.parents.length || (region && !region.has(n.id)))).map(rootCircle);
+  roots.sort((a, b) => (b.id === main) - (a.id === main));
+  const cluster = new Set();
+  if (id) {
+    cluster.add(roots.find(n => n.id === id));
+    for (const n of cluster) for (const o of roots) if (!cluster.has(o) && overlapsRoot(n, o)) cluster.add(o);
+    if (cluster.size === 1) return [];
+  }
+  const pinned = [], moved = [];
+  for (const n of roots) {
+    if ((!id || cluster.has(n)) && pinned.some(o => overlapsRoot(n, o))) moved.push(n);
+    else pinned.push(n);
+  }
+  if (id && moved.length) {
+    // A manual pass leaves other trees' branches in place. Don't cover them.
+    const local = new Set([id, ...moved.map(n => n.id)]);
+    for (const k of local) for (const c of T(k).children) local.add(c);
+    for (const n of Object.values(space.nodes)) if (n.parents.length && !local.has(n.id)) pinned.push(rootCircle(n));
+  }
+  for (const n of moved) {
+    clearRoot(n, pinned);
+    pinned.push(n);
+  }
+  return moved.map(n => n.id);
+}
+
 /** Run the same fan and shape rules for both kinds of line. Only coordinates
     come back from the temporary graph, never its parent or child lists. */
 function runTidy(id = null, fixed = null) {
-  const start = id || mainRootId();
-  if (space.oppositions.length || fixed?.size) tidyNodes = layoutGraph(start, fixed);
+  const main = mainRootId();
+  if (space.oppositions.length || fixed?.size) tidyNodes = layoutGraph(id || main, fixed);
   try {
-    if (id) tidyPositions(id);
+    // A chain of mutual ties can put the starting root below the selection.
+    // Orient those ties from the starting root so it stays anchored.
+    if (id && main && T(main).parents.length && subtreeIds(id, T).includes(main)) {
+      tidyNodes = layoutGraph(main, fixed);
+      if (subtreeIds(main, T).includes(id)) id = main;
+    }
+    const moved = separateRoots(id, main);
+    if (id) tidyPositions(id, new Set([id, ...moved]));
     else {
       const tops = Object.values(tidyNodes || space.nodes).filter(n => !n.parents.length && n.children.length);
-      tops.sort((a, b) => (b.id === start) - (a.id === start));
+      tops.sort((a, b) => (b.id === main) - (a.id === main));
       if (tops.length) tidyPositions(tops[0].id, new Set(tops.map(t => t.id)));
     }
     if (tidyNodes) for (const n of Object.values(tidyNodes)) {
@@ -2018,7 +2096,11 @@ function autoTidy(moving = null) {
 }
 function updateAutoTidySwitch() { $('#autoTidyBtn').setAttribute('aria-checked', String(shareSettings(space).autoTidy)); }
 function canTidy(id) {
-  return N(id).children.length > 0 || opposedTo(id).some(other => !isAncestor(other, id));
+  const n = N(id);
+  if (n.children.length || opposedTo(id).some(other => !isAncestor(other, id))) return true;
+  if (n.parents.length) return false;
+  const circle = rootCircle(n);
+  return Object.values(space.nodes).some(o => !o.parents.length && overlapsRoot(circle, rootCircle(o)));
 }
 function tidy(id) {
   if (!editable() || !N(id) || !canTidy(id)) return;
@@ -2622,6 +2704,7 @@ function placeCopies(x, y, verb = 'Pasted') {
     ids.push(n.id);
   }
   if (!space.rootId || !N(space.rootId)) space.rootId = ids[0];
+  autoTidy();
   commit();
   setPicked(ids);
   toast(ids.length === 1 ? verb + ' a copy of the note.' : `${verb} copies of ${ids.length} notes.`);

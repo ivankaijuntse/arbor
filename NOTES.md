@@ -9,6 +9,14 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Found that Tidy skipped isolated roots and kept overlapping
+  roots locked together. Updated `index.html`, controls and README to separate
+  affected roots before arranging branches. Added regression coverage in
+  `tests/arbor.test.cjs`. Checked 2,500 generated groups of 20 mixed-size
+  roots for clearance, fixed positions and stability on a second pass.
+  All 46 local Chrome tests passed, including dark phone layout, indirect
+  opposition, manual scope, shared branches, repeated Auto tidy, undo/redo
+  and reload. Additional legacy share, backup and file fallback checks passed.
 - **2026-12-15** — Updated dragging and Auto tidy in `index.html` so a
   shared branch stays put when a parent stays behind. Updated the controls
   and README and added five tests in `tests/arbor.test.cjs`. All 40 Chrome
@@ -382,12 +390,22 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
   pairs in either order, self-links and pairs with missing endpoints.
 - With oppositions, `runTidy` builds a temporary graph accessed through `T(id)`.
   It visits the chosen note's neighbourhood first, always ranking parents before children.
-  Opposition pairs point from earlier to later only during layout, so cycles are safe.
+  If that would put the starting root below the chosen note, reorient the
+  temporary graph from the starting root to keep it anchored. Opposition
+  pairs point from earlier to later only during layout, so cycles are safe.
   Only positions are copied back. Use `N(id)` for the real graph.
 - When several shared groups are ready, `arrangeGroups` breaks ties by the order of
   `space.nodes`. Two groups can compete for the same hub and swap sides on every
   Tidy if their current angles decide which goes first. Ordinary siblings still use
   their angles so dragging a branch can change its place in the fan.
+- `separateRoots` reserves the starting root first, then clear roots in
+  stored order. Only actual bubble overlaps trigger movement. Manual Tidy
+  checks the selected root's connected cluster of overlaps. Auto tidy checks
+  the whole space, including after paste or duplication. Manual Tidy reserves
+  other trees' branches as obstacles. Temporary children from opposition follow ordinary branch
+  layout. Fixed shared branches from a drag are excluded from root placement.
+  `clearRoot` finds the nearest spot with GAP clearance from reserved roots
+  using radial projections and circle intersections, with stable tie breaks.
 - Auto tidy visits all roots together so shared descendants are placed once.
   `groupPaths` collects shared notes and their ancestors. Measure independent
   branches with `layoutSubtree` before moving the groups. Defer them via
@@ -505,8 +523,7 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
 
 ## Known limits / possible next steps
 
-- Fixed roots can still overlap one another. Move them apart manually. Tidy checks
-  bubble clearance, and connecting lines can still cross.
+- Tidy checks bubble clearance, and connecting lines can still cross.
 - The space name field narrows on small phones to keep the toolbar in view.
 
 ## Script policy
