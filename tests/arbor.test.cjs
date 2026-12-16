@@ -773,6 +773,59 @@ test('an opposition tie alone attaches a note, and the example shows one', async
   assert.equal(await examplePage.locator('.edge.opposition').count(), 1);
 });
 
+test('backup state sits quietly in the top bar instead of toasts', async t => {
+  // Folder backup: the status offers setup, then confirms each backup in place.
+  const context = await profile(t);
+  await context.addInitScript(() => {
+    window.__files = {};
+    const dir = {
+      name: 'Backups',
+      queryPermission: async () => 'granted',
+      requestPermission: async () => 'granted',
+      getFileHandle: async name => ({ createWritable: async () => ({
+        write: async data => { window.__files[name] = data; }, close: async () => {},
+      }) }),
+      removeEntry: async () => {},
+    };
+    window.showDirectoryPicker = async () => dir;
+    // A fake handle cannot be structured-cloned into IndexedDB; store a stand-in.
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, k) {
+      return put.call(this, k === 'backupDir' ? 'fake-handle' : value, k);
+    };
+  });
+  const page = await context.newPage();
+  await page.goto(url);
+  await editable(page);
+  const status = page.locator('#backupStatus');
+  await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Back up…');
+  assert.equal(await page.locator('#savedPill').count(), 0);
+  assert.equal(await page.locator('#toast.show').count(), 0);   // no prompt on open
+  await status.click();
+  await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+  assert.match(await status.getAttribute('title'), /Backing up to “Backups”/);
+  assert.equal(await page.evaluate(() => Object.keys(window.__files).length), 1);
+
+  // Without folder access, a week-old backup shows as a top-bar download offer.
+  const plain = await profile(t);
+  const stale = await plain.newPage();
+  await stale.goto(url + 'fixture');
+  await stale.evaluate(k => {
+    const s = { id: 's', name: 'Old', rootId: 'a', oppositions: [],
+      nodes: { a: { id: 'a', title: 'a', text: '', parents: [], children: [], x: 0, y: 0, created: 1 } } };
+    localStorage.setItem(k, JSON.stringify({ spaces: { s }, currentId: 's', order: ['s'], views: {},
+      helpHidden: true, backup: { since: Date.now() - 8 * 864e5 } }));
+  }, key);
+  await stale.goto(url);
+  await editable(stale);
+  await stale.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Download backup');
+  assert.equal(await stale.locator('#toast.show').count(), 0);
+  const download = stale.waitForEvent('download');
+  await stale.click('#backupStatus');
+  await download;
+  await stale.waitForFunction(() => document.querySelector('#backupStatus').hidden);
+});
+
 test('Tidy keeps the starting root in place through an indirect opposition', async t => {
   const pairs = [['a', 'c'], ['b', 'c']];
   const page = await layoutExample(t, [

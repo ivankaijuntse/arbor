@@ -9,6 +9,15 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Backup notifications moved into the top bar in
+  `index.html`, Google Docs style: `#backupStatus` shows "Back up…",
+  "✓ Backed up", "Backup paused"/"Backup failed", or the weekly
+  "Download backup" offer, and clicking it runs the matching action.
+  Removed the bottom "Backed up" pill and the toast prompts on open, on
+  choosing/resuming a folder, and when backups pause. Folder-gone and
+  backup-failed errors still toast. Icon only on phones, hidden in
+  previews and recovery. Updated README and added a Chrome test with a
+  fake backup folder and a stale-backup seed.
 - **2026-12-15** — Opposition now counts as a tie for the dashed
   "floating" bubble border in `index.html`: `syncDom` walks branches and
   opposition ties from the main root, so a note joined to the tree only by
@@ -333,13 +342,19 @@ purpose (the owner asked for no arrows or curves).
   - Spaces not already present are added.
   - Unchanged ones are skipped.
   - A changed one comes back as "<name> (from backup)".
-- Each time the backup folder is written, a small "✓ Backed up to "<folder>"" note flashes
-  above the bottom bars (`#savedPill`, `flashSaved`).
-- **Prompt on open:** where folders are possible and none is chosen, **every time the app
-  opens** (not over a shared link) a toast offers **Choose folder**. The owner asked for every
-  open, not once.
-- **Reminder elsewhere:** in browsers without folder access, a toast offering a download
-  appears after 7 days without a backup, if there are notes.
+- Backup state shows quietly in the top bar (`#backupStatus`,
+  `updateBackupStatus`), like Google Docs' save status: "Back up…" until a
+  folder is chosen, then "✓ Backed up" (the folder name is in the tooltip).
+  Clicking it chooses/changes the folder, resumes a paused backup, or
+  downloads a backup, depending on state. Icon only at phone width; hidden
+  in previews and during recovery.
+- **No prompt on open:** earlier versions toasted **Choose folder** on every
+  open at the owner's request; on 2026-12-15 the owner asked for something
+  less intrusive, so the top-bar status replaced the toasts and the bottom
+  "Backed up" pill. Pausing is silent too; only a missing folder or a failed
+  write still toasts.
+- **Reminder elsewhere:** in browsers without folder access, the top bar
+  offers **Download backup** after 7 days without a backup, if there are notes.
 
 **Other**
 - **Focus** follows the open note. Choose a link distance or Whole branch
@@ -402,7 +417,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | Moving and resizing the note panel | `placePanel`, `togglePanelDock`, `startPanelDrag`, `resizedPanel`, `savePanel` |
 | View helpers | `visibleWidth`, `zoomAt`, `fit`, `nodeAt` |
 | Canvas gestures | `dragIds`, `fixedAfterDrag`, pointer handling, linking, pan and box selection |
-| Automatic backup | `chooseBackupFolder`, `runBackup`, `downloadAllSpaces`, `restoreBackup`, `initBackup` |
+| Automatic backup | `chooseBackupFolder`, `runBackup`, `downloadAllSpaces`, `restoreBackup`, `initBackup`, `updateBackupStatus` |
 | Recovery | `decodeStore`, `rememberStore`, `localCopy`, `showRecovery`, `replaceDamaged` |
 | Version history | `recordVersion`, `openHistory`, `historyDialog`, `historyPreview` |
 | Recently Deleted | `archiveDeletion`, `deletedGraph`, `restoreNotes`, `openTrash`, `restoreTrashItem`, `pruneTrash` |
