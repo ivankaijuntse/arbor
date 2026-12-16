@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-0mRhPDNgENLGSygoHczs2e1eJzU7OoUkrnZfJAoKm7A='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-HwgBzbED0j28iHTTNZLFpiNVGM8hfawe1c57twGYHMU='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -137,7 +137,11 @@
   .card { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; box-shadow: var(--shadow); backdrop-filter: blur(6px); }
   #topbar { position: fixed; top: 14px; left: 14px; display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 14px; z-index: 5; }
   .brand { font-family: var(--serif); font-size: 19px; letter-spacing: .02em; margin-right: 8px; display: flex; align-items: center; gap: 7px; }
-  .brand svg { width: 18px; height: 18px; }
+  .brand svg { width: 20px; height: 20px; flex: none; }
+  /* The tree logo, matching the favicon; colours follow the theme. */
+  .brand .logo-bg { fill: var(--paper-2); }
+  .brand .logo-tree { fill: var(--ink); }
+  .brand .logo-branches { stroke: var(--paper-2); }
   .divider { width: 1px; height: 22px; background: var(--rule); margin: 0 4px; }
   #spaceName {
     font: 15px var(--serif); border: 1px solid transparent; background: transparent; padding: 5px 8px; border-radius: 7px;
@@ -487,7 +491,7 @@
 
 <div id="topbar" class="card">
   <div class="brand">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="12" cy="19" r="2.6"/><circle cx="5" cy="6" r="2.2"/><circle cx="12" cy="4.5" r="2.2"/><circle cx="19" cy="6" r="2.2"/><path d="M12 16.4V6.7M10.4 17 6.4 7.8M13.6 17l4-9.2"/></svg>
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" class="logo-bg"/><path class="logo-tree" d="M14 27v-5h-3a6 6 0 0 1-2-11.66 7.2 7.2 0 0 1 14 0A6 6 0 0 1 21 22h-3v5z"/><path class="logo-branches" d="M16 22V11m0 7-5-4m5 4 5-4" fill="none" stroke-width="2.2" stroke-linecap="round"/></svg>
     Arbor
   </div>
   <div class="divider"></div>
@@ -2463,7 +2467,26 @@ function syncDom() {
     if (e.offset !== offset) { e.offset = offset; e.segment = null; }
   }
   const main = mainRootId();
-  const attached = new Set(main ? subtreeIds(main) : []);
+  // A note tied to the main tree only by opposition is still attached:
+  // the dashed "floating" border is for notes with no tie to it at all.
+  const attached = new Set();
+  if (main) {
+    const opponents = new Map();
+    for (const [a, b] of space.oppositions) {
+      if (!opponents.has(a)) opponents.set(a, []);
+      if (!opponents.has(b)) opponents.set(b, []);
+      opponents.get(a).push(b);
+      opponents.get(b).push(a);
+    }
+    const queue = [main];
+    attached.add(main);
+    while (queue.length) {
+      const id = queue.pop();
+      for (const next of [...N(id).children, ...(opponents.get(id) || [])]) {
+        if (!attached.has(next)) { attached.add(next); queue.push(next); }
+      }
+    }
+  }
   for (const n of Object.values(space.nodes)) {
     let e = els.get(n.id);
     if (!e) {
@@ -4424,6 +4447,7 @@ $('#loadExample').onclick = () => {
   const rel = add('Reliabilism', 'Swap internal justification for belief formed by a reliable process.', g);
   const vir = add('Virtue epistemology', 'Knowledge is true belief whose truth comes from the believer’s cognitive competence.', g);
   add('Safety condition', 'A belief is safe if it could not easily have been false. Both reliabilists and virtue theorists lean on some such modal condition.', rel, vir);
+  space.oppositions.push([rel, vir]);   // rival accounts of the same condition
   add('Infallibilism', 'Raise the bar: justification must guarantee truth. The worry is that this leaves us knowing almost nothing.', jtb);
   add('Knowledge first', 'Perhaps knowledge cannot be analysed at all. Treat it as basic, and explain belief and evidence in terms of it.', root);
   add('Pragmatist account', 'Knowledge as warranted assertibility: whatever survives inquiry and guides successful action.', root);
