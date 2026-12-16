@@ -68,6 +68,7 @@ The app opens with an example epistemology tree you can explore or delete.
 | Undo / redo | Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z |
 | Pan / zoom | Drag empty space / scroll |
 | Float the note panel | Click **Float on the right** next to ×, then drag the top bar anywhere. Click **Dock to the right** to restore full height. |
+| Resize the note panel | Drag the left edge when docked, any edge or corner when floating, or the top edge of the phone sheet. |
 
 While typing, the shortcuts use your browser's text history. The toolbar arrows
 always undo or redo actions across the space. Editing a title, note body or space
@@ -75,6 +76,17 @@ name counts as one step each time you work in that field. For example, if you
 change a title and then type a paragraph, the first toolbar Undo removes the
 paragraph and the next restores the title. Clicking into a field without typing
 keeps Redo available. Outside text fields the shortcuts work like the arrows.
+
+## Resizing the note panel
+
+Arbor remembers the docked width, floating width and height, and phone sheet
+height separately in this browser. Resizing leaves your notes in place. If the
+window gets smaller, Arbor fits the panel to the available space and restores
+your preferred size when there’s room. Changes in shared previews are temporary.
+
+Double-click an edge to reset the current mode. Press **Esc** during a drag to
+cancel. You can also Tab to an edge and use the arrow keys to move it. Hold
+**Shift** for larger steps or press **Enter** to reset.
 
 ## Moving around large spaces
 
@@ -277,7 +289,7 @@ npm --prefix tests test
 The first command installs Playwright Core for testing only. The suite starts
 a temporary local server and uses isolated browser storage with disposable
 notes. It checks editing, search, focus, branch collapse, layout, viewport rendering,
-adaptive motion, saving, recovery,
+adaptive motion, panel resizing, saving, recovery,
 tab handoff, ordinary and password-protected shares, version history and Recently
 Deleted. Running Arbor itself still needs only a browser.
 

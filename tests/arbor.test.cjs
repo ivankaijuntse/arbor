@@ -296,6 +296,133 @@ async function layoutExample(t, rows, oppositions = [], view) {
   return page;
 }
 
+const panelBox = page => page.locator('#panel').boundingBox();
+const panelGrip = edge => '.panel-grip[data-edge="' + edge + '"]';
+async function dragGrip(page, edge, dx, dy, cancel = false) {
+  const grip = await page.locator(panelGrip(edge)).boundingBox();
+  const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y + dy, { steps: 4 });
+  if (cancel) await page.keyboard.press('Escape');
+  await page.mouse.up();
+}
+async function panelExample(t) {
+  const page = await layoutExample(t, [['a', [], 0, 0], ['b', ['a'], 160, 0]], [], { x: 180, y: 260, k: 1 });
+  await page.click(root);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#panel')).transform === 'none');
+  return page;
+}
+
+test('docked and floating panel sizes persist independently without moving the graph', async t => {
+  const page = await panelExample(t);
+  const graph = () => page.evaluate(() => [Arbor.space, document.querySelector('#world').getAttribute('transform')]);
+  const start = await graph(), dock = await panelBox(page);
+  await dragGrip(page, 'w', -116, 0);
+  const wider = await panelBox(page);
+  assert.deepEqual(wider, { ...dock, x: dock.x - 116, width: dock.width + 116 });
+  await page.click('#panelDock');
+  const initial = await panelBox(page);
+  assert.equal(initial.width, 386);
+  await dragGrip(page, 'sw', -74, -94);
+  const resized = await panelBox(page);
+  assert.deepEqual(resized, { ...initial, x: initial.x - 74, width: initial.width + 74, height: initial.height - 94 });
+  assert.deepEqual(await graph(), start);
+  assert.ok(await page.isDisabled('#undoBtn'));
+  await page.click('#panelClose');
+  await page.click(root);
+  assert.deepEqual(await panelBox(page), resized);
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).panelSizes?.height === 506, key);
+  await page.reload();
+  await editable(page);
+  await page.click(root);
+  assert.deepEqual(await panelBox(page), resized);
+  await page.click('#panelDock');
+  assert.deepEqual(await panelBox(page), wider);
+  assert.deepEqual(await graph(), start);
+  await page.click('#fitBtn');
+  const last = await page.locator('.node[data-id="b"] .body').boundingBox();
+  assert.ok(last.x + last.width < wider.x);
+  const left = await page.locator(root).boundingBox();
+  assert.ok(Math.abs((left.x + last.x + last.width) / 2 - (wider.x - 14) / 2) < 1);
+});
+
+test('panel grips support keyboard, reset, cancellation and a smaller window', async t => {
+  const page = await panelExample(t);
+  const initial = await panelBox(page);
+  await page.press(panelGrip('w'), 'Shift+ArrowLeft');
+  assert.equal((await panelBox(page)).width, initial.width + 40);
+  await dragGrip(page, 'w', -150, 0, true);
+  assert.equal((await panelBox(page)).width, initial.width + 40);
+  await dragGrip(page, 'w', -440, 0);
+  const wide = await panelBox(page);
+  await page.setViewportSize({ width: 780, height: 640 });
+  await page.waitForFunction(() => document.querySelector('#panel').offsetWidth <= 405);
+  const small = await panelBox(page);
+  assert.equal(small.x + small.width, 766);
+  for (const id of ['#topbar', '#viewbar']) {
+    await page.locator(id).scrollIntoViewIfNeeded();
+    const r = await page.locator(id).boundingBox();
+    assert.ok(r.x >= 0 && r.x + r.width < small.x, id);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForFunction(w => document.querySelector('#panel').offsetWidth === w, wide.width);
+  await page.dblclick(panelGrip('w'));
+  assert.deepEqual(await panelBox(page), initial);
+  await page.click('#panelDock');
+  const floating = await panelBox(page);
+  await dragGrip(page, 'nw', 50, 80);
+  const changed = await panelBox(page);
+  assert.equal(changed.x, floating.x + 50);
+  assert.equal(changed.y, floating.y + 80);
+  assert.equal(changed.height, floating.height - 80);
+  await page.press(panelGrip('s'), 'Enter');
+  assert.deepEqual(await panelBox(page), floating);
+});
+
+test('phone sheet remembers height and preview sizing stays temporary', async t => {
+  const page = await panelExample(t);
+  await page.click('#themeBtn');
+  await dragGrip(page, 'w', -64, 0);
+  const desktop = await panelBox(page);
+  assert.equal(desktop.width, 450);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.waitForSelector(panelGrip('n') + '[aria-valuenow]');
+  const sheet = await panelBox(page);
+  await dragGrip(page, 'n', 0, 85);
+  const shorter = await panelBox(page);
+  assert.ok(Math.abs(shorter.height - sheet.height + 85) < 1);
+  assert.equal(shorter.width, 300);
+  assert.ok(await page.isHidden(panelGrip('w')));
+  const controls = await page.locator('#viewbar').boundingBox();
+  assert.ok(controls.y + controls.height < shorter.y);
+  await page.waitForFunction(k => !!JSON.parse(localStorage.getItem(k)).panelSizes.sheet, key);
+  assert.equal(await page.evaluate(k => JSON.parse(localStorage.getItem(k)).panelSizes.dock, key), desktop.width);
+  await page.reload();
+  await editable(page);
+  await page.click(root);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#panel')).transform === 'none');
+  assert.deepEqual(await panelBox(page), shorter);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.waitForSelector(panelGrip('w') + '[aria-valuenow="450"]');
+  assert.deepEqual(await panelBox(page), desktop);
+  const link = await page.evaluate(() => Arbor.SpaceCodec.toLink(Arbor.space, location.origin + '/'));
+  await page.goto(link);
+  await page.waitForSelector('body.previewing');
+  await page.click(root);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#panel')).transform === 'none');
+  await dragGrip(page, 'w', -50, 0);
+  assert.equal((await panelBox(page)).width, desktop.width + 50);
+  assert.ok(await page.locator('#noteText').evaluate(el => el.readOnly));
+  await page.click('#closePreviewBtn');
+  await editable(page);
+  await page.click(root);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('#panel')).transform === 'none');
+  assert.deepEqual(await panelBox(page), desktop);
+  const snapshot = await page.evaluate(() => Arbor.SpaceCodec.encode(Arbor.space));
+  assert.ok(!JSON.stringify(snapshot).includes('panelSizes'));
+});
+
 test('viewport keeps crossing ties interactive with both ends off-screen', async t => {
   const page = await layoutExample(t, [
     ['a', [], -500, 300], ['b', ['a'], 1700, 300],
