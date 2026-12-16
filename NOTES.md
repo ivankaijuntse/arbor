@@ -15,6 +15,9 @@ and any remaining work. Keep the reference sections below current.
   along with legacy sharing and backup checks. Checked light and dark layouts,
   keyboard controls, cancellation, preview isolation, reload and touch resizing
   in Chrome phone emulation. Physical touch devices were not tested.
+  The first CI run caught a transient default width after a phone reload.
+  Keep both sizes available to CSS across breakpoints and check storage
+  independently of the resize event and the grip’s displayed width.
 - **2026-12-15** — Optimized large spaces in `index.html` with viewport checks,
   cached geometry, batched pointer updates, local text updates and adaptive
   motion. Updated README.md and added four tests in `tests/arbor.test.cjs`.

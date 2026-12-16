@@ -385,8 +385,9 @@ test('phone sheet remembers height and preview sizing stays temporary', async t 
   await page.click('#themeBtn');
   await dragGrip(page, 'w', -64, 0);
   const desktop = await panelBox(page);
+  assert.equal(desktop.width, 450);
   await page.setViewportSize({ width: 320, height: 720 });
-  await page.waitForSelector(panelGrip('n'));
+  await page.waitForSelector(panelGrip('n') + '[aria-valuenow]');
   const sheet = await panelBox(page);
   await dragGrip(page, 'n', 0, 85);
   const shorter = await panelBox(page);
@@ -396,13 +397,14 @@ test('phone sheet remembers height and preview sizing stays temporary', async t 
   const controls = await page.locator('#viewbar').boundingBox();
   assert.ok(controls.y + controls.height < shorter.y);
   await page.waitForFunction(k => !!JSON.parse(localStorage.getItem(k)).panelSizes.sheet, key);
+  assert.equal(await page.evaluate(k => JSON.parse(localStorage.getItem(k)).panelSizes.dock, key), desktop.width);
   await page.reload();
   await editable(page);
   await page.click(root);
   await page.waitForFunction(() => getComputedStyle(document.querySelector('#panel')).transform === 'none');
   assert.deepEqual(await panelBox(page), shorter);
   await page.setViewportSize({ width: 1280, height: 720 });
-  await page.waitForSelector(panelGrip('w'));
+  await page.waitForSelector(panelGrip('w') + '[aria-valuenow="450"]');
   assert.deepEqual(await panelBox(page), desktop);
   const link = await page.evaluate(() => Arbor.SpaceCodec.toLink(Arbor.space, location.origin + '/'));
   await page.goto(link);
