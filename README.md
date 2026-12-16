@@ -56,6 +56,9 @@ Two notes can share both kinds of line. Tidy counts that pair once.
 In either note's **Opposes** list, select a title to open that note or **×** to remove the
 tie. You can also right-click the dashed line and choose **Remove opposition**.
 
+A note with no tie to the main tree has a dashed border. An opposition tie counts:
+a note joined to the tree only by opposing one of its notes gets a solid border.
+
 ### Cut connections
 
 Hold down the **middle mouse button** (usually the scroll wheel) and drag across one or
@@ -63,7 +66,9 @@ more branch lines or opposition ties. Crossed lines turn dotted red. Release to 
 without deleting the notes. Press **Esc** before releasing to cancel, or **Ctrl+Z** after
 releasing to undo the whole stroke.
 
-The app opens with an example epistemology tree you can explore or delete.
+**Or start from an example** opens an example epistemology tree you can explore or
+delete. Reliabilism and Virtue epistemology oppose each other in it, and the Safety
+condition stems from both.
 
 ## Controls
 

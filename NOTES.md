@@ -9,6 +9,15 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Opposition now counts as a tie for the dashed
+  "floating" bubble border in `index.html`: `syncDom` walks branches and
+  opposition ties from the main root, so a note joined to the tree only by
+  opposing one of its notes gets a solid border. Notes in a separate group
+  that never reaches the tree stay dashed. The example tree now has
+  Reliabilism opposing Virtue epistemology. The top-bar brand mark is the
+  tree logo from the favicon, themed with CSS variables. Updated README
+  (including the stale "opens with an example" line) and added a Chrome
+  test in `tests/arbor.test.cjs`.
 - **2026-12-15** — Added a local crossing reduction pass to Tidy and Auto
   tidy in `index.html`. Updated the README and added four rendered-line
   tests in `tests/arbor.test.cjs`. Compared the previous and new layouts on
@@ -204,6 +213,10 @@ purpose (the owner asked for no arrows or curves).
 - A pair can have both a branch and an opposition. The dashed line shifts sideways so
   both lines can be selected. Opposition has no effect on ancestry or subtree dragging.
   Deleting a note removes its ties without passing them to its children.
+- The dashed "floating" bubble border marks notes with no tie to the main
+  tree. Opposition counts as a tie for this: `syncDom` reaches notes through
+  branches and opposition pairs alike. A separate group that only opposes
+  itself stays dashed.
 - Detach cuts a note from its parent. With several parents, it becomes "Detach from all
   parents".
 - Deleting a note moves its branches up to every one of its parents.
@@ -349,13 +362,15 @@ purpose (the owner asked for no arrows or curves).
     Double-click an edge or press Enter on it to reset that mode. Arrow keys
     adjust by 10 px or 40 px with Shift. Escape cancels an active drag.
 - **Help card:** at the bottom left, with “Controls” to bring it back.
-- **Browser icon:** the inline SVG in `<head>` uses the dark canvas colour (`#1c1916`)
+- **Browser icon and logo:** the inline SVG in `<head>` uses the dark canvas colour (`#1c1916`)
   for the tree and the light canvas colour (`#f5f0e6`) for its background and branches.
+  The top-bar brand mark is the same tree, coloured with `--ink` and
+  `--paper-2` so it follows the theme.
   The [homepage repository](https://github.com/ivankaijuntse/ivankaijuntse.github.io)
   holds a separate copy in `images/arbor.svg`. When changing the tree, check the card
   for consistency. Preserve the homepage's solid black `favicon.svg`.
 - **Example space:** an epistemology tree ("Safety condition" stems from both Reliabilism and
-  Virtue epistemology).
+  Virtue epistemology, which oppose each other).
 - **Autocorrect:** Arbor relies on the **device's own autocorrect** (`autocorrect="on"`,
   `autocapitalize="sentences"`, `spellcheck`).
   - An in-app autocorrect was built, then removed at the owner's request; see Decisions.

@@ -753,6 +753,26 @@ test('manual Tidy clears a stacked root without covering an unrelated branch', a
   for (const n of [after.a, after.d]) assert.ok(Math.hypot(after.b.x - n.x, after.b.y - n.y) >= 79.99);
 });
 
+test('an opposition tie alone attaches a note, and the example shows one', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], 250, 300], ['b', ['a'], 450, 300], ['c', [], 650, 300],
+    ['d', [], 250, 520], ['e', [], 450, 520], ['f', [], 650, 520],
+  ], [['b', 'c'], ['e', 'f']], { x: 0, y: 0, k: 1 });
+  const floating = id => page.locator(`.node[data-id="${id}"]`).evaluate(g => g.classList.contains('floating'));
+  assert.equal(await floating('c'), false);   // tied to the tree by opposition only
+  assert.equal(await floating('d'), true);    // no ties at all
+  assert.equal(await floating('e'), true);    // opposes f, but neither reaches the tree
+  assert.equal(await floating('f'), true);
+  // The brand mark is the tree logo, as in the favicon.
+  assert.equal(await page.locator('.brand .logo-tree').count(), 1);
+
+  const examplePage = await example(t);
+  const titles = await examplePage.evaluate(() => Arbor.space.oppositions.map(pair =>
+    pair.map(id => Arbor.space.nodes[id].title).sort()));
+  assert.deepEqual(titles, [['Reliabilism', 'Virtue epistemology']]);
+  assert.equal(await examplePage.locator('.edge.opposition').count(), 1);
+});
+
 test('Tidy keeps the starting root in place through an indirect opposition', async t => {
   const pairs = [['a', 'c'], ['b', 'c']];
   const page = await layoutExample(t, [
