@@ -6,7 +6,7 @@ const { join } = require('node:path');
 
 const path = join(__dirname, '..', 'index.html');
 const html = readFileSync(path, 'utf8');
-const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
 if (scripts.length !== 2) throw new Error('Expected exactly two inline scripts');
 const hashes = scripts.map(([, code]) =>
   "'sha256-" + createHash('sha256').update(code.replace(/\r\n?/g, '\n')).digest('base64') + "'");
