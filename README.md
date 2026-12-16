@@ -24,6 +24,17 @@ its bubbles clear of nearby notes. The selected note stays put. **Auto tidy**
 balances the whole space, keeping each tree's root in place. If two roots already
 overlap, drag one apart. Straight connecting lines can still cross.
 
+### Move a shared branch
+
+If A and B are both parents of C, dragging A alone leaves C and its branches
+in place. Drag a common ancestor of A and B, or Shift-click both parents and
+drag the selection, and C moves with them. All parents must move together,
+even when some branches are collapsed. You can also drag C directly.
+
+**Shift-drag** moves just the bubble or the explicit selection. **Auto tidy**
+keeps a shared branch in place at the end of a drag if a parent stayed behind.
+The next Tidy can arrange it again.
+
 ### Show opposition
 
 Hold **Ctrl** and **right-drag** one bubble onto another to draw a dashed red opposition tie.
@@ -151,7 +162,7 @@ temporary. **Save a copy** keeps the original shared state.
 - **Spaces:** keep separate trees, switch between them, and rename them from the top bar.
 - **Auto tidy:** a switch in the bottom bar, set separately for each space. While it's on, the
   space re-arranges itself after every change.
-- **Notes with several parents:** these sit between their parents. A group of notes all linked
+- **Notes with several parents:** Tidy places these between their parents. A group of notes all linked
   to each other is laid out as an even shape, such as a triangle or a star.
 - **Dark mode:** follows your system setting until you click the sun/moon button.
 - **Phones and tablets:** the note panel becomes a sheet at the bottom, and your device's own

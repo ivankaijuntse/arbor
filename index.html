@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-csIJ/7tbvFwdGfvZsgB33Z2rIUtC4uI2eryw6hgnvqE='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-T61b/RfgSwYkZiZoPu51h1pyJfh7WPsrZfy8qdpmLBI='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -538,7 +538,7 @@
   <b>Right-click</b> a bubble or line — more actions<br>
   <b>Middle-drag</b> across lines — cut on release <span style="opacity:.75">(<kbd>Esc</kbd> cancels)</span><br>
   <kbd>Ctrl</kbd>+<b>right-drag</b> between bubbles — show opposition <span style="opacity:.75">(or choose <b>Oppose…</b> in a note)</span><br>
-  <b>Drag</b> a bubble — move it with its branches <span style="opacity:.75">(<kbd>Shift</kbd>: just the bubble)</span><br>
+  <b>Drag</b> a bubble with its branches <span style="opacity:.75">(<kbd>Shift</kbd>: just the bubble)</span>. Shared notes follow only when all parents move.<br>
   <b>Tidy</b> a bubble — arrange branches and opposing notes <span style="opacity:.75">(panel, right-click or <kbd>T</kbd>)</span><br>
   <b>Shift+drag</b> space — select several <span style="opacity:.75">(<kbd>Shift</kbd>+click: one more)</span><br>
   <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> — copy, paste unconnected copies at the pointer<br>
@@ -1360,6 +1360,41 @@ function subtreeIds(id, node = N) {
   return out;
 }
 
+/** Count moving parents once per edge. The last parent can arrive along
+    a longer path, so a shared child must stay eligible until then. */
+function dragIds(id, shift) {
+  const selection = picked.has(id);
+  const moving = new Set(selection ? picked : [id]);
+  if (shift) return moving;
+  const arrivals = new Map();
+  for (const parent of moving) {
+    for (const child of N(parent).children) {
+      if (moving.has(child)) continue;
+      const count = N(child).parents.length;
+      // A selection still leaves its unselected, single-parent branches alone.
+      if (count === 1) {
+        if (!selection || !picked.has(parent)) moving.add(child);
+        continue;
+      }
+      const arrived = (arrivals.get(child) || 0) + 1;
+      arrivals.set(child, arrived);
+      if (arrived === count) moving.add(child);
+    }
+  }
+  return moving;
+}
+
+function fixedAfterDrag(moving) {
+  const fixed = new Set();
+  for (const id of moving) for (const child of N(id).children) {
+    if (!moving.has(child) && N(child).parents.length > 1) fixed.add(child);
+  }
+  for (const id of fixed) for (const child of N(id).children) {
+    if (!moving.has(child)) fixed.add(child);
+  }
+  return fixed;
+}
+
 /* =====================================================================
    Bubble measuring
    ===================================================================== */
@@ -1421,13 +1456,20 @@ const T = id => tidyNodes ? tidyNodes[id] : N(id);
 /** Give mutual ties a direction only for layout. Start at the chosen note and
     visit nearby notes first, always putting real parents before their children.
     Every line then points forward in this order, even in a ring of oppositions. */
-function layoutGraph(start) {
-  const nodes = Object.create(null), neighbours = new Map();
+function layoutGraph(start, fixed) {
+  const nodes = Object.create(null);
+  // Isolate fixed branches for this pass so they remain collision obstacles.
+  // Only the temporary layout graph changes, never the real links.
+  const links = ids => fixed?.size ? ids.filter(id => !fixed.has(id)) : ids.slice();
   for (const n of Object.values(space.nodes)) {
-    nodes[n.id] = { ...n, parents: n.parents.slice(), children: n.children.slice() };
-    neighbours.set(n.id, []);
+    nodes[n.id] = fixed?.has(n.id) ? { ...n, parents: [], children: [] }
+      : { ...n, parents: links(n.parents), children: links(n.children) };
   }
-  for (const [a, b] of space.oppositions) {
+  const ties = fixed?.size ? space.oppositions.filter(([a, b]) => !fixed.has(a) && !fixed.has(b)) : space.oppositions;
+  if (!ties.length) return nodes;
+  const neighbours = new Map();
+  for (const id of Object.keys(nodes)) neighbours.set(id, []);
+  for (const [a, b] of ties) {
     neighbours.get(a).push(b);
     neighbours.get(b).push(a);
   }
@@ -1444,7 +1486,7 @@ function layoutGraph(start) {
     for (let i = 0; i < queue.length; i++) visit(queue[i]);
     queue.length = 0;
   }
-  for (const [a, b] of space.oppositions) {
+  for (const [a, b] of ties) {
     const [p, c] = rank.get(a) < rank.get(b) ? [a, b] : [b, a];
     if (nodes[c].parents.includes(p)) continue;   // a branch and a tie count once
     nodes[p].children.push(c);
@@ -1948,9 +1990,9 @@ function arrangeGroups(id, region, roots) {
 }
 /** Run the same fan and shape rules for both kinds of line. Only coordinates
     come back from the temporary graph, never its parent or child lists. */
-function runTidy(id = null) {
+function runTidy(id = null, fixed = null) {
   const start = id || mainRootId();
-  if (space.oppositions.length) tidyNodes = layoutGraph(start);
+  if (space.oppositions.length || fixed?.size) tidyNodes = layoutGraph(start, fixed);
   try {
     if (id) tidyPositions(id);
     else {
@@ -1971,7 +2013,9 @@ function runTidy(id = null) {
    a bubble, finishing a title) is followed by a tidy, as part of the same
    undo step. */
 const autoTidyOn = () => !readOnly() && !!store.autoTidy[space.id];
-function autoTidy() { if (autoTidyOn()) runTidy(); }
+function autoTidy(moving = null) {
+  if (autoTidyOn()) runTidy(null, moving && fixedAfterDrag(moving));
+}
 function updateAutoTidySwitch() { $('#autoTidyBtn').setAttribute('aria-checked', String(shareSettings(space).autoTidy)); }
 function canTidy(id) {
   return N(id).children.length > 0 || opposedTo(id).some(other => !isAncestor(other, id));
@@ -3155,11 +3199,9 @@ svg.addEventListener('pointermove', e => {
       g.box = el('rect', { class: 'box' }, tempG);
     }
     else if (g.button === 0 && g.id && !readOnly()) {
-      // Drag moves the bubble with its branches; Shift+drag moves just the bubble; dragging a
-      // selected bubble moves the whole selection.
       g.mode = 'move';
       checkpoint();
-      g.moving = picked.has(g.id) ? [...picked] : g.shift ? [g.id] : subtreeIds(g.id);
+      g.moving = dragIds(g.id, g.shift);
       els.get(g.id).g.classList.add('dragging');
     }
     else { g.mode = 'pan'; svg.classList.add('panning'); }
@@ -3249,7 +3291,7 @@ function endGesture(e, cancelled) {
     updatePickBar();
   } else if (g.mode === 'move') {
     els.get(g.id)?.g.classList.remove('dragging');
-    autoTidy();   // a dragged bubble settles into its new place among its siblings
+    autoTidy(g.moving);
     commit();
   } else {
     save();

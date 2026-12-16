@@ -548,6 +548,120 @@ test('slow frames shorten animation temporarily without changing the final layou
   assert.equal(await page.evaluate(() => Arbor.space.nodes.b.x), result.target);
 });
 
+const dragView = { x: 0, y: 0, k: 1 };
+const sharedRows = [
+  ['a', [], 240, 240], ['b', [], 640, 240], ['own', ['a'], 120, 360],
+  ['join', ['a', 'b'], 440, 340], ['tail', ['join'], 440, 500],
+  ['deep', ['own', 'tail'], 240, 520]
+];
+const readGraph = page => page.evaluate(() => Arbor.space.nodes);
+async function dragNote(page, id, dx, dy, during) {
+  const body = page.locator('.node[data-id="' + id + '"] .body');
+  const box = await body.boundingBox();
+  const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y + dy, { steps: 4 });
+  if (during) await during();
+  await page.mouse.up();
+}
+function translated(nodes, ids, dx, dy) {
+  const copy = structuredClone(nodes);
+  for (const id of ids) { copy[id].x += dx; copy[id].y += dy; }
+  return copy;
+}
+
+test('dragging one parent leaves the shared branch and downstream joins stationary', async t => {
+  const page = await layoutExample(t, sharedRows, [['a', 'tail']], dragView);
+  const initial = await readGraph(page);
+  const expected = translated(initial, ['a', 'own'], 84, -40);
+  await dragNote(page, 'a', 84, -40, async () => assert.deepEqual(await readGraph(page), expected));
+  assert.deepEqual(await readGraph(page), expected);
+  assert.deepEqual(await page.evaluate(() => Arbor.space.oppositions), [['a', 'tail']]);
+  await page.click('#undoBtn');
+  assert.deepEqual(await readGraph(page), initial);
+  await page.click('#redoBtn');
+  assert.deepEqual(await readGraph(page), expected);
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces.s.nodes.a.x === 324, key);
+  await page.reload();
+  await editable(page);
+  assert.deepEqual(await readGraph(page), expected);
+  await dragNote(page, 'b', 60, 40);
+  assert.deepEqual(await readGraph(page), translated(expected, ['b'], 60, 40));
+  const before = await readGraph(page);
+  await dragNote(page, 'join', 20, 40);
+  assert.deepEqual(await readGraph(page), translated(before, ['join', 'tail'], 20, 40));
+});
+
+test('dragging a common ancestor moves hidden and nested shared branches exactly once', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], 250, 150], ['b', ['a'], 150, 300], ['c', ['a'], 500, 250],
+    ['d', ['c'], 600, 350], ['join', ['d', 'b', 'a'], 400, 380],
+    ['nested', ['join', 'a'], 350, 510], ['tail', ['nested'], 500, 560],
+    ['other', [], 780, 420]
+  ], [['join', 'other']], dragView);
+  await page.click(root);
+  await page.click('#collapseBtn');
+  await page.click('#panelClose');
+  assert.equal(await page.locator('.node:visible').count(), 2);
+  const initial = await readGraph(page);
+  await dragNote(page, 'a', 40, 60);
+  const expected = translated(initial, ['a', 'b', 'c', 'd', 'join', 'nested', 'tail'], 40, 60);
+  assert.deepEqual(await readGraph(page), expected);
+  await page.keyboard.down('Shift');
+  await dragNote(page, 'a', -20, 40);
+  await page.keyboard.up('Shift');
+  assert.deepEqual(await readGraph(page), translated(expected, ['a'], -20, 40));
+});
+
+test('selecting both parents brings the shared branch without adding unrelated children', async t => {
+  const page = await layoutExample(t, sharedRows, [], dragView);
+  const initial = await readGraph(page);
+  for (const id of ['a', 'b']) await page.click('.node[data-id="' + id + '"] .body', { modifiers: ['Shift'] });
+  await dragNote(page, 'b', 40, 48);
+  assert.deepEqual(await readGraph(page), translated(initial, ['a', 'b', 'join', 'tail'], 40, 48));
+  assert.equal(await page.locator('.node.picked').count(), 2);
+});
+
+test('Auto tidy holds partial shared branches on release and clears the constraint afterward', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], 300, 300], ['b', [], 600, 300], ['join', ['a', 'b'], 450, 400],
+    ['tail', ['join'], 450, 540], ['other', [], 820, 400]
+  ], [['tail', 'other']], dragView);
+  await page.click('#autoTidyBtn');
+  const initial = await readGraph(page);
+  await dragNote(page, 'a', -120, 40);
+  const after = await readGraph(page);
+  for (const id of ['join', 'tail', 'b']) assert.deepEqual(after[id], initial[id]);
+  assert.deepEqual(after.a, { ...initial.a, x: 180, y: 340 });
+  assert.deepEqual(await page.evaluate(() => Arbor.space.oppositions), [['tail', 'other']]);
+  await page.click('#undoBtn');
+  assert.deepEqual(await readGraph(page), initial);
+  await page.click('#redoBtn');
+  assert.deepEqual(await readGraph(page), after);
+  await page.click('#autoTidyBtn');
+  await page.click('#autoTidyBtn');
+  const tidied = await readGraph(page);
+  assert.notDeepEqual(tidied.join, after.join);
+  await page.click('#autoTidyBtn');
+  await page.click('#autoTidyBtn');
+  assert.deepEqual(await readGraph(page), tidied);
+});
+
+test('dragging two of three parents in a narrow dark layout keeps the shared note fixed', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], 100, 220], ['b', [], 290, 220], ['c', [], 200, 470],
+    ['join', ['a', 'b', 'c'], 190, 320]
+  ], [], dragView);
+  await page.setViewportSize({ width: 390, height: 720 });
+  await page.click('#themeBtn');
+  await page.click('#autoTidyBtn');
+  const initial = await readGraph(page);
+  for (const id of ['a', 'b']) await page.click('.node[data-id="' + id + '"] .body', { modifiers: ['Shift'] });
+  await dragNote(page, 'a', 12, -40);
+  assert.deepEqual(await readGraph(page), translated(initial, ['a', 'b'], 12, -40));
+});
+
 test('Tidy preserves a triangle and divides the remaining arc evenly', async t => {
   const page = await layoutExample(t, [
     ['a', [], 0, 0], ['b', ['a'], 0, -120], ['c', ['a'], 90, -80],
