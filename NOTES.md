@@ -9,6 +9,12 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Updated dragging and Auto tidy in `index.html` so a
+  shared branch stays put when a parent stays behind. Updated the controls
+  and README and added five tests in `tests/arbor.test.cjs`. All 40 Chrome
+  tests passed locally, including nested branches, multi-selection, collapsed
+  notes, opposition, a narrow dark layout, undo/redo and reload. Additional
+  checks passed for older shares, backups and file-only fallback.
 - **2026-12-15** — Added independent resize preferences for the docked and
   floating editor and the phone sheet in `index.html`. Updated the README and
   added three tests in `tests/arbor.test.cjs`. All 35 local Chrome tests passed,
@@ -177,8 +183,10 @@ purpose (the owner asked for no arrows or curves).
 - Detach cuts a note from its parent. With several parents, it becomes "Detach from all
   parents".
 - Deleting a note moves its branches up to every one of its parents.
-- Drag a bubble to move it together with everything that stems from it. Shift-drag moves just
-  that bubble.
+- Dragging a bubble brings its descendants only as all their real parents
+  join the drag. A shared note can still be dragged directly. Shift-drag
+  moves only the bubble or explicit selection. Collapsing a branch does
+  not change these rules.
 
 **Layout**
 - Notes stay where you put them. Layout is **optional**.
@@ -208,6 +216,9 @@ purpose (the owner asked for no arrows or curves).
 
 **Selecting several notes**
 - Shift + left-drag on empty space draws a box, and Shift+click adds or removes one note.
+- Dragging selected parents also brings any shared child whose parents all
+  move together, then its eligible descendants. Ordinary unselected children
+  of the selected parents stay put. The selection itself does not expand.
 - A bar at the top right offers Duplicate, Copy, Delete and ×.
 - Ctrl+C copies and Ctrl+V pastes at the pointer.
 - **Copies keep no links at all**, not even between the copied notes. The owner asked for this.
@@ -347,7 +358,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | Search | `findNotes`, `moreResults`, `highlightMatch`, `openMatch` |
 | Moving and resizing the note panel | `placePanel`, `togglePanelDock`, `startPanelDrag`, `resizedPanel`, `savePanel` |
 | View helpers | `visibleWidth`, `zoomAt`, `fit`, `nodeAt` |
-| Canvas gestures | pointer handling: click, drag, right-drag linking, pan, box select |
+| Canvas gestures | `dragIds`, `fixedAfterDrag`, pointer handling, linking, pan and box selection |
 | Automatic backup | `chooseBackupFolder`, `runBackup`, `downloadAllSpaces`, `restoreBackup`, `initBackup` |
 | Recovery | `decodeStore`, `rememberStore`, `localCopy`, `showRecovery`, `replaceDamaged` |
 | Version history | `recordVersion`, `openHistory`, `historyDialog`, `historyPreview` |
@@ -415,6 +426,12 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
     them in URLs, or fall back to plaintext when encryption fails.
 
 **Gotchas**
+- `dragIds` counts arriving parents once per real branch. Use the growing
+  set to handle paths of different depths and move each note once. Keep
+  `subtreeIds` unchanged for Focus and reachability. On release, only the
+  drag’s Auto tidy pass uses `fixedAfterDrag`. It treats blocked shared notes
+  and their stationary descendants as obstacles in the temporary layout
+  graph. This restriction never changes stored links or persists into Tidy.
 - `panelSizes` contains optional pixel preferences for docked width, floating
   width, height and right-aligned top position, and phone sheet height. Merge
   each field separately. The default is an empty object. Only save a completed
@@ -490,7 +507,6 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
 
 - Fixed roots can still overlap one another. Move them apart manually. Tidy checks
   bubble clearance, and connecting lines can still cross.
-- A shared note moves whenever either parent is dragged.
 - The space name field narrows on small phones to keep the toolbar in view.
 
 ## Script policy
@@ -553,6 +569,7 @@ to a real backup folder.
 | Editing | Type one character at a time to trigger input events. Undo and redo. Switch notes and click empty space to close without creating a note or moving the canvas. |
 | Connections | Make a branch and an opposition on the same pair. Cut both, cancel once, then release and undo the whole stroke. |
 | Layout | Use a shared child and two competing groups. Repeat Tidy, then toggle Auto tidy twice. Check for alternating layouts and unintended ancestry changes. |
+| Branch dragging | Move one parent, all parents and a common ancestor. Check nested shared notes, collapsed branches, opposition, Auto tidy on release, then Undo and Redo. |
 | Sharing | Open a link in a clean profile. Check positions and theme, then Save a copy and verify Auto tidy. Repeat with a file. |
 | Protected shares | Try wrong passwords, damaged data, cancel and retry. Verify a large space still offers a protected file. |
 | Rendering | Pan a large graph, resize, zoom, cut a line with both ends out of view, undo, then Fit. Check geometry after editing a title and after a slow Tidy animation. |
