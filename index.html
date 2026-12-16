@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-MISn5Mgp+yvr+M7xJwHG+dFXQyQdC3BbbZmhwFDNS7I='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-0mRhPDNgENLGSygoHczs2e1eJzU7OoUkrnZfJAoKm7A='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -1928,6 +1928,145 @@ function settlePaths(roots, region, core, obstacles) {
   }
 }
 
+/** A crossing is inside both lines, beyond the bubbles at their ends.
+    Shared endpoints, touches and collinear lines don't count. */
+function tiesCross({ a, b }, { a: c, b: d }) {
+  if (a === c || a === d || b === c || b === d) return false;
+  const x = b.x - a.x, y = b.y - a.y, u = d.x - c.x, v = d.y - c.y;
+  const det = x * v - y * u;
+  if (Math.abs(det) < 1e-8) return false;
+  const t = ((c.x - a.x) * v - (c.y - a.y) * u) / det;
+  const s = ((c.x - a.x) * y - (c.y - a.y) * x) / det;
+  if (t <= 0 || t >= 1 || s <= 0 || s >= 1) return false;
+  const len = Math.hypot(x, y), other = Math.hypot(u, v);
+  return t * len > a.r && (1 - t) * len > b.r && s * other > c.r && (1 - s) * other > d.r;
+}
+
+function lineCovers({ a, b }, p) {
+  if (p === a || p === b) return false;
+  const x = b.x - a.x, y = b.y - a.y, dx = p.x - a.x, dy = p.y - a.y;
+  const dot = dx * x + dy * y, len2 = x * x + y * y;
+  return dot > 0 && dot < len2 && (dx * y - dy * x) ** 2 < p.r ** 2 * len2;
+}
+
+/** Compare small, local alternatives to the normal layout. Keep the original
+    positions on a tie. A fixed work budget makes large spaces predictable. */
+function reduceCrossings(region, roots, core, starts) {
+  if (region.size === roots.size) return;
+  const points = new Map(Object.keys(space.nodes).map(k => [k, layoutCircle(T(k))]));
+  const edges = [];
+  for (const [id, a] of points) for (const c of N(id).children) edges.push({ a, b: points.get(c) });
+  for (const [p, c] of space.oppositions) {
+    if (!N(p).parents.includes(c) && !N(c).parents.includes(p)) edges.push({ a: points.get(p), b: points.get(c) });
+  }
+  if (edges.length < 2) return;
+  const movable = p => region.has(p.id) && !roots.has(p.id);
+  edges.forEach((e, i) => { e.index = i; e.local = movable(e.a) || movable(e.b); });
+  let budget = 1_500_000;
+
+  // Translate independent branches together. A shared descendant stays attached
+  // to its other parents and is evaluated through all its incident lines.
+  function branch(p) {
+    const out = [p];
+    for (const n of out) for (const c of T(n.id).children) if (!core.has(c)) out.push(points.get(c));
+    return out;
+  }
+  // A new direction must keep the same sibling order on the next Tidy.
+  function staysInFan(p, x, y) {
+    if (core.has(p.id)) return true;
+    const parent = T(T(p.id).parents[0]);
+    const start = starts.get(parent.id) ?? directionInto(parent) - Math.PI;
+    const angle = (x, y) => ((Math.atan2(y - parent.y, x - parent.x) - start) % TAU + TAU) % TAU;
+    const a = angle(p.x, p.y), b = angle(x, y);
+    if (Math.abs(a - b) > Math.PI / 2) return false;
+    for (const id of parent.children) if (id !== p.id && !core.has(id)) {
+      const t = angle(T(id).x, T(id).y);
+      if ((a - t) * (b - t) <= 0) return false;
+    }
+    return true;
+  }
+  const moved = new Set();
+  function improve(e, f) {
+    let best;
+    function tryOffsets(list, offsets, swap = []) {
+      const moving = new Set([...list, ...swap]);
+      for (const p of moving) if (moved.has(p)) return;
+      const changed = edges.filter(l => moving.has(l.a) || moving.has(l.b));
+      const affected = new Set(changed);
+      const work = (changed.length + moving.size) * (points.size + edges.length);
+      if (work > budget) { budget = 0; return; }
+      function crossings() {
+        let count = 0;
+        for (const line of changed) for (const other of edges) {
+          // Count a pair of affected lines only once.
+          if (other.index >= line.index && affected.has(other)) continue;
+          if (tiesCross(line, other)) count++;
+        }
+        return count;
+      }
+      function clear() {
+        for (const p of moving) {
+          for (const q of points.values()) {
+            if (p !== q && (p.x - q.x) ** 2 + (p.y - q.y) ** 2 < (p.r + q.r + GAP - 1e-6) ** 2) return false;
+          }
+          for (const line of edges) if (lineCovers(line, p)) return false;
+        }
+        for (const line of changed) for (const q of points.values()) if (lineCovers(line, q)) return false;
+        return true;
+      }
+      const before = crossings();
+      for (const [dx, dy] of offsets) {
+        budget -= work;
+        if (budget < 0) return;
+        const cost = (dx * dx + dy * dy) * moving.size;
+        if (best && best.gain >= before && best.cost <= cost + 1e-6) continue;
+        if (!staysInFan(list[0], list[0].x + dx, list[0].y + dy)) continue;
+        for (const p of list) { p.x += dx; p.y += dy; }
+        for (const p of swap) { p.x -= dx; p.y -= dy; }
+        if (!tiesCross(e, f) && clear()) {
+          const gain = before - crossings();
+          if (gain > 0 && (!best || gain > best.gain || (gain === best.gain && cost < best.cost - 1e-6))) {
+            best = { gain, cost, positions: [...moving].map(p => ({ p, x: p.x, y: p.y })) };
+          }
+        }
+        for (const p of moving) { p.x = T(p.id).x; p.y = T(p.id).y; }
+      }
+    }
+    for (const [line, other] of [[e, f], [f, e]]) for (const p of [line.a, line.b]) {
+      if (!movable(p) || moved.has(p) || budget < 0) continue;
+      const group = branch(p);
+      // Nearby shared junctions may trade positions. Keep their fans intact.
+      if (line === e && core.has(p.id)) for (const q of [other.a, other.b]) {
+        const dx = q.x - p.x, dy = q.y - p.y;
+        if (!movable(q) || !core.has(q.id) || Math.hypot(dx, dy) > p.r + q.r + 2 * MIN_EDGE) continue;
+        tryOffsets(group, [[dx, dy]], branch(q));
+      }
+      // Sample three distances in twelve directions relative to the other
+      // line. A successful move locks these notes for the rest of this pass.
+      const heading = Math.atan2(other.b.y - other.a.y, other.b.x - other.a.x);
+      const offsets = [];
+      for (const d of [MIN_EDGE, 2 * MIN_EDGE, 3 * MIN_EDGE]) for (let i = 0; i < 12; i++) {
+        const angle = heading + i * TAU / 12;
+        offsets.push([d * Math.cos(angle), d * Math.sin(angle)]);
+      }
+      tryOffsets(group, offsets);
+    }
+    if (best) for (const { p, x, y } of best.positions) {
+      moved.add(p);
+      p.x = T(p.id).x = x;
+      p.y = T(p.id).y = y;
+    }
+  }
+  for (const e of edges) if (e.local) for (const f of edges) {
+    if (--budget <= 0) return;
+    if (f.index <= e.index && f.local) continue;
+    if (tiesCross(e, f)) {
+      budget -= points.size + edges.length;
+      improve(e, f);
+    }
+  }
+}
+
 /** Visit shared descendants just once, even when they join separate roots. */
 function tidyPositions(id, roots = new Set([id])) {
   const region = new Set(roots);
@@ -1935,7 +2074,13 @@ function tidyPositions(id, roots = new Set([id])) {
   const core = groupPaths(region);
   const obstacles = Object.keys(space.nodes).filter(k => !region.has(k))
     .map(k => ({ x: T(k).x, y: T(k).y, r: radius(k) }));
-  if (!core.size && roots.size === 1 && !obstacles.length) { fanOut(id); return; }
+  const starts = new Map();
+  if (!core.size && roots.size === 1 && !obstacles.length) {
+    fanOut(id);
+    starts.set(id, -Math.PI / 2);
+    reduceCrossings(region, roots, roots, starts);
+    return;
+  }
   const hasGroups = core.size > 0;
   for (const root of roots) core.add(root);
 
@@ -1956,9 +2101,11 @@ function tidyPositions(id, roots = new Set([id])) {
   for (const { n, kids, origin } of fans) {
     const fixed = n.parents.concat(n.children.filter(c => core.has(c)));
     const { start, slots } = branchSlots(n, fixed, kids.length);
+    starts.set(n.id, start);
     orderAround(kids, origin, start);
     kids.forEach((c, i) => fitBranch(n, trees.get(c), slots[i], obstacles));
   }
+  reduceCrossings(region, roots, core, starts);
 }
 
 function arrangeGroups(id, region, roots) {
@@ -2002,7 +2149,7 @@ function arrangeGroups(id, region, roots) {
     queue.push(...moved);   // fan out their ordinary branches, away from the group
   }
 }
-const rootCircle = n => ({ id: n.id, x: n.x, y: n.y, r: radius(n.id) });
+const layoutCircle = n => ({ id: n.id, x: n.x, y: n.y, r: radius(n.id) });
 function overlapsRoot(a, b) {
   return a.id !== b.id && (a.x - b.x) ** 2 + (a.y - b.y) ** 2 < (a.r + b.r - 1e-6) ** 2;
 }
@@ -2047,7 +2194,7 @@ function separateRoots(id, main) {
   if (id && N(id).parents.length) return [];
   const region = id && space.oppositions.length ? new Set(subtreeIds(id, T)) : null;
   const roots = Object.values(tidyNodes || space.nodes).filter(n =>
-    !N(n.id).parents.length && (n.id === id || !n.parents.length || (region && !region.has(n.id)))).map(rootCircle);
+    !N(n.id).parents.length && (n.id === id || !n.parents.length || (region && !region.has(n.id)))).map(layoutCircle);
   roots.sort((a, b) => (b.id === main) - (a.id === main));
   const cluster = new Set();
   if (id) {
@@ -2064,7 +2211,7 @@ function separateRoots(id, main) {
     // A manual pass leaves other trees' branches in place. Don't cover them.
     const local = new Set([id, ...moved.map(n => n.id)]);
     for (const k of local) for (const c of T(k).children) local.add(c);
-    for (const n of Object.values(space.nodes)) if (n.parents.length && !local.has(n.id)) pinned.push(rootCircle(n));
+    for (const n of Object.values(space.nodes)) if (n.parents.length && !local.has(n.id)) pinned.push(layoutCircle(n));
   }
   for (const n of moved) {
     clearRoot(n, pinned);
@@ -2113,8 +2260,8 @@ function canTidy(id) {
   const n = N(id);
   if (n.children.length || opposedTo(id).some(other => !isAncestor(other, id))) return true;
   if (n.parents.length) return false;
-  const circle = rootCircle(n);
-  return Object.values(space.nodes).some(o => !o.parents.length && overlapsRoot(circle, rootCircle(o)));
+  const circle = layoutCircle(n);
+  return Object.values(space.nodes).some(o => !o.parents.length && overlapsRoot(circle, layoutCircle(o)));
 }
 function tidy(id) {
   if (!editable() || !N(id) || !canTidy(id)) return;
