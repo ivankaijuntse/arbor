@@ -9,6 +9,21 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-16** — Password-protected backups in `index.html`: sealed payload
+  starts with `B` + compression flag + backup payload; opening asks for the
+  password then restore confirmation. README/tests updated.
+- **2026-12-16** — Hardening in `index.html`: restoring a backup now asks
+  first with space/note counts and validates shape/size caps (`CONFIG`);
+  deep-tree traversals in `normalizeSpace` and link packing are iterative;
+  undo history is capped by approximate bytes as well as entries. Added
+  `tests/bench.cjs` (100–5,000 notes) and `tests/update-csp.cjs`
+  (`npm --prefix tests run bench|csp`). README/tests updated.
+- **2026-12-16** — Minimap (click/drag to navigate, remembered), presentation
+  mode (BFS walk, arrows/fullscreen) and privacy blur in `index.html`.
+  README/tests updated.
+- **2026-12-16** — Export as Markdown/SVG/PNG from the spaces menu in
+  `index.html` (`exportMarkdown`, `exportSvg`, `exportPng`; PNG renders the
+  SVG through a data URL to stay inside the CSP). README/tests updated.
 - **2026-12-16** — Pinned notes, note colors and tie descriptions in
   `index.html`. Node `pinned`/`color` (palette index) and space `tieNotes`
   (`"a|b"` → text; opposition keys sorted) are new format version 6 (space/

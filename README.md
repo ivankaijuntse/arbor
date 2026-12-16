@@ -185,6 +185,12 @@ temporary. **Save a copy** keeps the original shared state.
   arranges around it) or give it a color. Right-click a line to describe why
   the notes are connected or opposed; the description shows on hover and in
   exports. Pins, colors and descriptions travel in links, files and backups.
+- **Minimap, Present, Privacy mode** in the spaces menu: a clickable overview
+  map; a one-note-at-a-time walk through the argument (arrow keys); and a
+  blur that conceals note contents on screen.
+- **Export** from the spaces menu as Markdown (an outline with note text,
+  tie descriptions and oppositions), SVG, or PNG (twice size, themed, with
+  colors and pins).
 - **Space statistics** in the spaces menu counts notes, branches, oppositions,
   depth and words, and gives the layout a tidiness score out of 100 (crossing
   lines and overlaps lower it; Tidy raises it).
@@ -300,7 +306,10 @@ by anyone with access to them, including through a synced folder.
   **Backup paused** there; click it to resume.
 - **Any browser:** **Download all spaces** in the spaces menu saves one backup file. If you
   haven't backed up for a week, **Download backup** appears in the top bar.
-- **Restoring:** open a backup file with **Open a file**, or drop it onto Arbor. Spaces that
+- **Download protected backup** in the spaces menu encrypts the all-space
+  backup with a password (same encryption as protected shares). Opening it
+  asks for the password, then for restore confirmation.
+- **Restoring:** open a backup file and confirm the restore with **Open a file**, or drop it onto Arbor. Spaces that
   aren't already there are added back.
 
 ## Running it locally
