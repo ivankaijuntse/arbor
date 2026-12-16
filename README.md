@@ -20,7 +20,10 @@ It runs entirely in your browser. There's no account or sign-up, and nothing is 
 
 Tidy places linked groups first, then spreads the remaining branches into the
 available gaps. In crowded areas it turns or extends a branch as a unit to keep
-its bubbles clear of nearby notes. Straight connecting lines can still cross.
+its bubbles clear of nearby notes. **Tidy** and **Auto tidy** then look for
+small changes that reduce crossings between branches and opposition lines.
+When two changes remove the same number of crossings, Arbor prefers the one
+that moves notes less. Some crossings can remain, especially in dense groups.
 
 A **root** is a note with no parent. If roots overlap, select one and press
 **Tidy** to separate that group, even if the notes have no branches.
@@ -170,8 +173,8 @@ temporary. **Save a copy** keeps the original shared state.
   back the toolbar. That first tap on the canvas won't create a note.
 - **Auto tidy:** a switch in the bottom bar, set separately for each space. While it's on, the
   space re-arranges itself after every change.
-- **Notes with several parents:** Tidy places these between their parents. A group of notes all linked
-  to each other is laid out as an even shape, such as a triangle or a star.
+- **Notes with several parents** start between their parents. Tidy can adjust their positions
+  to avoid overlaps and reduce crossings. Fully linked groups form shapes such as triangles or stars.
 - **Dark mode:** follows your system setting until you click the sun/moon button.
 - **Phones and tablets:** the note panel becomes a sheet at the bottom, and your device's own
   autocorrect works in notes.

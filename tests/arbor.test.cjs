@@ -769,6 +769,106 @@ test('Tidy keeps the starting root in place through an indirect opposition', asy
   assert.deepEqual(await readGraph(page), after);
 });
 
+// Check the actual rendered lines, with endpoints trimmed at the bubbles.
+async function crossingCount(page) {
+  return page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const segments = [...document.querySelectorAll('.edge line.vis')].map(line => [
+      { x: line.x1.baseVal.value, y: line.y1.baseVal.value },
+      { x: line.x2.baseVal.value, y: line.y2.baseVal.value },
+    ]);
+    const side = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    let count = 0;
+    for (const [i, [a, b]] of segments.entries()) for (const [c, d] of segments.slice(0, i)) {
+      if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) count++;
+    }
+    return count;
+  });
+}
+
+function assertLayoutOnly(before, after) {
+  for (const a of Object.values(after)) {
+    assert.deepEqual(a, { ...before[a.id], x: a.x, y: a.y });
+    for (const b of Object.values(after)) {
+      if (a.id < b.id) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 79.99, a.id + ' / ' + b.id);
+    }
+  }
+}
+
+test('Auto tidy uncrosses shared branches without moving either root or changing links', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], 0, 0], ['b', [], 340, 0], ['c', ['b'], 340, -108],
+    ['d', ['b', 'c'], 436, -54], ['e', ['a', 'd'], 218, -27],
+  ]);
+  const before = await readGraph(page);
+  assert.equal(await crossingCount(page), 1);
+  await page.click('#autoTidyBtn');
+  const after = await readGraph(page);
+  assert.equal(await crossingCount(page), 0);
+  assertLayoutOnly(before, after);
+  for (const id of ['a', 'b', 'e']) assert.deepEqual(after[id], before[id]);
+  await page.click('#undoBtn');
+  assert.deepEqual(await readGraph(page), before);
+  await page.click('#redoBtn');
+  assert.deepEqual(await readGraph(page), after);
+  await page.click('#autoTidyBtn');
+  await page.click('#autoTidyBtn');
+  assert.deepEqual(await readGraph(page), after);
+});
+
+test('Auto tidy counts crossing oppositions on a dark phone and stays stable after reload', async t => {
+  const pairs = [['c', 'd'], ['a', 'e']];
+  const page = await layoutExample(t, [
+    ['a', [], 0, 0], ['b', [], 340, 0], ['c', ['b'], 170, -54],
+    ['d', ['a'], 0, -108], ['e', ['d', 'c'], 167, -164],
+  ], pairs, { x: 65, y: 400, k: 0.75 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.click('#themeBtn');
+  const before = await readGraph(page);
+  assert.equal(await crossingCount(page), 1);
+  await page.click('#autoTidyBtn');
+  const after = await readGraph(page);
+  assert.equal(await crossingCount(page), 0);
+  assertLayoutOnly(before, after);
+  assert.deepEqual(await page.evaluate(() => Arbor.space.oppositions), pairs);
+  await page.click('#autoTidyBtn');
+  await page.reload();
+  await editable(page);
+  await page.click('#autoTidyBtn');
+  assert.deepEqual(await readGraph(page), after);
+});
+
+test('manual Tidy can clear a crossing with a fixed tree without moving that tree', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], 0, 0], ['b', ['a'], 0, -108], ['c', [], -205, -75], ['d', ['c'], 205, -75],
+  ]);
+  const before = await readGraph(page);
+  assert.equal(await crossingCount(page), 1);
+  await page.click(root);
+  await page.click('#tidyBtn');
+  const after = await readGraph(page);
+  assert.equal(await crossingCount(page), 0);
+  assertLayoutOnly(before, after);
+  for (const id of ['a', 'c', 'd']) assert.deepEqual(after[id], before[id]);
+  await page.click('#tidyBtn');
+  assert.deepEqual(await readGraph(page), after);
+});
+
+test('Tidy keeps a fully linked pentagon regular when crossings remain', async t => {
+  const ids = ['a', 'b', 'c', 'd', 'e'];
+  const page = await layoutExample(t, ids.map((id, i) => [id, ids.slice(0, i), 120 * i, 0]));
+  await page.click('#autoTidyBtn');
+  const after = await readGraph(page);
+  assert.equal(await crossingCount(page), 5);
+  for (const [i, id] of ids.entries()) {
+    const a = after[id], b = after[ids[(i + 1) % ids.length]];
+    assert.ok(Math.abs(Math.hypot(a.x - b.x, a.y - b.y) - 108) < 1e-5);
+  }
+  await page.click('#autoTidyBtn');
+  await page.click('#autoTidyBtn');
+  assert.deepEqual(await readGraph(page), after);
+});
+
 test('Tidy preserves a triangle and divides the remaining arc evenly', async t => {
   const page = await layoutExample(t, [
     ['a', [], 0, 0], ['b', ['a'], 0, -120], ['c', ['a'], 90, -80],

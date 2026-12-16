@@ -9,6 +9,15 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Added a local crossing reduction pass to Tidy and Auto
+  tidy in `index.html`. Updated the README and added four rendered-line
+  tests in `tests/arbor.test.cjs`. Compared the previous and new layouts on
+  3,000 generated 12-note spaces and 3,000 generated 20-note spaces with
+  radius 32. Crossings fell from 15,796 to 13,717. No space gained crossings
+  or overlaps, and repeating Tidy was stable within 0.00001 units. Another
+  2,500 mixed-radius layouts also passed those checks. All 53 Chrome tests
+  passed locally, plus legacy shares, backups and file fallback. An earlier
+  shared layout stayed stable across six Auto tidy cycles and reload.
 - **2026-12-15** — Updated the phone toolbar in `index.html` and README so the
   name expands while editing. Moved backup reminders below the toolbar and
   kept the input and Done button in one focus group after Chrome checks
@@ -208,11 +217,14 @@ purpose (the owner asked for no arrows or curves).
 - **Tidy** (panel button, right-click, or the T key) keeps the selected note fixed.
   It places linked groups first and distributes ordinary branches in the open
   angles. A crowded branch can turn or extend as a unit to clear nearby bubbles.
+  A final local pass can move branches or exchange nearby junctions to
+  reduce crossings. Root overlaps and opposition to the starting root follow
+  the anchoring rules in the Tidy implementation notes below.
 - Tidy and Auto tidy treat opposition like a branch for spacing and shapes. A pair with
   both lines counts once. Adding or removing opposition triggers Auto tidy when enabled.
   Manual Tidy can start from a note with only opposition ties.
-- A note with two or more parents goes **between its parents**: the same distance from each,
-  on one side of the line joining them, as close as it can get without overlapping.
+- A note with two or more parents starts **between its parents**, on one
+  side of the line joining them, before group shaping and crossing checks.
 - A group of notes that are all linked to one another, hanging from one note, is laid out as a
   **regular shape**: 3 make a triangle and 5 make a pentagon/star. Fully linked groups with
   one anchor use a regular polygon. Other groups use a stress layout in which notes k links
@@ -363,7 +375,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | Multiple tabs | `enterSpace`, `requestEditor`, `setWatching`, `tabMessage`, `leaveSpace` |
 | State | `store`, `space`, `view {x,y,k}`, `selectedId`, `preview`, undo stacks |
 | Graph helpers / Bubble measuring | parents/children helpers, bubble radius from the title |
-| Tidy | `runTidy`, `layoutGraph`, `tidyPositions`, `arrangeGroups`, `placeGroup`, `branchSlots`, `fitBranch` |
+| Tidy | `runTidy`, `layoutGraph`, `tidyPositions`, `arrangeGroups`, `placeGroup`, `branchSlots`, `fitBranch`, `reduceCrossings` |
 | Auto tidy | `autoTidyOn`, `autoTidy`, `tidy(id)` |
 | Rendering | `syncDom` (SVG structure), `syncBubble` (title and dot), `frame` (motion), `draw` and `drawEdge` (viewport and geometry) |
 | Mutations | `checkpoint`/`restore`/`commit` (undo), link/unlink/detach/delete |
@@ -421,6 +433,15 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
   divides the remaining angles, then `fitBranch` tries small turns and checks
   the whole branch against fixed and previously placed bubbles. `branchDistance`
   finds the first free distance along each ray. Sort copies of child lists only.
+- `reduceCrossings` compares straight connections after placement, counting a
+  branch and opposition on one pair once. It checks against the whole space
+  but moves only notes in the tidy region, excluding its roots. Each candidate
+  shifts a note with its independent descendants or swaps two nearby shared
+  junctions with their fans. Keep clearances and sibling order. Require fewer
+  total crossings, then prefer lower summed squared movement. Each moved note
+  is locked for the rest of the pass. The fixed comparison budget avoids
+  device-dependent results. Keep the detection independent of DOM visibility,
+  viewport, animation and middle-drag cutting.
 - Old data with a single `parent` is converted by `normalizeSpace`. **Keep old saved data,
   links and files opening.**
 - Space files with collapsed branches use version 5, expanded spaces use version 4.
@@ -531,7 +552,8 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
 
 ## Known limits / possible next steps
 
-- Tidy checks bubble clearance, and connecting lines can still cross.
+- The local search can leave crossings in crowded or fully connected groups.
+  On large graphs it may reach the work limit before considering every pair.
 
 ## Script policy
 
