@@ -9,6 +9,12 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Added independent resize preferences for the docked and
+  floating editor and the phone sheet in `index.html`. Updated the README and
+  added three tests in `tests/arbor.test.cjs`. All 35 local Chrome tests passed,
+  along with legacy sharing and backup checks. Checked light and dark layouts,
+  keyboard controls, cancellation, preview isolation, reload and touch resizing
+  in Chrome phone emulation. Physical touch devices were not tested.
 - **2026-12-15** — Optimized large spaces in `index.html` with viewport checks,
   cached geometry, batched pointer updates, local text updates and adaptive
   motion. Updated README.md and added four tests in `tests/arbor.test.cjs`.
@@ -294,10 +300,13 @@ purpose (the owner asked for no arrows or curves).
   - Opening or switching notes leaves the canvas still, even when the panel covers
     the selected bubble. Pan, zoom and Fit remain available.
   - Drag its top bar to float it anywhere. The spot is remembered.
-  - **Float on the right** next to × (or double-clicking the bar) shrinks the panel
-    against the right edge, leaving the canvas still. It follows the edge on resize until
-    dragged. **Dock to the right** restores full height.
-  - On phones it is a bottom sheet.
+  - **Float on the right** next to × (or double-clicking the bar) restores the
+    floating size at the right edge. Drag any edge or corner to resize. Moving
+    the right edge or dragging the header releases the right alignment.
+    **Dock to the right** restores full height and the saved docked width.
+  - Drag the docked panel’s left edge or the phone sheet’s top edge to resize.
+    Double-click an edge or press Enter on it to reset that mode. Arrow keys
+    adjust by 10 px or 40 px with Shift. Escape cancels an active drag.
 - **Help card:** at the bottom left, with “Controls” to bring it back.
 - **Browser icon:** the inline SVG in `<head>` uses the dark canvas colour (`#1c1916`)
   for the tree and the light canvas colour (`#f5f0e6`) for its background and branches.
@@ -333,7 +342,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | Collapsed branches | `toggleBranches`, `syncBranches`, `branchBadge`, `foldHidden`, `viewFolds` |
 | Focus | `focusNotes`, `syncFocus`, `hiddenByFocus`, `focusedIds` |
 | Search | `findNotes`, `moreResults`, `highlightMatch`, `openMatch` |
-| Moving the note panel | `placePanel`, `togglePanelDock`, drag on `.panel-head` |
+| Moving and resizing the note panel | `placePanel`, `togglePanelDock`, `startPanelDrag`, `resizedPanel`, `savePanel` |
 | View helpers | `visibleWidth`, `zoomAt`, `fit`, `nodeAt` |
 | Canvas gestures | pointer handling: click, drag, right-drag linking, pan, box select |
 | Automatic backup | `chooseBackupFolder`, `runBackup`, `downloadAllSpaces`, `restoreBackup`, `initBackup` |
@@ -350,6 +359,7 @@ space = { id, name, created, updated, rootId, oppositions: [[id, id], ...],
 store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}},
           helpHidden, theme: 'dark'|'light'|null, spaceThemes: {spaceId: 'dark'|'light'},
           autoTidy: {spaceId: true}, panelPos: 'right'|{x,y}|null,
+          panelSizes: {dock?, width?, height?, top?, sheet?},
           backup: { folder, files: {spaceId: fileName}, last, since } }
 ```
 
@@ -402,6 +412,13 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
     them in URLs, or fall back to plaintext when encryption fails.
 
 **Gotchas**
+- `panelSizes` contains optional pixel preferences for docked width, floating
+  width, height and right-aligned top position, and phone sheet height. Merge
+  each field separately. The default is an empty object. Only save a completed
+  resize. Viewport clamping leaves the preferred size intact. Previews use a
+  temporary copy. Keep these UI preferences out of undo, shares and backups.
+  `visibleWidth` and the toolbar use the actual docked width. The content
+  scrolls independently of the header and handles.
 - Pan, zoom, drag and resize share one pending animation frame. Only `movingIds`
   interpolate. Three consecutive frame gaps above 32 ms during active work
   finish easing at the target and suppress shadows and transitions until 350 ms
@@ -471,7 +488,6 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
 - Fixed roots can still overlap one another. Move them apart manually. Tidy checks
   bubble clearance, and connecting lines can still cross.
 - A shared note moves whenever either parent is dragged.
-- The floating panel can't be resized (386 × up to 600 px).
 - The space name field narrows on small phones to keep the toolbar in view.
 
 ## Script policy
@@ -537,6 +553,7 @@ to a real backup folder.
 | Sharing | Open a link in a clean profile. Check positions and theme, then Save a copy and verify Auto tidy. Repeat with a file. |
 | Protected shares | Try wrong passwords, damaged data, cancel and retry. Verify a large space still offers a protected file. |
 | Rendering | Pan a large graph, resize, zoom, cut a line with both ends out of view, undo, then Fit. Check geometry after editing a title and after a slow Tidy animation. |
+| Note panel | Resize each mode, switch modes, reload, shrink and expand the window, then reset one mode. Verify the camera stays still and previews leave preferences intact. |
 | Backup | Use a disposable folder. Restore twice to check deduplication, then change one note and check the conflict copy. |
 
 For a layout test with a shared link, use **Save a copy** before running Tidy.
