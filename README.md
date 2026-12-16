@@ -278,13 +278,14 @@ by anyone with access to them, including through a synced folder.
 
 - Clearing your browser's site data deletes them.
 - They don't sync between devices or browsers.
-- **Automatic backup** (Chrome or Edge on a computer): in the spaces menu, choose
-  **Back up automatically…** and pick a folder. A folder inside OneDrive or Google Drive also
-  syncs it to the cloud. Arbor then saves every space there a few seconds after each change,
-  and a small "Backed up" note shows each time. Until you choose a folder, Arbor asks every time
-  it opens.
+- **Automatic backup** (Chrome or Edge on a computer): click **Back up…** in the top bar
+  (or **Back up automatically…** in the spaces menu) and pick a folder. A folder inside
+  OneDrive or Google Drive also syncs it to the cloud. Arbor then saves every space there
+  a few seconds after each change, and the top bar quietly shows **✓ Backed up**, like
+  Google Docs' save status. If the folder needs permission again, it shows
+  **Backup paused** there; click it to resume.
 - **Any browser:** **Download all spaces** in the spaces menu saves one backup file. If you
-  haven't backed up for a week, Arbor reminds you.
+  haven't backed up for a week, **Download backup** appears in the top bar.
 - **Restoring:** open a backup file with **Open a file…**, or drop it onto Arbor. Spaces that
   aren't already there are added back.
 

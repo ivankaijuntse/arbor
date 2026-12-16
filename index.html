@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-HwgBzbED0j28iHTTNZLFpiNVGM8hfawe1c57twGYHMU='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-8bkQGTrXdLWqNr7ogIRnob0cphJkTHILFwAhzl6x0nw='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -128,7 +128,7 @@
     align-items: center; gap: 8px;
   }
   body.opposing #opposePrompt { display: flex; }
-  body.opposing #help, body.opposing #helpToggle, body.opposing #savedPill { display: none !important; }
+  body.opposing #help, body.opposing #helpToggle { display: none !important; }
   #temp line { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 5; }
   #temp line.opposition { stroke: var(--opposition); stroke-width: 2.3; stroke-dasharray: 7 6; }
   .node.drop-oppose .body { stroke: var(--opposition); stroke-width: 3; fill: var(--drop-fill); }
@@ -311,13 +311,11 @@
   #toast { position: fixed; left: 50%; top: 18px; transform: translate(-50%, -10px); opacity: 0; z-index: 30; padding: 9px 16px; font-size: 13.5px; transition: opacity .2s, transform .2s; pointer-events: none; }
   #toast.show { opacity: 1; transform: translate(-50%, 0); }
   #toast.show.has-action { pointer-events: auto; }
-  /* A quiet "Backed up" note at the bottom each time the backup folder is written */
-  #savedPill {
-    position: fixed; left: 50%; bottom: 66px; transform: translate(-50%, 6px); z-index: 7; pointer-events: none;   /* above the bottom bars */
-    padding: 5px 12px; font-size: 12.5px; color: var(--ink-soft); opacity: 0; transition: opacity .25s, transform .25s; white-space: nowrap;
-  }
-  #savedPill.show { opacity: 1; transform: translate(-50%, 0); }
-  #savedPill b { color: var(--accent); font-weight: 600; margin-right: 4px; }
+  /* Backup state lives quietly in the top bar, like Google Docs' save status. */
+  #backupStatus { color: var(--ink-soft); font-size: 12.5px; padding: 6px 8px; gap: 5px; }
+  #backupStatus .backup-icon { color: var(--accent); font-weight: 600; }
+  #backupStatus.warn { color: var(--danger); }
+  #backupStatus.warn .backup-icon { color: var(--danger); }
   #saveWarning:not([hidden]) {
     position: fixed; top: 68px; left: 14px; z-index: 22; max-width: calc(100% - 28px);
     display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 10px;
@@ -453,6 +451,7 @@
       top: 68px; width: max-content; max-width: calc(100% - 28px); z-index: 5;
     }
     .brand { font-size: 0; margin-right: 2px; }   /* just the tree icon */
+    #backupStatus .backup-label { display: none; }   /* icon only on phones */
     .switch-label, #zoomLabel { display: none; }
     #help, #helpToggle { display: none !important; }
     #previewBar { top: auto; bottom: 66px; width: max-content; max-width: calc(100% - 20px); }
@@ -502,6 +501,7 @@
   <button class="btn icon" id="spacesBtn" title="Switch or manage spaces" aria-label="Spaces">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
   </button>
+  <button class="btn" id="backupStatus" hidden><span class="backup-icon" aria-hidden="true"></span><span class="backup-label"></span></button>
   <div class="divider"></div>
   <button class="btn icon" id="searchBtn" title="Search notes (Ctrl+K)" aria-label="Search notes" aria-controls="searchPanel" aria-expanded="false">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
@@ -702,7 +702,6 @@
 
 <div id="menu" class="card" role="menu"></div>
 <div id="toast" class="card" role="status"></div>
-<div id="savedPill" class="card" aria-hidden="true"></div>
 <div id="saveWarning" class="card" hidden>
   <strong role="alert">Changes not saved</strong>
   <button class="btn" id="retrySave">Retry</button>
@@ -4326,6 +4325,7 @@ function setPreviewMode(on, kind = 'space', locked = false) {
   nameEl.readOnly = on;
   $('#previewKind').textContent = historyPreview ? 'Earlier version:' : kind === 'file' ? 'Opened file:' : 'Shared space:';
   $('#previewName').textContent = on ? (space.name || 'Untitled space') : '';
+  updateBackupStatus();
 }
 function clearShareHash() {
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
@@ -4543,6 +4543,7 @@ $('#autoTidyBtn').onclick = () => {
 const BACKUP_FORMAT = 'arbor-backup';
 const canPickFolder = typeof showDirectoryPicker === 'function' && isSecureContext;
 var backupDir = null, backupState = 'off', backupTimer = null, backupBusy = false;   // var: save() may run before this point
+var backupReminder = false;   // weekly download reminder, shown in the top bar
 const backupWritten = new Map();   // spaceId -> file contents written this visit
 
 function arborDb(mode, fn) {
@@ -4968,18 +4969,38 @@ function scheduleBackup() {
   clearTimeout(backupTimer);
   backupTimer = setTimeout(runBackup, 3000);
 }
-let savedTimer = null;
-function flashSaved() {
-  const p = $('#savedPill');
-  p.innerHTML = '<b>✓</b>';
-  p.append(`Backed up to “${store.backup.folder}”`);
-  p.classList.add('show');
-  clearTimeout(savedTimer);
-  savedTimer = setTimeout(() => p.classList.remove('show'), 1800);
+function updateBackupStatus() {
+  const el = $('#backupStatus');
+  const show = (icon, label, title, warn = false) => {
+    el.querySelector('.backup-icon').textContent = icon;
+    el.querySelector('.backup-label').textContent = label;
+    el.title = title;
+    el.setAttribute('aria-label', label + '. ' + title);
+    el.classList.toggle('warn', warn);
+    el.hidden = preview || !!recovery;
+  };
+  if (backupState === 'on') {
+    show('✓', 'Backed up', `Backing up to “${store.backup.folder}”: each space is saved there a few seconds after you change it. Click to change folder.`);
+  } else if (backupState === 'paused') {
+    show('!', 'Backup paused', `Backups to “${store.backup.folder}” are paused until you allow the folder again. Click to resume.`, true);
+  } else if (backupState === 'error') {
+    show('!', 'Backup failed', `The backup folder “${store.backup.folder}” is gone. Click to choose another.`, true);
+  } else if (canPickFolder) {
+    show('☁', 'Back up…', 'Your notes live only in this browser. Click to choose a folder and Arbor will back them up there automatically.');
+  } else if (backupReminder) {
+    show('☁', 'Download backup', 'Your notes live only in this browser and haven’t been backed up for a week. Click to download a backup.', true);
+  } else {
+    el.hidden = true;
+  }
 }
+$('#backupStatus').onclick = () => {
+  if (backupState === 'paused') resumeBackup();
+  else if (canPickFolder) chooseBackupFolder();
+  else downloadAllSpaces();
+};
 function pauseBackup() {
   backupState = 'paused';
-  toast(`Backups to “${store.backup.folder}” are paused until you allow the folder again.`, { label: 'Resume', run: resumeBackup });
+  updateBackupStatus();
 }
 async function runBackup() {
   // Tabs can edit different spaces, but all write to the same backup folder.
@@ -5009,10 +5030,10 @@ async function writeBackup() {
       wrote = true;
     }
     for (const id of Object.keys(files)) if (!store.spaces[id]) delete files[id];   // deleted spaces keep their last file
-    if (wrote) { store.backup.last = Date.now(); await saveNow(); flashSaved(); }
+    if (wrote) { store.backup.last = Date.now(); await saveNow(); updateBackupStatus(); }
   } catch (e) {
     if (e.name === 'NotAllowedError' || e.name === 'SecurityError') pauseBackup();
-    else if (e.name === 'NotFoundError') { backupState = 'error'; toast(`The backup folder “${store.backup.folder}” is gone. Choose another in the spaces menu.`); }
+    else if (e.name === 'NotFoundError') { backupState = 'error'; updateBackupStatus(); toast(`The backup folder “${store.backup.folder}” is gone. Choose another in the spaces menu.`); }
     else toast('Backup failed: ' + e.message);
   } finally {
     backupBusy = false;
@@ -5030,7 +5051,7 @@ async function chooseBackupFolder() {
   dbSet('backupDir', dir).catch(() => toast('This browser could not remember the folder; you may need to choose it again next time.'));
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   await runBackup();
-  if (backupState === 'on') toast(`Backing up to “${dir.name}”. Each space is saved there a few seconds after you change it; a note at the bottom shows each backup.`);
+  updateBackupStatus();
 }
 async function resumeBackup() {
   if (!backupDir) return chooseBackupFolder();
@@ -5039,7 +5060,7 @@ async function resumeBackup() {
   } catch (e) { toast('Could not reach the backup folder: ' + e.message); return; }
   backupState = 'on';
   await runBackup();
-  if (backupState === 'on') toast(`Backing up to “${store.backup.folder}” again.`);
+  updateBackupStatus();
 }
 function stopBackup() {
   const folder = store.backup.folder;
@@ -5048,6 +5069,7 @@ function stopBackup() {
   clearTimeout(backupTimer);
   store.backup = { ...store.backup, folder: null, files: {}, since: Date.now() };
   saveNow();
+  updateBackupStatus();
   dbDelete('backupDir').catch(() => {});
   toast(`Automatic backup is off. The files already in “${folder}” stay there.`);
 }
@@ -5076,7 +5098,9 @@ $('#retrySave').onclick = async e => {
 function downloadAllSpaces() {
   downloadBackupFile();
   store.backup.last = Date.now();
+  backupReminder = false;
   saveNow();
+  updateBackupStatus();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   const n = store.order.length;
   toast(`Downloaded a backup of ${n === 1 ? 'your space' : `all ${n} spaces`}. Open it with “Open a file…” to restore.`);
@@ -5125,26 +5149,24 @@ async function initBackup() {
       let p = 'denied';
       try { p = await backupDir.queryPermission({ mode: 'readwrite' }); } catch (e) { /* treated as paused */ }
       if (p === 'granted') { backupState = 'on'; runBackup(); }
-      else pauseBackup();
+      else backupState = 'paused';
+      updateBackupStatus();
       return;
     }
     store.backup.folder = null;   // the browser forgot the folder
   }
-  if (location.hash.startsWith(SpaceCodec.LINK_PREFIX)) return;   // not over a shared link
-  // No backup folder yet: ask every time the app opens, where folders are possible.
-  if (canPickFolder) {
-    toast('Your notes live only in this browser. Choose a folder and Arbor will back them up there automatically.',
-      { label: 'Choose folder', run: chooseBackupFolder });
-    return;
+  // No backup yet: the top bar quietly offers it, where folders are possible.
+  // Elsewhere, remind once a week to download a backup, if there is something to lose.
+  if (!canPickFolder) {
+    const quiet = Date.now() - Math.max(store.backup.last || 0, store.backup.since || 0);
+    const notes = store.order.reduce((k, id) => k + Object.keys(store.spaces[id].nodes).length, 0);
+    if (quiet > 7 * 864e5 && notes > 0) {
+      store.backup.since = Date.now();   // once a week at most
+      saveNow();
+      backupReminder = true;
+    }
   }
-  // Elsewhere: remind once a week to download a backup, if there is something to lose.
-  const quiet = Date.now() - Math.max(store.backup.last || 0, store.backup.since || 0);
-  const notes = store.order.reduce((k, id) => k + Object.keys(store.spaces[id].nodes).length, 0);
-  if (quiet > 7 * 864e5 && notes > 0) {
-    store.backup.since = Date.now();   // once a week at most
-    saveNow();
-    toast('Your notes live only in this browser and haven’t been backed up for a week.', { label: 'Download backup', run: downloadAllSpaces });
-  }
+  updateBackupStatus();
 }
 
 /* ---------- Theme ----------
