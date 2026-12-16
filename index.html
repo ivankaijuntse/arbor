@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-6E/toI8e/yobTTd5MpXEhcyYrAkasyWUq/hZ65OELCI='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-MISn5Mgp+yvr+M7xJwHG+dFXQyQdC3BbbZmhwFDNS7I='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -145,6 +145,8 @@
   }
   #spaceName:hover { border-color: var(--rule); }
   #spaceName:focus { outline: none; border-color: var(--accent); background: var(--field); }
+  #renameField { display: contents; }
+  #renameDone { display: none; }
   .btn { border: 1px solid transparent; background: transparent; padding: 6px 10px; border-radius: 8px; cursor: pointer; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   .btn:hover:not(:disabled) { background: var(--paper-2); }
   .btn:disabled { opacity: .45; cursor: not-allowed; }
@@ -436,7 +438,16 @@
     #viewbar .divider { margin: 0 2px; }
     #topbar { max-width: calc(100% - 28px); padding-left: 9px; gap: 3px; }
     #searchPanel { max-height: min(46dvh, calc(100dvh - 84px)); }
-    #spaceName { width: 150px; min-width: 0; }
+    #spaceName { width: 150px; min-width: 0; font-size: 16px; }
+    #spaceName:not(:focus) { text-overflow: ellipsis; }
+    /* Use the toolbar itself so renaming never covers a second row of notes. */
+    #topbar:has(#renameField:focus-within #spaceName:read-write) { width: calc(100% - 28px); gap: 6px; }
+    #topbar:has(#renameField:focus-within #spaceName:read-write) > :not(#renameField) { display: none; }
+    #renameField:focus-within #spaceName:read-write { flex: 1; }
+    #renameField:focus-within #spaceName:read-write + #renameDone { display: inline-flex; }
+    #toast.has-action, #topbar:has(#renameField:focus-within #spaceName:read-write) ~ #toast {
+      top: 68px; width: max-content; max-width: calc(100% - 28px); z-index: 5;
+    }
     .brand { font-size: 0; margin-right: 2px; }   /* just the tree icon */
     .switch-label, #zoomLabel { display: none; }
     #help, #helpToggle { display: none !important; }
@@ -480,7 +491,10 @@
     Arbor
   </div>
   <div class="divider"></div>
-  <input id="spaceName" spellcheck="false" title="Rename this space" aria-label="Space name">
+  <div id="renameField">
+    <input id="spaceName" spellcheck="false" title="Rename this space" aria-label="Space name" enterkeyhint="done">
+    <button class="btn solid" id="renameDone" type="button">Done</button>
+  </div>
   <button class="btn icon" id="spacesBtn" title="Switch or manage spaces" aria-label="Spaces">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
   </button>
@@ -3243,6 +3257,10 @@ svg.addEventListener('pointerdown', e => {
   if (gesture?.mode === 'cut') return;
   if (e.button === 0 && e.target.closest('.branch-count')) return;
   if (!searchPanel.hidden && !e.target.closest('.node')) return;   // dismiss without creating a note
+  if (e.button === 0 && phoneRenaming() && !e.target.closest('.node')) {
+    document.activeElement.blur();
+    return;
+  }
   hideMenu();
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
   const nodeEl = e.target.closest('.node'), edgeEl = e.target.closest('.edge');
@@ -3524,6 +3542,9 @@ function canvasMenu(x, y) {
    Spaces
    ===================================================================== */
 const nameEl = $('#spaceName');
+const renameDone = $('#renameDone');
+const phoneRenaming = () => innerWidth <= 760 &&
+  (document.activeElement === renameDone || (document.activeElement === nameEl && !nameEl.readOnly));
 // One long-lived Web Lock per open space. The separate short store lock
 // serializes saves without stopping another space from being edited.
 const tabChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(STORE_KEY) : null;
@@ -3694,7 +3715,13 @@ nameEl.addEventListener('input', () => {
   save(true);
 });
 nameEl.addEventListener('blur', endFieldEdit);
-nameEl.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') nameEl.blur(); });
+$('#renameField').addEventListener('keydown', e => {
+  if (e.key !== 'Escape' && !(e.key === 'Enter' && e.target === nameEl)) return;
+  if (phoneRenaming()) e.stopPropagation();   // leave an open note or selection alone
+  if (!e.isComposing) e.target.blur();
+});
+renameDone.onmousedown = e => e.preventDefault();   // keep focus through the click
+renameDone.onclick = () => { nameEl.blur(); renameDone.blur(); };
 nameEl.addEventListener('blur', () => {
   if (readOnly() || nameEl.value.trim()) return;
   space.name = nameEl.value = 'Untitled space';

@@ -164,7 +164,10 @@ temporary. **Save a copy** keeps the original shared state.
 
 ## More features
 
-- **Spaces:** keep separate trees, switch between them, and rename them from the top bar.
+- **Spaces** let you keep separate trees. Use the top bar to switch between them or
+  rename the current space. On phones, tap the name to expand it across the bar.
+  Edits save as you type. Tap **Done**, press Enter or tap empty canvas to bring
+  back the toolbar. That first tap on the canvas won't create a note.
 - **Auto tidy:** a switch in the bottom bar, set separately for each space. While it's on, the
   space re-arranges itself after every change.
 - **Notes with several parents:** Tidy places these between their parents. A group of notes all linked
