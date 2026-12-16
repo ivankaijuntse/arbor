@@ -9,6 +9,13 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-15** — Updated the phone toolbar in `index.html` and README so the
+  name expands while editing. Moved backup reminders below the toolbar and
+  kept the input and Done button in one focus group after Chrome checks
+  caught an obscured field and a skipped Tab stop. Added phone rename tests
+  in `tests/arbor.test.cjs`. Checked light and dark 320px and 390px layouts
+  in Chrome with touch emulation. No physical phones tested. All 49 Chrome
+  tests passed locally, plus legacy share, backup and file fallback checks.
 - **2026-12-15** — Found that Tidy skipped isolated roots and kept overlapping
   roots locked together. Updated `index.html`, controls and README to separate
   affected roots before arranging branches. Added regression coverage in
@@ -350,6 +357,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 |---|---|
 | `<head>` script | sets `data-theme` before first paint |
 | CSS | colours are variables on `:root`; dark palette under `:root[data-theme="dark"]`; phone rules in `@media (max-width: 760px)` |
+| Phone space name | `#renameField:focus-within` lets the editable `#spaceName` and Done use the existing top bar. Keep the original input for autosave and undo. A blank canvas tap dismisses the editor before starting a gesture. Read-only views retain their toolbar. |
 | Data model | `space` shape, `uid`, `SpaceCodec` (files and links), `normalizeSpace` |
 | Local persistence | `STORE_KEY = 'arbor.store.v1'`, `loadStore`, `save` (debounced), `saveNow`, `syncStore` |
 | Multiple tabs | `enterSpace`, `requestEditor`, `setWatching`, `tabMessage`, `leaveSpace` |
@@ -524,7 +532,6 @@ store = { spaces: {id: space}, order: [id], currentId, views: {spaceId: {x,y,k}}
 ## Known limits / possible next steps
 
 - Tidy checks bubble clearance, and connecting lines can still cross.
-- The space name field narrows on small phones to keep the toolbar in view.
 
 ## Script policy
 

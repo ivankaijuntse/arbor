@@ -42,8 +42,8 @@ test('both inline scripts parse and match the content security policy', () => {
 });
 
 // Each context has its own storage. Only the handoff test shares one between tabs.
-async function profile(t) {
-  const context = await browser.newContext({ reducedMotion: 'reduce', colorScheme: 'light' });
+async function profile(t, options = {}) {
+  const context = await browser.newContext({ reducedMotion: 'reduce', colorScheme: 'light', ...options });
   context.setDefaultTimeout(10000);
   await context.addInitScript(() => { window.showDirectoryPicker = undefined; });
   const errors = [];
@@ -862,6 +862,105 @@ async function searchExample(t) {
   await editable(page);
   return page;
 }
+
+test('tapping a phone space name expands it in place, saves once and restores the toolbar', async t => {
+  const context = await profile(t, { hasTouch: true, isMobile: true, viewport: { width: 320, height: 700 } });
+  const page = await context.newPage();
+  await page.goto(url);
+  await editable(page);
+  await page.tap('#loadExample');
+  await page.waitForSelector(root);
+  const name = page.locator('#spaceName');
+  const original = await name.inputValue();
+  const view = await page.getAttribute('#world', 'transform');
+  const nodes = await readGraph(page);
+  const compact = await name.boundingBox();
+  await name.tap();
+  const wide = await name.boundingBox();
+  const done = await page.locator('#renameDone').boundingBox();
+  assert.ok(wide.width > compact.width + 90 && wide.y === compact.y);
+  assert.ok(wide.x >= 0 && wide.x + wide.width <= done.x && done.x + done.width <= 320);
+  const title = 'Questions about knowledge, truth and belief 🌿';
+  await name.fill(title);
+  await page.keyboard.press('End');
+  await page.keyboard.type(' II');
+  await page.tap('#renameDone');
+  assert.ok(await page.isHidden('#renameDone'));
+  assert.ok(await page.isVisible('#spacesBtn'));
+  assert.deepEqual(await name.boundingBox(), compact);
+  assert.equal(await page.getAttribute('#world', 'transform'), view);
+  assert.deepEqual(await readGraph(page), nodes);
+  await page.tap('#undoBtn');
+  assert.equal(await name.inputValue(), original);
+  await page.tap('#redoBtn');
+  assert.equal(await name.inputValue(), title + ' II');
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces[Arbor.space.id].name === Arbor.space.name, key);
+  await page.reload();
+  await editable(page);
+  assert.equal(await name.inputValue(), title + ' II');
+});
+
+test('phone rename dismisses without planting a note and keeps an open sheet in place', async t => {
+  const context = await profile(t, { hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }, colorScheme: 'dark' });
+  const page = await context.newPage();
+  await page.goto(url);
+  await editable(page);
+  await page.tap('#spaceName');
+  await page.fill('#spaceName', '   ');
+  await page.touchscreen.tap(35, 185);
+  assert.ok(await page.isHidden('#renameDone'));
+  assert.equal(await page.inputValue('#spaceName'), 'Untitled space');
+  assert.deepEqual(await readGraph(page), {});
+  await page.touchscreen.tap(35, 185);
+  await page.fill('#noteTitle', 'First note');
+  await page.tap('#spaceName');
+  await page.fill('#spaceName', 'Another name');
+  await page.keyboard.press('Escape');
+  assert.ok(await page.isHidden('#renameDone'));
+  assert.ok(await page.isVisible('body.panel-open #noteTitle'));
+  assert.equal(await page.inputValue('#spaceName'), 'Another name');
+  await page.tap('#spaceName');
+  await page.keyboard.press('Tab');
+  assert.ok(await page.isVisible('#renameDone:focus'));
+  await page.keyboard.press('Escape');
+  assert.ok(await page.isHidden('#renameDone'));
+  await page.tap('#spaceName');
+  await page.keyboard.press('Enter');
+  assert.ok(await page.isVisible('#shareBtn'));
+  assert.ok(await page.isVisible('body.panel-open #noteTitle'));
+});
+
+test('rename follows the phone breakpoint and stays compact in a read-only preview', async t => {
+  const page = await searchExample(t);
+  await page.setViewportSize({ width: 761, height: 720 });
+  await page.focus('#spaceName');
+  assert.ok(await page.isHidden('#renameDone'));
+  assert.ok(await page.isVisible('#shareBtn'));
+  await page.setViewportSize({ width: 760, height: 720 });
+  assert.ok(await page.isVisible('#renameDone'));
+  await page.fill('#spaceName', 'New title');
+  await page.click('#renameDone');
+  await menu(page, /Logic/);
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Logic');
+  await menu(page, /New title/);
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'New title');
+  await menu(page, /New space/);
+  await editable(page);
+  assert.ok(await page.isVisible('#renameDone'));
+  await page.fill('#spaceName', 'Fresh start');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => Arbor.space.name), 'Fresh start');
+  const link = await page.evaluate(() => Arbor.SpaceCodec.toLink(Arbor.space, location.origin + '/'));
+  await page.goto(link);
+  await page.waitForSelector('body.previewing');
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.focus('#spaceName');
+  assert.ok(await page.locator('#spaceName').evaluate(el => el.readOnly));
+  assert.ok(await page.isHidden('#renameDone'));
+  assert.ok(await page.isVisible('#spacesBtn'));
+});
 
 test('search highlights titles and text, handles literal queries and opens results by keyboard', async t => {
   const page = await searchExample(t);
