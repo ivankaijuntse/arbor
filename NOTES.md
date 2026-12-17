@@ -9,6 +9,19 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-16** — UX fixes from Codex's review: failed folder backups leave
+  a persistent top-bar warning (`backupFailed`, cleared only when every file
+  completes); privacy mode hides bubble text outright and blurs search,
+  presentation, dialogs and toasts, with edge tooltips suppressed; pinned
+  notes keep layout links, never move (including roots), and branches fan
+  around them; presentation yields to typing/dialogs and ends on space
+  switches and fullscreen exit; protected-backup password uses a masked
+  dialog and clears the weekly reminder; paste keeps color; pin icon follows
+  resizing; Markdown is iterative and references shared notes under every
+  parent; floating traversal follows parents; SVG offsets branch/opposition
+  pairs like the canvas; statistics separate actual overlaps from crowded
+  (under-clearance) pairs and count covered notes distinctly, refusing
+  pairwise scoring over 2,000 notes; file expansion is capped at 64 MiB.
 - **2026-12-16** — Data-integrity fixes from Codex's review of PRs #32–40:
   tie descriptions are keyed by kind (`b:parent|child`, `o:a|b` sorted) so a
   branch and opposition on one pair keep separate text; legacy unkinded keys
@@ -716,12 +729,13 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
   `snapshot` copies nodes/oppositions; when adding space-level fields (like
   `tieNotes`), copy them there too and extend `sameNode`/`matchesSnapshot`,
   or undo will silently fail to revert them (known bug, see Known limits).
-- Pinned notes enter Tidy through the `fixed` set in `runTidy` (merged with
-  any drag-fixed set), which isolates them in the temporary layout graph.
-  `separateRoots` does not yet know about pins (known bug below).
-- Privacy mode is CSS blur only (`body.privacy` rules). Anything that renders
-  note text outside those selectors (search panel, presentation bar, SVG
-  `<title>` tooltips) leaks contents; check new UI against it.
+- Pinned notes enter Tidy through the `fixed` set but keep their links in
+  `layoutGraph` (drag-fixed branches are isolated instead); `runTidy`
+  restores pin coordinates and fans branches around pins, and
+  `separateRoots` reserves pinned roots first.
+- Privacy mode hides bubble text (`opacity: 0`) and blurs panels/search/
+  presentation/dialogs (`body.privacy` rules); edge tooltips are suppressed
+  in `syncDom`. Anything new that renders note text must join those rules.
 - `draw` records the visible endpoints of each line after clipping and offsetting it.
   `traceCut` tests each piece of the drag against those segments in world coordinates.
   `cutTies` removes all marked lines together and calls Auto tidy once, so the whole
