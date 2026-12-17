@@ -1032,30 +1032,29 @@ test('imported hostile IDs and timestamps normalize safely', async t => {
 test('exports as Markdown, SVG and PNG', async t => {
   const page = await example(t);
   let download = page.waitForEvent('download');
-  await menu(page, 'Export as Markdown');
+  await menu(page, 'Export as');
+  await page.getByRole('menuitem', { name: /Markdown/ }).click();
   let file = await download;
   assert.match(file.suggestedFilename(), /\.md$/);
   const md = readFileSync(await file.path(), 'utf8');
   assert.match(md, /^# /);
   assert.match(md, /Reliabilism.*opposes.*Virtue epistemology/);
   download = page.waitForEvent('download');
-  await menu(page, 'Export as SVG');
+  await menu(page, 'Export as');
+  await page.getByRole('menuitem', { name: /SVG/ }).click();
   file = await download;
   assert.match(file.suggestedFilename(), /\.svg$/);
   assert.match(readFileSync(await file.path(), 'utf8'), /<svg[\s\S]*<rect/);
   download = page.waitForEvent('download');
-  await menu(page, 'Export as PNG');
+  await menu(page, 'Export as');
+  await page.getByRole('menuitem', { name: /PNG/ }).click();
   file = await download;
   assert.match(file.suggestedFilename(), /\.png$/);
   assert.deepEqual([...readFileSync(await file.path()).subarray(1, 4)], [0x50, 0x4e, 0x47]);
 });
 
-test('minimap and presentation mode', async t => {
+test('presentation mode', async t => {
   const page = await example(t);
-  await menu(page, 'Show minimap');
-  await page.waitForSelector('#minimap:not([hidden])');
-  await menu(page, 'Hide minimap');
-  await page.waitForSelector('#minimap[hidden]', { state: 'attached' });
   await menu(page, 'Present');
   await page.waitForSelector('#presentBar:not([hidden])');
   assert.match(await page.locator('#presentCount').textContent(), /1 \/ 13/);

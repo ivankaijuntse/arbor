@@ -9,6 +9,11 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-17** — Spaces menu: the three export items became one
+  **Export as** item opening a second menu (Markdown/SVG/PNG), and the
+  minimap was removed entirely (menu item, canvas, `drawMinimap`/
+  `minimapGo`/`drawMinimapSoon`, CSS; the old `arbor.minimap` localStorage
+  key is simply ignored). Tests and README/NOTES reference sections updated.
 - **2026-12-16** — Removed privacy mode (owner's request): spaces-menu item,
   `setPrivacy`/`privacyOn`, `body.privacy` CSS, tooltip suppression and the
   description-editing guard are gone; tests and README/NOTES reference
@@ -502,13 +507,11 @@ purpose (the owner asked for no arrows or curves).
   offers **Download backup** after 7 days without a backup, if there are notes.
 
 **Other**
-- **Export** (spaces menu): Markdown outline (note text, tie descriptions,
+- **Export as** (spaces menu) opens a second menu to pick the type:
+  Markdown outline (note text, tie descriptions,
   oppositions section), SVG (themed, colors/pins/descriptions as tooltips),
   and PNG (the SVG rendered at up to 2× through a data URL to stay inside the
   CSP). `exportMarkdown`/`exportSvg`/`exportPng`.
-- **Minimap** (spaces menu, remembered in `localStorage['arbor.minimap']`):
-  canvas overview bottom-right; click/drag recenters. Redraws are queued via
-  `drawMinimapSoon` from `draw()`.
 - **Present** (spaces menu): one-note-at-a-time BFS walk from the roots with
   a bottom bar, arrow keys/space, and fullscreen where allowed.
 - **Focus** follows the open note. Choose a link distance or Whole branch
@@ -557,7 +560,7 @@ top-level code may only call functions from its own or an earlier file
 `codec.js` (data model/codec/normalize), `store.js` (persistence/state/
 graph/metrics), `layout.js` (Tidy/Auto tidy), `render.js` (collapse/render/
 mutations/undo), `panel.js` (selection/panel/focus/view), `canvas.js`
-(gestures/menus/tabs/rename), `search.js` (search/folders/exports/minimap/
+(gestures/menus/tabs/rename), `search.js` (search/folders/exports/
 presentation), `spaces.js` (spaces menu/sharing/opening/keyboard),
 `backup.js` (backup/trash/history/recovery/restore), `boot.js`
 (theme/toast/boot). Section banners in the code (search for them):
@@ -591,7 +594,7 @@ presentation), `spaces.js` (spaces menu/sharing/opening/keyboard),
 | Menus / Spaces / Sharing / Example / Keyboard / Theme / Boot | as named |
 | Statistics | `layoutScore`, `spaceStats`, `openStats`, `#statsDialog` |
 | Exports | `exportMarkdown`, `exportSvg`, `exportPng`, `downloadBlob`, `exportBase` (defined just before `openSpacesMenu`) |
-| Minimap / Present | `drawMinimap`, `minimapGo`, `presentOrder`, `startPresent`/`stepPresent`/`stopPresent` (same area) |
+| Present | `presentOrder`, `startPresent`/`stepPresent`/`stopPresent` |
 | Pins / colors / tie descriptions | `NOTE_COLORS`, `nodeFlags`, `hasExtras`, `spaceVersion`, `tieKey`; editing in `nodeMenu`/`edgeMenu`; rendering in `syncBubble`/`syncDom` |
 | Limits | `CONFIG` near the link constants: link bytes/notes/ties, undo entries/bytes, import caps |
 
@@ -809,7 +812,7 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
     not clear the weekly backup reminder.
   - Presentation keys intercept Space/arrows while typing in the panel, and
     presentation goes stale across space switches.
-  - `layoutScore`/exports/minimap are quadratic or spread-based and can
+  - `layoutScore`/exports are quadratic or spread-based and can
     freeze or throw on very large spaces; `exportMarkdown` recurses.
   - Pin icon position does not follow bubble resizing; duplicate/paste drops
     note color.
