@@ -27,7 +27,11 @@ repository. Its project card has a copy of Arbor's tree. Its own favicon is inde
   link-free duplicates, device autocorrect and the stationary canvas when opening notes.
 - Maintain compatibility with local storage, previous share links, space files and
   backups. See **Data shapes** and **Backup** in NOTES.md for the versions and keys.
-  Version new formats and retain the old readers. Protect the IndexedDB backup handle.
+  Version new formats and retain the old readers, emitting the oldest version that
+  fits. Protect the IndexedDB backup handle.
+- Before implementing a requested change, check current `main` (code, NOTES.md,
+  README, tests) to confirm it does not already exist or partially exist. Relayed
+  reviews go stale fast in this repo.
 
 ## Verification
 
@@ -37,8 +41,8 @@ under `tests/` and out of the app. The GitHub Actions check is advisory. Inspect
 the results for the latest PR commit and investigate failures before merging.
 
 **After changing either inline script**, refresh its SHA-256 fingerprint in the
-Content Security Policy near the top of `index.html`. Follow **Script policy** in
-[NOTES.md](NOTES.md). Check the browser console on load. A stale hash prevents that
+Content Security Policy near the top of `index.html` with
+`npm --prefix tests run csp`. Follow **Script policy** in [NOTES.md](NOTES.md). Check the browser console on load. A stale hash prevents that
 script from running even if the syntax is valid. Preserve the restrictive policy.
 
 From the repository root, parse both inline scripts with Node without running them.
@@ -56,7 +60,12 @@ current data and load older examples. Report any missing coverage.
 ## After each action
 
 The owner wants Markdown kept current after every project action, including fixes,
-reverts, documentation edits and investigations that lead to a decision.
+reverts, documentation edits and investigations that lead to a decision. This is a
+standing rule (confirmed 2026-12-16): **whenever you make a change, add context to
+these files for other agents in the same PR** — not just a Recent work entry, but
+the reference sections (Features, Code map, Data shapes, Gotchas, Known limits)
+so the next agent can use the feature without reading the diff. A change whose
+context is only in the commit message or PR description is unfinished.
 
 1. Update [NOTES.md](NOTES.md) as you go. Under **Recent work**, add a dated entry for
    the action, the affected files, why it matters and how you checked it. Mark unfinished

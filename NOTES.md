@@ -9,6 +9,13 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-16** — Context pass (no behavior change): the reference sections
+  below now cover everything shipped 2026-12-15/16 (folders, binary files,
+  pins/colors/tie descriptions, exports, minimap, presentation, privacy,
+  protected backups, statistics, hardening, benchmarks, CSP updater), the
+  format versions they introduced, and known bugs found in QA of PRs #37–#39
+  that are not yet fixed. AGENTS.md now states the owner's rule that every
+  change updates these context files in the same PR.
 - **2026-12-16** — Password-protected backups in `index.html`: sealed payload
   starts with `B` + compression flag + backup payload; opening asks for the
   password then restore confirmation. README/tests updated.
@@ -279,6 +286,13 @@ purpose (the owner asked for no arrows or curves).
   tree. Opposition counts as a tie for this: `syncDom` reaches notes through
   branches and opposition pairs alike. A separate group that only opposes
   itself stays dashed.
+- Right-click a bubble to **pin** it in place (📌; Tidy treats pinned notes as
+  fixed obstacles — see Known limits for the pinned-root gap) or give it a
+  **color** (six-color palette, `NOTE_COLORS`, themed light/dark fills).
+- Right-click a line to **describe** the connection or opposition
+  (`space.tieNotes`). The description shows in the line menu and as a hover
+  tooltip, and travels in links, files, backups and exports. Cutting the line
+  via its menu removes the description.
 - Detach cuts a note from its parent. With several parents, it becomes "Detach from all
   parents".
 - Deleting a note moves its branches up to every one of its parents.
@@ -305,6 +319,10 @@ purpose (the owner asked for no arrows or curves).
   one anchor use a regular polygon. Other groups use a stress layout in which notes k links
   apart sit about k lengths apart. If the shape would overlap other notes,
   it falls back to placing each note between its parents.
+- **Space statistics** (spaces menu) shows counts plus a **tidiness score**
+  (`layoutScore`, 0–100): crossings and overlaps dominate, covered notes, mean
+  line length and optional movement count for less. Use it to compare layouts
+  of the same space before/after Tidy; it is not comparable across spaces.
 - **Auto tidy** is a switch in the bottom bar, set **per space** and off by default. While it's
   on, every change re-tidies, and the re-tidy is part of the same undo step.
 
@@ -401,12 +419,20 @@ purpose (the owner asked for no arrows or curves).
 - **Download all spaces** works in every browser. It saves one binary file,
   `Arbor backup <date>.arbor`, carrying the same
   `{ format: 'arbor-backup', version, created, spaces: [...] }` object.
-  Backups with folders use version 5 and carry `folders`/`spaceFolders`;
-  with collapsed branches version 4, others version 3. Versions
-  1 and 2 still open. Collapse, opposition and shared settings count as changes.
+  Backups with pins/colors/tie descriptions use version 6; with folders
+  version 5 (carrying `folders`/`spaceFolders`); with collapsed branches
+  version 4, others version 3. Versions 1 and 2 still open. Collapse,
+  opposition and shared settings count as changes.
   Restoring merges folders by ID, then by name, and files restored spaces
   (including unchanged ones) accordingly.
-- Opening a backup file with "Open a file" or by dropping it **restores** it:
+- **Download protected backup** (spaces menu) encrypts the all-space backup
+  with a password (same envelope as protected shares; sealed payload starts
+  with `B` + compression flag). Opening it asks for the password, then for
+  restore confirmation. The password is currently entered via `prompt()`
+  (plaintext) — see Known limits.
+- Opening a backup file with "Open a file" or by dropping it **restores** it.
+  Restoring first asks for confirmation with space/note counts and validates
+  shape and size caps (`CONFIG.importSpaces`/`importNotes`):
   - Spaces not already present are added.
   - Unchanged ones are skipped.
   - A changed one comes back as "<name> (from backup)".
@@ -425,6 +451,18 @@ purpose (the owner asked for no arrows or curves).
   offers **Download backup** after 7 days without a backup, if there are notes.
 
 **Other**
+- **Export** (spaces menu): Markdown outline (note text, tie descriptions,
+  oppositions section), SVG (themed, colors/pins/descriptions as tooltips),
+  and PNG (the SVG rendered at up to 2× through a data URL to stay inside the
+  CSP). `exportMarkdown`/`exportSvg`/`exportPng`.
+- **Minimap** (spaces menu, remembered in `localStorage['arbor.minimap']`):
+  canvas overview bottom-right; click/drag recenters. Redraws are queued via
+  `drawMinimapSoon` from `draw()`.
+- **Present** (spaces menu): one-note-at-a-time BFS walk from the roots with
+  a bottom bar, arrow keys/space, and fullscreen where allowed.
+- **Privacy mode** (spaces menu): blurs bubble text, panel, space name and
+  menu. It is a screen-concealment aid only — see Known limits; it does not
+  encrypt anything.
 - **Focus** follows the open note. Choose a link distance or Whole branch
   and dim or hide other bubbles and ties. Fit frames the focused set. Search
   temporarily suspends Focus. Closing the note exits it and loading another
@@ -451,7 +489,7 @@ purpose (the owner asked for no arrows or curves).
   `--paper-2` so it follows the theme.
   The [homepage repository](https://github.com/ivankaijuntse/ivankaijuntse.github.io)
   holds a separate copy in `images/arbor.svg`. When changing the tree, check the card
-  for consistency. Preserve the homepage's solid black `favicon.svg`.
+  for consistency. The homepage favicon is its own monogram, independent of Arbor.
 - **Example space:** an epistemology tree ("Safety condition" stems from both Reliabilism and
   Virtue epistemology, which oppose each other).
 - **Autocorrect:** Arbor relies on the **device's own autocorrect** (`autocorrect="on"`,
@@ -490,12 +528,19 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 | Version history | `recordVersion`, `openHistory`, `historyDialog`, `historyPreview` |
 | Recently Deleted | `archiveDeletion`, `deletedGraph`, `restoreNotes`, `openTrash`, `restoreTrashItem`, `pruneTrash` |
 | Menus / Spaces / Sharing / Example / Keyboard / Theme / Boot | as named |
+| Statistics | `layoutScore`, `spaceStats`, `openStats`, `#statsDialog` |
+| Exports | `exportMarkdown`, `exportSvg`, `exportPng`, `downloadBlob`, `exportBase` (defined just before `openSpacesMenu`) |
+| Minimap / Present / Privacy | `drawMinimap`, `minimapGo`, `presentOrder`, `startPresent`/`stepPresent`/`stopPresent`, `setPrivacy` (same area) |
+| Pins / colors / tie descriptions | `NOTE_COLORS`, `nodeFlags`, `hasExtras`, `spaceVersion`, `tieKey`; editing in `nodeMenu`/`edgeMenu`; rendering in `syncBubble`/`syncDom` |
+| Limits | `CONFIG` near the link constants: link bytes/notes/ties, undo entries/bytes, import caps |
 
 **Data shapes**
 
 ```
 space = { id, name, created, updated, rootId, oppositions: [[id, id], ...],
-          nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created, collapsed?: true } } }
+          tieNotes?: { "a|b": text },   // branch key parent|child; opposition key sorted pair
+          nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created,
+                           collapsed?: true, pinned?: true, color?: 1..6 } } }
 store = { spaces: {id: space}, order: [id], folders: [{id, name}],
           spaceFolders: {spaceId: folderId}, currentId, views: {spaceId: {x,y,k}},
           helpHidden, theme: 'dark'|'light'|null, spaceThemes: {spaceId: 'dark'|'light'},
@@ -543,7 +588,10 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
   viewport, animation and middle-drag cutting.
 - Old data with a single `parent` is converted by `normalizeSpace`. **Keep old saved data,
   links and files opening.**
-- Space files with collapsed branches use version 5, expanded spaces use version 4.
+- Space files: version 6 when pins/colors/tie descriptions are present
+  (`hasExtras`), else version 5 with collapsed branches, else version 4.
+  Emit the oldest version that fits (`spaceVersion`); never emit v6 for a
+  plain space, so older Arbor builds keep opening plain spaces.
   The envelope is `{ format: 'arbor-space', version, space }` with
   `space.settings = { theme, autoTidy }`. Versions 1–3 still open. Only portable
   snapshots and previews keep settings directly on a space. Imported preferences live
@@ -566,6 +614,17 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
   - Emit v6 only for collapsed branches. Each row encodes twice the parent count
     plus one if collapsed. Decode the count before applying the tie limit. With
     no collapses, keep the original v5 bytes.
+  - Link v7 (pins/colors/tie descriptions): each row encodes
+    `parentCount * 32 + nodeFlags` where flags are collapsed 1, pinned 2,
+    color index shifted left 2. After the opposition pairs comes a tie-note
+    section: count, then (index, index, text) rows. Emit v7 only when
+    `hasExtras(space)`. In binary space/backup payloads, version ≥ 6 stores
+    the same `nodeFlags` byte per node (older versions store collapsed 0/1)
+    and appends the tie-note section after oppositions.
+  - Protected backups: `ARBOR` + `P` file whose sealed payload is
+    `B` (0x42) + compression flag + backup payload. A protected space payload
+    starts with the flag byte (0/1) and legacy JSON with `{`, so the first
+    byte distinguishes all three. Keep that invariant.
   - The original `#s=z` and `#s=j` JSON links (v1–4) still open.
 - Protected shares use Web Crypto. `#s=e` carries a base64url envelope around
   the ASCII kind byte (`b` or `d`) and binary link payload. Compress before
@@ -581,6 +640,11 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
     keys using PBKDF2-HMAC-SHA256 with 600,000 iterations. Version any changes.
   - Authenticate before parsing or expanding. Never persist passwords, include
     them in URLs, or fall back to plaintext when encryption fails.
+- `normalizeSpace` and link packing traverse iteratively (deep trees must not
+  overflow the stack); keep new graph walks iterative too. Undo history is
+  capped by entries (`CONFIG.undoEntries`) and approximate bytes
+  (`CONFIG.undoBytes`, per-entry `_bytes` estimate; shared unchanged notes
+  make it conservative).
 
 **Gotchas**
 - `dragIds` counts arriving parents once per real branch. Use the growing
@@ -633,6 +697,16 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
   give the live graph references to history arrays. `normalizeSpace` copies them
   on restore. `beginFieldEdit` checkpoints on the first input per visit. Keep
   DOM field writes in `fillPanel` conditional to preserve the browser's text undo.
+- History snapshots must not share mutable objects with the live graph.
+  `snapshot` copies nodes/oppositions; when adding space-level fields (like
+  `tieNotes`), copy them there too and extend `sameNode`/`matchesSnapshot`,
+  or undo will silently fail to revert them (known bug, see Known limits).
+- Pinned notes enter Tidy through the `fixed` set in `runTidy` (merged with
+  any drag-fixed set), which isolates them in the temporary layout graph.
+  `separateRoots` does not yet know about pins (known bug below).
+- Privacy mode is CSS blur only (`body.privacy` rules). Anything that renders
+  note text outside those selectors (search panel, presentation bar, SVG
+  `<title>` tooltips) leaks contents; check new UI against it.
 - `draw` records the visible endpoints of each line after clipping and offsetting it.
   `traceCut` tests each piece of the drag against those segments in world coordinates.
   `cutTies` removes all marked lines together and calls Auto tidy once, so the whole
@@ -664,6 +738,29 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
 
 - The local search can leave crossings in crowded or fully connected groups.
   On large graphs it may reach the work limit before considering every pair.
+- QA of PRs #37–#39 (2026-12-16) found these unfixed bugs in the newest
+  features; fix before building on them:
+  - Privacy blur is fixed 7px: zooming to 300–400% makes titles readable, and
+    search, the presentation bar and tie tooltips are not blurred at all.
+  - Undo cannot revert tie-description edits (snapshot shares `tieNotes`).
+  - Tidy can move a pinned root (`separateRoots` ignores pins).
+  - Protected-backup password uses plaintext `prompt()`; downloading one does
+    not clear the weekly backup reminder.
+  - Restore treats description-only differences as "already here".
+  - Presentation keys intercept Space/arrows while typing in the panel, and
+    presentation goes stale across space switches.
+  - Orphan `tieNotes` (cut via middle-drag, deleted notes) resurrect when a
+    tie is re-added and force format v6/link v7; prune in `normalizeSpace`
+    to ties that exist.
+  - `layoutScore`/exports/minimap are quadratic or spread-based and can
+    freeze or throw on very large spaces; `exportMarkdown` recurses.
+  - Pin icon position does not follow bubble resizing; duplicate/paste drops
+    note color.
+- Deliberately deferred (owner's call pending): password-encrypted local
+  spaces (interacts with multi-tab sync, history, trash, folder backups —
+  data-loss risk), IndexedDB as primary storage, background Tidy worker
+  (needs CSP `worker-src`), separate hostname/custom domain (needs purchase
+  and DNS). Benchmarks (`tests/bench.cjs`) exist to justify the perf items.
 
 ## Script policy
 
@@ -672,7 +769,8 @@ the UI and data images for the favicon. Keep the policy ahead of styles and scri
 The homepage has a separate policy that blocks scripts. Both sites share the same
 browser storage origin. Never assume URL paths isolate notes or backup handles.
 
-After editing scripts, run this in Node from the repo root. Replace the two quoted
+After editing scripts, run `npm --prefix tests run csp`
+(`tests/update-csp.cjs`) to refresh the hashes, or do it manually: Replace the two quoted
 tokens after `script-src` in `index.html` with the output. Whitespace matters. Test
 the page in a fresh profile after updating the tokens.
 
@@ -698,7 +796,9 @@ fresh browser storage. The tab handoff test opens two pages in one context.
 Use observable app or storage state for waits. Keep tests independent of the
 published site, real notes, credentials and the backup folder. Update the
 test lockfile with any dependency change. The workflow has read-only access
-and cancels superseded runs for the same PR.
+and cancels superseded runs for the same PR. `npm --prefix tests run bench`
+times load/Tidy/statistics/packing at 100–5,000 notes (local measurements,
+not a guarantee).
 
 **Multiple tabs.** A Web Lock per space controls editing. Short, separate locks
 coordinate updates to the shared store and writes to the backup folder. The local
