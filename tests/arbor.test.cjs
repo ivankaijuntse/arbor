@@ -961,7 +961,7 @@ test('pins, colors and tie descriptions round-trip and Tidy respects pins', asyn
   assert.equal(before.linkPinned, 1);
   assert.equal(before.linkColor, 2);
   assert.deepEqual(before.linkNote, ['supports the root']);
-  assert.equal(before.fileVersion, 6);
+  assert.equal(before.fileVersion, 7);
   assert.deepEqual(before.fileNote, ['supports the root']);
   await page.keyboard.press('t');
   const after = await page.evaluate(title => {
@@ -969,6 +969,37 @@ test('pins, colors and tie descriptions round-trip and Tidy respects pins', asyn
     return [n.x, n.y];
   }, before.childTitle);
   assert.deepEqual(after, before.pinnedAt);
+});
+
+test('branch and opposition descriptions stay distinct and stale ones never serialize', async t => {
+  const page = await example(t);
+  const out = await page.evaluate(async () => {
+    const root = Arbor.space.nodes[Arbor.space.rootId];
+    const child = Arbor.space.nodes[root.children[0]];
+    if (!Arbor.space.oppositions.some(pair => pair.includes(root.id) && pair.includes(child.id)))
+      Arbor.space.oppositions.push([root.id, child.id]);
+    Arbor.space.tieNotes = {
+      ['b:' + root.id + '|' + child.id]: 'branch words',
+      ['o:' + [root.id, child.id].sort().join('|')]: 'opposition words',
+      'b:ghost|gone': 'stale marker',
+    };
+    const link = await Arbor.SpaceCodec.toLink(Arbor.space, 'https://example.test/');
+    const fromLink = await Arbor.SpaceCodec.fromLink(link);
+    const file = await Arbor.SpaceCodec.readFile(new File([await Arbor.SpaceCodec.fileBytes(Arbor.space)], 'x.arbor'));
+    const titles = Object.fromEntries(Object.values(fromLink.nodes).map(n => [n.title, n.id]));
+    const r2 = titles[root.title], c2 = titles[child.title];
+    return {
+      branch: fromLink.tieNotes['b:' + r2 + '|' + c2],
+      opposition: fromLink.tieNotes['o:' + [r2, c2].sort().join('|')],
+      linkText: JSON.stringify(fromLink.tieNotes),
+      fileText: JSON.stringify(file.space.tieNotes),
+      fileVersion: file.version,
+    };
+  });
+  assert.equal(out.branch, 'branch words');
+  assert.equal(out.opposition, 'opposition words');
+  assert.ok(!out.linkText.includes('stale marker') && !out.fileText.includes('stale marker'));
+  assert.equal(out.fileVersion, 7);
 });
 
 test('exports as Markdown, SVG and PNG', async t => {

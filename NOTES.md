@@ -9,6 +9,17 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-16** — Data-integrity fixes from Codex's review of PRs #32–40:
+  tie descriptions are keyed by kind (`b:parent|child`, `o:a|b` sorted) so a
+  branch and opposition on one pair keep separate text; legacy unkinded keys
+  migrate in `normalizeSpace` (kept on both ties when ambiguous) and stale
+  descriptions are pruned on load, cut, delete and before serializing, so
+  removed text never leaves in links/files/backups. Format v7/link v8 carry
+  the kind, emitted only when descriptions exist. Recovery import now shares
+  normal opening (v7 and protected backups unlock). Restore compares root
+  and descriptions, no longer refiles unchanged spaces, and reports damaged
+  entries before mutating. Undo snapshots copy `tieNotes`; history content
+  and Recently Deleted capture/restore descriptions. Tests added.
 - **2026-12-16** — Context pass (no behavior change): the reference sections
   below now cover everything shipped 2026-12-15/16 (folders, binary files,
   pins/colors/tie descriptions, exports, minimap, presentation, privacy,
@@ -538,7 +549,7 @@ The JS is one IIFE in the second `<script>`. Section banners in the code (search
 
 ```
 space = { id, name, created, updated, rootId, oppositions: [[id, id], ...],
-          tieNotes?: { "a|b": text },   // branch key parent|child; opposition key sorted pair
+          tieNotes?: { "b:parent|child": text, "o:a|b": text }   // kinded keys; opposition pair sorted
           nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created,
                            collapsed?: true, pinned?: true, color?: 1..6 } } }
 store = { spaces: {id: space}, order: [id], folders: [{id, name}],
@@ -588,8 +599,9 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
   viewport, animation and middle-drag cutting.
 - Old data with a single `parent` is converted by `normalizeSpace`. **Keep old saved data,
   links and files opening.**
-- Space files: version 6 when pins/colors/tie descriptions are present
-  (`hasExtras`), else version 5 with collapsed branches, else version 4.
+- Space files: version 7 when tie descriptions are present (kinded keys),
+  version 6 with pins/colors, else version 5 with collapsed branches, else
+  version 4. Backups use the highest space version (minimum 3, folders 5).
   Emit the oldest version that fits (`spaceVersion`); never emit v6 for a
   plain space, so older Arbor builds keep opening plain spaces.
   The envelope is `{ format: 'arbor-space', version, space }` with
@@ -614,6 +626,9 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
   - Emit v6 only for collapsed branches. Each row encodes twice the parent count
     plus one if collapsed. Decode the count before applying the tie limit. With
     no collapses, keep the original v5 bytes.
+  - Link v8 (tie descriptions): like v7, but each tie-note row carries a
+    kind (0 branch, 1 opposition) before the text, so IDs remapped on open
+    cannot lose or swap descriptions. v7 rows are legacy unkinded keys.
   - Link v7 (pins/colors/tie descriptions): each row encodes
     `parentCount * 32 + nodeFlags` where flags are collapsed 1, pinned 2,
     color index shifted left 2. After the opposition pairs comes a tie-note
@@ -738,20 +753,16 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
 
 - The local search can leave crossings in crowded or fully connected groups.
   On large graphs it may reach the work limit before considering every pair.
-- QA of PRs #37–#39 (2026-12-16) found these unfixed bugs in the newest
-  features; fix before building on them:
+- QA/Codex review (2026-12-16) found these still-unfixed bugs; the data-
+  integrity items (tie identity, recovery, restore, undo/history/trash
+  descriptions) are fixed. Remaining:
   - Privacy blur is fixed 7px: zooming to 300–400% makes titles readable, and
     search, the presentation bar and tie tooltips are not blurred at all.
-  - Undo cannot revert tie-description edits (snapshot shares `tieNotes`).
   - Tidy can move a pinned root (`separateRoots` ignores pins).
   - Protected-backup password uses plaintext `prompt()`; downloading one does
     not clear the weekly backup reminder.
-  - Restore treats description-only differences as "already here".
   - Presentation keys intercept Space/arrows while typing in the panel, and
     presentation goes stale across space switches.
-  - Orphan `tieNotes` (cut via middle-drag, deleted notes) resurrect when a
-    tie is re-added and force format v6/link v7; prune in `normalizeSpace`
-    to ties that exist.
   - `layoutScore`/exports/minimap are quadratic or spread-based and can
     freeze or throw on very large spaces; `exportMarkdown` recurses.
   - Pin icon position does not follow bubble resizing; duplicate/paste drops
