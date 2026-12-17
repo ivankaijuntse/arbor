@@ -791,7 +791,7 @@ test('backup state sits quietly in the top bar instead of toasts', async t => {
       requestPermission: async () => 'granted',
       getFileHandle: async name => ({ createWritable: async () => ({
         write: async data => { window.__files[name] = data; }, close: async () => {},
-      }) }),
+      }), move: async to => { window.__files[to] = window.__files[name]; delete window.__files[name]; } }),
       removeEntry: async () => {},
     };
     window.showDirectoryPicker = async () => dir;
@@ -1000,6 +1000,22 @@ test('branch and opposition descriptions stay distinct and stale ones never seri
   assert.equal(out.opposition, 'opposition words');
   assert.ok(!out.linkText.includes('stale marker') && !out.fileText.includes('stale marker'));
   assert.equal(out.fileVersion, 7);
+});
+
+test('imported hostile IDs and timestamps normalize safely', async t => {
+  const page = await example(t);
+  const out = await page.evaluate(() => {
+    const obj = { format: 'arbor-space', version: 4, space: { id: '__proto__', name: 'Hostile', rootId: '__proto__',
+      nodes: JSON.parse('{"__proto__":{"id":"__proto__","title":"Root","text":"","parents":["toString"],"children":["a|b"],"x":1e999,"y":0,"created":1.5},'
+        + '"a|b":{"id":"a|b","title":"Kid","text":"","parents":["__proto__"],"children":[],"x":10,"y":10,"created":"2020"}}'),
+      oppositions: [] } };
+    const space = Arbor.SpaceCodec.decode(obj);
+    return { count: Object.keys(space.nodes).length, titles: Object.values(space.nodes).map(n => n.title).sort(),
+             parents: Object.values(space.nodes).map(n => n.parents.length).sort() };
+  });
+  assert.equal(out.count, 2);
+  assert.deepEqual(out.titles, ['Kid', 'Root']);
+  assert.deepEqual(out.parents, [0, 1]);
 });
 
 test('exports as Markdown, SVG and PNG', async t => {

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-K702INVJodgen/LXjWC9h9iQs/yBoj2W2tsmutYL0f0='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-oX0E51CALo3tuU5gELx/njjcwKOeBWwtAAYGNiIZ0ZE='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -307,7 +307,8 @@
   body.privacy .node text { opacity: 0; }
   body.privacy #panel, body.privacy #spaceName, body.privacy #menu,
   body.privacy #searchPanel, body.privacy #presentBar, body.privacy dialog,
-  body.privacy #toast { filter: blur(14px); }
+  body.privacy #toast, body.privacy #previewBar { filter: blur(14px); }
+  body.privacy #minimap { display: none; }
   #menu { position: fixed; z-index: 20; min-width: 200px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 5px; display: none; }
   #menu.open { display: block; }
   #menu button { display: flex; width: 100%; text-align: left; padding: 7px 10px; border: 0; background: none; border-radius: 7px; font-size: 13.5px; cursor: pointer; gap: 10px; justify-content: space-between; }
@@ -1288,6 +1289,7 @@ function writeSpacePayload(w, { version, space }) {
 }
 function readSpacePayload(r) {
   const version = r.uint();
+  if (version > SpaceCodec.VERSION) throw new Error('This space was made with a newer version of Arbor.');
   const space = { id: r.str(), name: r.str(), created: r.uint(), updated: r.uint(),
                   rootId: r.str() || null, nodes: {}, oppositions: [] };
   const flags = r.uint();
@@ -1450,19 +1452,31 @@ const HOSTED_URL = 'https://ivankaijuntse.github.io/arbor/';
 const shareBase = () => /^https?:$/.test(location.protocol) ? location.origin + location.pathname : HOSTED_URL;
 
 const hasCollapsed = s => Object.values(s.nodes).some(n => n.collapsed === true);
+const safeId = id => typeof id === 'string' && id && !id.includes('|')
+  && !['__proto__', 'constructor', 'prototype'].includes(id) ? id : uid();
+const stamp = v => Number.isFinite(v) && v > 0 ? Math.floor(v) : Date.now();
+const coord = v => Number.isFinite(Number(v)) ? Number(v) : 0;
 function normalizeSpace(s) {
   s = s || {};
+  // Imported IDs are foreign: remap ones that would collide with object
+  // internals or tie-key syntax, and coerce stamps/coords so every format
+  // (JSON, binary, link) can serialize what normalization accepted.
+  const remap = new Map();
+  for (const id of Object.keys(s.nodes || {})) remap.set(id, safeId(id));
+  const rid = id => remap.get(id) || id;
   const out = {
-    id: s.id || uid(), name: String(s.name || 'Untitled space'),
-    created: s.created || Date.now(), updated: s.updated || Date.now(),
-    rootId: s.rootId || null, nodes: {}, oppositions: [],
+    id: safeId(s.id), name: String(s.name || 'Untitled space'),
+    created: stamp(s.created), updated: stamp(s.updated),
+    rootId: s.rootId ? rid(s.rootId) : null, nodes: {}, oppositions: [],
   };
-  for (const [id, n] of Object.entries(s.nodes || {})) {
+  for (const [rawId, n] of Object.entries(s.nodes || {})) {
+    const id = rid(rawId);
     const parents = Array.isArray(n.parents) ? n.parents : (n.parent ? [n.parent] : []);   // older spaces: one "parent"
     out.nodes[id] = {
       id, title: String(n.title || ''), text: String(n.text || ''),
-      parents: [...new Set(parents.map(String))], children: Array.isArray(n.children) ? n.children.slice() : [],
-      x: Number(n.x) || 0, y: Number(n.y) || 0, created: n.created || Date.now(),
+      parents: [...new Set(parents.map(x => rid(String(x))))],
+      children: Array.isArray(n.children) ? n.children.map(x => rid(String(x))) : [],
+      x: coord(n.x), y: coord(n.y), created: stamp(n.created),
     };
   }
   const N = out.nodes;
@@ -1470,15 +1484,15 @@ function normalizeSpace(s) {
   const seen = new Set();
   for (const pair of Array.isArray(s.oppositions) ? s.oppositions : []) {
     if (!Array.isArray(pair) || pair.length !== 2) continue;
-    const [a, b] = pair;
-    if (a === b || !pair.every(id => typeof id === 'string' && Object.hasOwn(N, id))) continue;
+    const [a, b] = pair.map(rid);
+    if (a === b || ![a, b].every(id => Object.hasOwn(N, id))) continue;
     const key = JSON.stringify([a, b].sort());
     if (!seen.has(key)) out.oppositions.push([a, b]);
     seen.add(key);
   }
   // Links must point at notes that exist, and children lists must mirror parents lists.
-  for (const n of Object.values(N)) n.parents = n.parents.filter(p => N[p] && p !== n.id);
-  for (const n of Object.values(N)) n.children = [...new Set(n.children)].filter(c => N[c] && N[c].parents.includes(n.id));
+  for (const n of Object.values(N)) n.parents = n.parents.filter(p => Object.hasOwn(N, p) && p !== n.id);
+  for (const n of Object.values(N)) n.children = [...new Set(n.children)].filter(c => Object.hasOwn(N, c) && N[c].parents.includes(n.id));
   for (const n of Object.values(N)) for (const p of n.parents) if (!N[p].children.includes(n.id)) N[p].children.push(n.id);
   // Break any loops defensively: drop each link that closes one.
   const state = {};   // 1 = on the current path, 2 = finished; iterative for deep trees
@@ -1498,17 +1512,22 @@ function normalizeSpace(s) {
       } else if (!state[c]) stack.push([c, 0]);
     }
   }
-  for (const n of Object.values(N)) if (n.children.length && s.nodes[n.id].collapsed === true) n.collapsed = true;
+  const rawOf = id => s.nodes[[...remap].find(([, v]) => v === id)?.[0]] || {};
+  for (const n of Object.values(N)) if (n.children.length && rawOf(n.id).collapsed === true) n.collapsed = true;
   for (const n of Object.values(N)) {
-    if (s.nodes[n.id].pinned === true) n.pinned = true;
-    const color = s.nodes[n.id].color;
+    if (rawOf(n.id).pinned === true) n.pinned = true;
+    const color = rawOf(n.id).color;
     if (Number.isInteger(color) && color >= 1 && color <= NOTE_COLORS.length) n.color = color;
   }
   if (s.tieNotes && typeof s.tieNotes === 'object') {
-    out.tieNotes = s.tieNotes;
+    out.tieNotes = {};
+    for (const [key, text] of Object.entries(s.tieNotes)) {
+      const t = parseTieKey(key);
+      if (t) out.tieNotes[t.opposition === null ? rid(t.a) + '|' + rid(t.b) : tieKey(rid(t.a), rid(t.b), t.opposition)] = text;
+    }
     pruneTieNotes(out);   // migrate legacy keys; drop descriptions of missing ties
   }
-  if (!N[out.rootId]) out.rootId = Object.keys(N)[0] || null;
+  if (!Object.hasOwn(N, out.rootId)) out.rootId = Object.keys(N)[0] || null;
   return out;
 }
 
@@ -1657,7 +1676,18 @@ function syncStore() {
         merge(before[field], store[field], remote[field], id, owned);
       }
     }
-    for (const key of ['currentId', 'theme', 'helpHidden', 'panelPos', 'backup', 'folders']) {
+    // Folders merge per ID so concurrent folder edits in two tabs both survive.
+    {
+      const byId = list => new Map((list || []).map(f => [f.id, f]));
+      const oldF = byId(before.folders), localF = byId(store.folders), remoteF = byId(remote.folders);
+      for (const id of new Set([...oldF.keys(), ...localF.keys()])) {
+        if (!changed(oldF.get(id), localF.get(id))) continue;
+        if (localF.has(id)) remoteF.set(id, localF.get(id)); else remoteF.delete(id);
+        dirty = true;
+      }
+      remote.folders = [...remoteF.values()];
+    }
+    for (const key of ['currentId', 'theme', 'helpHidden', 'panelPos', 'backup']) {
       merge(before, store, remote, key);
     }
     for (const key of new Set([...Object.keys(before.panelSizes), ...Object.keys(store.panelSizes)])) {
@@ -2353,7 +2383,9 @@ function lineCovers({ a, b }, p) {
    can be compared before and after Tidy. */
 function layoutScore(before = null) {
   // Pairwise checks: refuse huge spaces instead of freezing the tab.
-  if (Object.keys(space.nodes).length > 2000) return { score: null, crossings: null, overlaps: null, covered: null, meanLength: 0, movement: 0 };
+  const nodeCount = Object.keys(space.nodes).length;
+  const edgeCount = Object.values(space.nodes).reduce((k, n) => k + n.children.length, 0) + space.oppositions.length;
+  if (nodeCount > 2000 || edgeCount > 4000) return { score: null, crossings: null, overlaps: null, crowded: null, covered: null, meanLength: 0, movement: 0 };
   const points = new Map(Object.keys(space.nodes).map(k => [k, layoutCircle(T(k))]));
   const edges = [];
   for (const [id, a] of points) for (const c of N(id).children) edges.push({ a, b: points.get(c) });
@@ -2390,8 +2422,8 @@ function spaceStats() {
   const nodes = Object.values(space.nodes);
   const depth = new Map();
   const queue = nodes.filter(n => !n.parents.length).map(n => [n.id, 0]);
-  while (queue.length) {
-    const [id, d] = queue.shift();
+  for (let qi = 0; qi < queue.length; qi++) {
+    const [id, d] = queue[qi];
     if ((depth.get(id) ?? -1) >= d) continue;
     depth.set(id, d);
     for (const c of N(id).children) queue.push([c, d + 1]);
@@ -2404,7 +2436,7 @@ function spaceStats() {
     roots: nodes.filter(n => !n.parents.length).length,
     leaves: nodes.filter(n => !n.children.length).length,
     shared: nodes.filter(n => n.parents.length > 1).length,
-    depth: depth.size ? Math.max(...depth.values()) + 1 : 0,
+    depth: depth.size ? [...depth.values()].reduce((a, b) => Math.max(a, b), 0) + 1 : 0,
     words,
     ...layoutScore(),
   };
@@ -2713,11 +2745,19 @@ function runTidy(id = null, fixed = null) {
   } finally {
     tidyNodes = null;
   }
-  // Pins never move, even when constraints conflict. Their single-parent
-  // branches fan around the pin so neighbours keep a sensible anchor.
-  for (const [pid, [x, y]] of pinAt) { N(pid).x = x; N(pid).y = y; }
-  for (const pid of pinnedIds) if (N(pid).children.length) fanOut(pid);
-  for (const [pid, [x, y]] of pinAt) { N(pid).x = x; N(pid).y = y; }
+  // Pins never move, even when constraints conflict. Descendants shift by
+  // the pin's snap-back delta, keeping the layout computed around it rather
+  // than re-fanning (which would rearrange manually placed subtrees).
+  for (const pid of pinnedIds) {
+    const [x, y] = pinAt.get(pid), dx = x - N(pid).x, dy = y - N(pid).y;
+    if (!dx && !dy) continue;
+    const seen = new Set([pid]), queue = [pid];
+    while (queue.length) {
+      const id = queue.pop();
+      N(id).x += dx; N(id).y += dy;
+      for (const c of N(id).children) if (!seen.has(c) && !pinned.has(c)) { seen.add(c); queue.push(c); }
+    }
+  }
 }
 /* ---------- Auto tidy ----------
    A per-space switch. While it is on, every change to the shape of the
@@ -4235,6 +4275,7 @@ function edgeMenu({ p: parentId, c: childId, opposition }, x, y) {
   const key = tieKey(parentId, childId, opposition);
   const note = space.tieNotes?.[key];
   const describe = readOnly() ? [] : [{ text: note ? 'Edit description' : 'Describe this ' + (opposition ? 'opposition' : 'connection'), run: () => {
+    if (privacyOn) { toast('Turn privacy mode off to edit descriptions.'); return; }
     const text = prompt(opposition ? 'Why do these notes oppose each other?' : 'Why does this note stem from that one?', note || '');
     if (text === null) return;
     checkpoint();
@@ -4617,7 +4658,9 @@ function newFolder() {
   openSpacesMenu();
 }
 function fileSpaceIn(id, folderId) {
-  if (!store.spaces[id]) return;
+  if (!store.spaces[id] || readOnly()) return;
+  if (folderId && !store.folders.some(f => f.id === folderId)) folderId = null;
+  if ((store.spaceFolders[id] || null) === folderId) { openSpacesMenu(); return; }
   if (folderId) store.spaceFolders[id] = folderId;
   else delete store.spaceFolders[id];
   pendingEdits();
@@ -4650,7 +4693,9 @@ function folderMenu(folder, x, y) {
   ], x, y);
 }
 /* ---------- Exports ---------- */
-const xmlEscape = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const xmlEscape = s => String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
+  .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '')
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 function exportSvg() {
   const dark = document.documentElement.dataset.theme === 'dark';
   const paper = dark ? '#1d1a16' : '#f7f2e7', bubble = dark ? '#27231f' : '#fffdf8';
@@ -4742,7 +4787,7 @@ function downloadBlob(blob, name) {
 const exportBase = () => ((space.name || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Arbor space');
 async function exportPng() {
   const svg = exportSvg();
-  if (!svg) return;
+  if (!svg) { toast('Add a note first.'); return; }
   const img = new Image();
   await new Promise((resolve, reject) => {
     img.onload = resolve;
@@ -4751,10 +4796,10 @@ async function exportPng() {
   });
   const scale = Math.min(2, 4096 / Math.max(img.width, img.height) || 1);
   const canvas = document.createElement('canvas');
-  canvas.width = Math.ceil(img.width * scale);
-  canvas.height = Math.ceil(img.height * scale);
+  canvas.width = Math.max(1, Math.ceil(img.width * scale));
+  canvas.height = Math.max(1, Math.ceil(img.height * scale));
   canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-  canvas.toBlob(blob => blob && downloadBlob(blob, exportBase() + '.png'), 'image/png');
+  canvas.toBlob(blob => blob ? downloadBlob(blob, exportBase() + '.png') : toast('Could not create the PNG.'), 'image/png');
 }
 
 /* ---------- Minimap, presentation, privacy ---------- */
@@ -4768,7 +4813,7 @@ function drawMinimap() {
   const ctx = canvas.getContext('2d');
   const W = canvas.width, H = canvas.height;
   ctx.clearRect(0, 0, W, H);
-  if (!nodes.length) return;
+  if (!nodes.length) { canvas._map = null; return; }
   const pad = 30;
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const n of nodes) { x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); }
@@ -4813,21 +4858,25 @@ function minimapGo(e) {
 let presenting = null;
 function presentOrder() {
   const order = [], seen = new Set();
+  const hidden = typeof foldHidden !== 'undefined' ? foldHidden : new Set();
   const queue = Object.values(space.nodes).filter(n => !n.parents.length)
     .sort((a, b) => (b.id === space.rootId) - (a.id === space.rootId)).map(n => n.id);
   while (queue.length) {
     const id = queue.shift();
-    if (seen.has(id) || !N(id)) continue;
+    if (seen.has(id) || !N(id) || hidden.has(id)) continue;
     seen.add(id);
     order.push(id);
     queue.push(...N(id).children);
   }
-  for (const n of Object.values(space.nodes)) if (!seen.has(n.id)) order.push(n.id);
+  for (const n of Object.values(space.nodes)) if (!seen.has(n.id) && !hidden.has(n.id)) order.push(n.id);
   return order;
 }
 function showPresent() {
   const bar = $('#presentBar');
   if (!presenting) { bar.hidden = true; return; }
+  presenting.order = presenting.order.filter(id => N(id));
+  if (!presenting.order.length) { stopPresent(); return; }
+  presenting.at = Math.min(presenting.at, presenting.order.length - 1);
   const n = N(presenting.order[presenting.at]);
   if (!n) { presenting = null; bar.hidden = true; return; }
   bar.hidden = false;
@@ -4842,13 +4891,17 @@ function showPresent() {
 function startPresent() {
   const order = presentOrder();
   if (!order.length) { toast('Add a note first.'); return; }
-  presenting = { order, at: Math.max(0, order.indexOf(selectedId)), fullscreen: false };
+  presenting = { order, at: Math.max(0, order.indexOf(selectedId)), fullscreen: false, camera: { ...view } };
   document.documentElement.requestFullscreen?.().then(() => { if (presenting) presenting.fullscreen = true; }).catch(() => {});
   showPresent();
 }
 function stopPresent() {
+  const camera = presenting?.camera;
   presenting = null;
   $('#presentBar').hidden = true;
+  $('#presentTitle').textContent = '';
+  $('#presentText').textContent = '';
+  if (camera) { view.x = camera.x; view.y = camera.y; view.k = camera.k; draw(); }
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
 function stepPresent(delta) {
@@ -4860,6 +4913,7 @@ var privacyOn = false;
 function setPrivacy(on) {
   privacyOn = on;
   document.body.classList.toggle('privacy', on);
+  document.title = on ? 'Arbor' : (space.name || 'Untitled') + ' — Arbor';
   syncDom();   // edge tooltips must drop descriptions while concealed
   toast(on ? 'Privacy mode on. Note contents are concealed.' : 'Privacy mode off.');
 }
@@ -4901,7 +4955,7 @@ function openSpacesMenu() {
              current: id === space.id && !preview, indent, run: () => switchSpace(id),
              ...(canFile ? { dragSpace: id, onDrop: dragId => fileSpaceIn(dragId, store.spaceFolders[id] || null) } : {}) };
   };
-  const unfiled = store.order.filter(id => !store.spaceFolders[id]);
+  const unfiled = store.order.filter(id => !store.folders.some(f => f.id === store.spaceFolders[id]));
   const currentFolder = preview ? null : store.spaceFolders[space.id];
   showMenu([
     { label: 'Spaces', ...(canFile ? { onDrop: id => fileSpaceIn(id, null) } : {}) },
@@ -4937,7 +4991,7 @@ function openSpacesMenu() {
     { text: 'Present', run: startPresent },
     { text: privacyOn ? 'Privacy mode off' : 'Privacy mode', run: () => setPrivacy(!privacyOn) },
     { text: 'Export as Markdown', run: () => downloadBlob(new Blob([exportMarkdown()], { type: 'text/markdown' }), exportBase() + '.md') },
-    { text: 'Export as SVG', run: () => { const svg = exportSvg(); if (svg) downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), exportBase() + '.svg'); } },
+    { text: 'Export as SVG', run: () => { const svg = exportSvg(); if (svg) downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), exportBase() + '.svg'); else toast('Add a note first.'); } },
     { text: 'Export as PNG', run: () => exportPng().catch(() => toast('Could not export this space as PNG.')) },
     '-',
     ...backupMenuItems(),
@@ -5429,7 +5483,7 @@ $('#autoTidyBtn').onclick = () => {
    store.backup = { folder, files: { spaceId: fileName }, last, since } */
 const BACKUP_FORMAT = 'arbor-backup';
 const canPickFolder = typeof showDirectoryPicker === 'function' && isSecureContext;
-var backupDir = null, backupState = 'off', backupTimer = null, backupBusy = false, backupFailed = false;   // var: save() may run before this point
+var backupDir = null, backupState = 'off', backupTimer = null, backupBusy = false, backupFailed = false, backupPending = false;   // var: save() may run before this point
 var backupReminder = false;   // weekly download reminder, shown in the top bar
 const backupWritten = new Map();   // spaceId -> file contents written this visit
 
@@ -5701,8 +5755,8 @@ function openStats() {
     ['Starting notes', st.roots], ['End notes', st.leaves],
     ['Notes with several parents', st.shared], ['Deepest chain', st.depth],
     ['Words', st.words], ['Crossing lines', st.crossings ?? '—'],
-    ['Overlapping notes', st.overlaps ?? '—'],
-    ['Crowded notes (under clearance)', st.crowded ?? '—'], ['Notes under a line', st.covered ?? '—'],
+    ['Overlapping pairs', st.overlaps ?? '—'],
+    ['Crowded pairs (under clearance)', st.crowded ?? '—'], ['Notes under a line', st.covered ?? '—'],
   ];
   $('#statsList').replaceChildren(...rows.map(([label, value]) => {
     const row = document.createElement('div');
@@ -5876,6 +5930,10 @@ $('#recoveryFile').onchange = async e => {
     if (obj?.format === BACKUP_FORMAT && !(obj.version > 7)) list = obj.spaces;
     else if (obj?.format === SpaceCodec.FORMAT && !(obj.version > SpaceCodec.VERSION)) list = [obj.space];
     if (!Array.isArray(list) || !list.length) throw new Error('Choose a supported Arbor backup or space file.');
+    if (list.length > CONFIG.importSpaces
+        || list.reduce((k, raw) => k + (record(raw?.nodes) ? Object.keys(raw.nodes).length : 0), 0) > CONFIG.importNotes) {
+      throw new Error('This backup is too large to restore here.');
+    }
     const next = { ...emptyStore(), spaces: {}, order: [] };
     for (const raw of list) {
       if (!record(raw?.nodes) || !Object.values(raw.nodes).every(record)) throw new Error('A space is incomplete.');
@@ -5890,7 +5948,8 @@ $('#recoveryFile').onchange = async e => {
       next.order.push(s.id);
     }
     if (Array.isArray(obj.folders)) {
-      next.folders = obj.folders.filter(f => record(f) && typeof f.id === 'string')
+      const seenFolders = new Set();
+      next.folders = obj.folders.filter(f => record(f) && typeof f.id === 'string' && !seenFolders.has(f.id) && seenFolders.add(f.id))
         .map(f => ({ id: f.id, name: String(f.name || 'Folder') }));
       const ids = new Set(next.folders.map(f => f.id));
       for (const id of next.order) if (ids.has(obj.spaceFolders?.[id])) next.spaceFolders[id] = obj.spaceFolders[id];
@@ -5902,10 +5961,15 @@ $('#recoveryFile').onchange = async e => {
 
 function backupFileName(s) {
   const base = (s.name || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'Untitled space';
-  return `${base} (${String(s.id).replace(/[^\w-]/g, '').slice(0, 8)})${SpaceCodec.FILE_EXT}`;
+  // Hash the whole ID: an 8-char prefix collides for imported sequential IDs.
+  let h = 0x811c9dc5;
+  for (const ch of String(s.id)) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+  return `${base} (${h.toString(16).padStart(8, '0')})${SpaceCodec.FILE_EXT}`;
 }
 function scheduleBackup() {
   if (recovery || backupState !== 'on') return;
+  backupPending = true;
+  updateBackupStatus();
   clearTimeout(backupTimer);
   backupTimer = setTimeout(runBackup, 3000);
 }
@@ -5919,7 +5983,9 @@ function updateBackupStatus() {
     el.classList.toggle('warn', warn);
     el.hidden = preview || !!recovery;
   };
-  if (backupState === 'on' && backupFailed) {
+  if (backupState === 'on' && backupPending && !backupFailed) {
+    show('☁', 'Backing up', `Saving changes to “${store.backup.folder}”…`);
+  } else if (backupState === 'on' && backupFailed) {
     show('!', 'Backup failed', `The last backup to “${store.backup.folder}” failed. Click to choose the folder again or check it.`, true);
   } else if (backupState === 'on') {
     show('✓', 'Backed up', `Backing up to “${store.backup.folder}”: each space is saved there a few seconds after you change it. Click to change folder.`);
@@ -5963,22 +6029,33 @@ async function writeBackup() {
       if (recovery) return;
       const s = store.spaces[id], json = JSON.stringify(SpaceCodec.encode(s), null, 1), name = backupFileName(s);
       if (backupWritten.get(id) === json && files[id] === name) continue;
-      const out = await (await backupDir.getFileHandle(name, { create: true })).createWritable();
-      await out.write(await SpaceCodec.fileBytes(s));
+      // Write beside the target and move over it, so a failed write cannot
+      // truncate the previous good backup. Fall back where move is absent.
+      const bytes = await SpaceCodec.fileBytes(s);
+      const tmp = await backupDir.getFileHandle(name + '.tmp', { create: true });
+      const out = await tmp.createWritable();
+      await out.write(bytes);
       await out.close();
+      if (tmp.move) await tmp.move(name);
+      else {
+        const direct = await (await backupDir.getFileHandle(name, { create: true })).createWritable();
+        await direct.write(bytes);
+        await direct.close();
+        await backupDir.removeEntry(name + '.tmp').catch(() => {});
+      }
       if (files[id] && files[id] !== name) await backupDir.removeEntry(files[id]).catch(() => {});   // the space was renamed
       files[id] = name;
       backupWritten.set(id, json);
       wrote = true;
     }
     for (const id of Object.keys(files)) if (!store.spaces[id]) delete files[id];   // deleted spaces keep their last file
-    backupFailed = false;   // every intended file completed
+    backupFailed = false; backupPending = false;   // every intended file completed
     if (wrote) store.backup.last = Date.now();
     await saveNow(); updateBackupStatus();
   } catch (e) {
     if (e.name === 'NotAllowedError' || e.name === 'SecurityError') pauseBackup();
     else if (e.name === 'NotFoundError') { backupState = 'error'; backupFailed = true; updateBackupStatus(); toast(`The backup folder “${store.backup.folder}” is gone. Choose another in the spaces menu.`); }
-    else { backupFailed = true; updateBackupStatus(); toast('Backup failed: ' + e.message); }
+    else { backupFailed = true; backupPending = false; updateBackupStatus(); toast('Backup failed: ' + e.message); }
   } finally {
     backupBusy = false;
   }
@@ -5989,6 +6066,7 @@ async function chooseBackupFolder() {
   catch (e) { if (e.name !== 'AbortError') toast('Could not use that folder: ' + e.message); return; }
   backupDir = dir;
   backupState = 'on';
+  backupFailed = false; backupPending = true;
   backupWritten.clear();
   store.backup = { ...store.backup, folder: dir.name, files: {} };
   saveNow();
@@ -6010,6 +6088,7 @@ function stopBackup() {
   const folder = store.backup.folder;
   backupDir = null;
   backupState = 'off';
+  backupFailed = false; backupPending = false;
   clearTimeout(backupTimer);
   store.backup = { ...store.backup, folder: null, files: {}, since: Date.now() };
   saveNow();
@@ -6130,9 +6209,11 @@ function restoreBackup(obj) {
   let added = 0, same = 0;
   for (const s of prepared) {
     const mine = store.spaces[s.id];
+    const canon = o => JSON.stringify(o, Object.keys(o).sort());
+    const canonNodes = nodes => Object.keys(nodes).sort().map(id => canon(nodes[id])).join('\n');
     if (mine && mine.name === s.name && mine.rootId === s.rootId
-        && JSON.stringify(mine.nodes) === JSON.stringify(s.nodes)
-        && JSON.stringify(mine.oppositions) === JSON.stringify(s.oppositions)
+        && canonNodes(mine.nodes) === canonNodes(s.nodes)
+        && JSON.stringify(mine.oppositions.map(p => [...p].sort()).sort()) === JSON.stringify(s.oppositions.map(p => [...p].sort()).sort())
         && JSON.stringify(cleanTieNotes(mine)) === JSON.stringify(cleanTieNotes(s))
         && (!s.settings || JSON.stringify(shareSettings(mine)) === JSON.stringify(s.settings))) { same++; continue; }
     const rawId = s.id;

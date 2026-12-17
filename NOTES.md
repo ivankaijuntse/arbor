@@ -9,6 +9,19 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-16** — Self-audit fixes: imported IDs that collide with object
+  internals or tie-key syntax are remapped in `normalizeSpace`, stamps/coords
+  coerced so accepted data always serializes; folders merge per-ID across
+  tabs; recovery enforces import caps, payload versions checked, folder IDs
+  deduped; restore equality is key-order canonical; folder backups write to
+  a temp file and move over the target, filenames hash the whole space ID;
+  privacy mode also covers document title, preview bar and minimap and
+  blocks prompt-based description editing; pinned descendants shift by the
+  pin's snap-back delta instead of re-fanning; folder filing guards stale/
+  read-only menus and orphaned assignments stay visible; backup status
+  shows a pending state; presentation restores the camera, skips hidden
+  notes and refreshes its order; statistics cap by edges too and label
+  pairs; SVG/PNG export hardening; minimap clears stale geometry.
 - **2026-12-16** — UX fixes from Codex's review: failed folder backups leave
   a persistent top-bar warning (`backupFailed`, cleared only when every file
   completes); privacy mode hides bubble text outright and blurs search,
