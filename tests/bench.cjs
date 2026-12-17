@@ -1,16 +1,21 @@
 // Performance benchmarks: node tests/bench.cjs [sizes...]
-// Serves index.html locally, seeds spaces of the given sizes, and times
+// Serves the app locally, seeds spaces of the given sizes, and times
 // load/render, Tidy, search indexing (spaceStats) and link packing.
 const { chromium } = require('playwright-core');
-const { readFileSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const { createServer } = require('node:http');
-const { join } = require('node:path');
+const { extname, join, normalize } = require('node:path');
 
-const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
+const rootDir = join(__dirname, '..');
+const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8' };
 const sizes = process.argv.slice(2).map(Number).filter(Boolean);
 const server = createServer((req, res) => {
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.end(html);
+  const path = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
+  if (path === '/favicon.ico') { res.statusCode = 204; res.end(); return; }
+  const file = normalize(join(rootDir, path === '/' ? 'index.html' : path));
+  if (!file.startsWith(rootDir) || !existsSync(file)) { res.statusCode = 404; res.end('Not found'); return; }
+  res.setHeader('Content-Type', types[extname(file)] || 'application/octet-stream');
+  res.end(readFileSync(file));
 });
 
 (async () => {

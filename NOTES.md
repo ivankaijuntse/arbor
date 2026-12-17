@@ -9,6 +9,16 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-16** — Split the single `index.html` into `index.html` (markup),
+  `style.css`, and `js/*.js` (theme, codec, store, layout, render, panel,
+  canvas, search, spaces, backup, boot) at the existing section banners, in
+  the same order, still no build step or dependencies. The JS keeps one
+  shared top-level scope; CSP moved from inline-script hashes to
+  `script-src 'self'` and `tests/update-csp.cjs` was removed. Test/bench
+  servers now serve the app files. Trade-off: Arbor is no longer a single
+  downloadable file; keep the folder together and serve it. Context files
+  (AGENTS.md scope/verification, README local run, this Code map and Script
+  policy) updated in the same PR.
 - **2026-12-16** — Self-audit fixes: imported IDs that collide with object
   internals or tie-key syntax are remapped in `normalizeSpace`, stamps/coords
   coerced so accepted data always serializes; folders merge per-ID across
@@ -290,7 +300,7 @@ purpose (the owner asked for no arrows or curves).
 
 - Live site: https://ivankaijuntse.github.io/arbor/ (GitHub Pages, served from `main`, root folder)
 - Repo: https://github.com/ivankaijuntse/arbor
-- No build step, no dependencies, no server. The HTML, CSS, SVG and vanilla JS all live in **`index.html`**.
+- No build step, no dependencies, no server. Markup is in **`index.html`**, styles in **`style.css`**, and vanilla JS in **`js/*.js`** (classic scripts loaded in order, one shared top-level scope).
 
 ## Features (what the user sees)
 
@@ -534,9 +544,22 @@ purpose (the owner asked for no arrows or curves).
   - An in-app autocorrect was built, then removed at the owner's request; see Decisions.
   - On desktop Chrome/Edge this means misspellings are only underlined.
 
-## Code map (`index.html`)
+## Code map
 
-The JS is one IIFE in the second `<script>`. Section banners in the code (search for them):
+`index.html` holds the markup and loads `style.css` plus the JS files below
+in order. The JS used to be one IIFE in a single `index.html`; it is now
+split by its existing section banners into classic scripts that share one
+top-level scope, so top-level names must stay unique across files and
+top-level code may only call functions from its own or an earlier file
+(callbacks may reference later files). `js/theme.js` loads in `<head>` to set
+`data-theme` before first paint; the rest load at the end of `<body>`:
+`codec.js` (data model/codec/normalize), `store.js` (persistence/state/
+graph/metrics), `layout.js` (Tidy/Auto tidy), `render.js` (collapse/render/
+mutations/undo), `panel.js` (selection/panel/focus/view), `canvas.js`
+(gestures/menus/tabs/rename), `search.js` (search/folders/exports/minimap/
+presentation/privacy), `spaces.js` (spaces menu/sharing/opening/keyboard),
+`backup.js` (backup/trash/history/recovery/restore), `boot.js`
+(theme/toast/boot). Section banners in the code (search for them):
 
 | Section | What's there |
 |---|---|
@@ -802,23 +825,14 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
 
 ## Script policy
 
-The early CSP meta tag allows the two inline scripts by SHA-256, inline styles for
-the UI and data images for the favicon. Keep the policy ahead of styles and scripts.
-The homepage has a separate policy that blocks scripts. Both sites share the same
-browser storage origin. Never assume URL paths isolate notes or backup handles.
-
-After editing scripts, run `npm --prefix tests run csp`
-(`tests/update-csp.cjs`) to refresh the hashes, or do it manually: Replace the two quoted
-tokens after `script-src` in `index.html` with the output. Whitespace matters. Test
-the page in a fresh profile after updating the tokens.
-
-```js
-const fs=require('node:fs'), crypto=require('node:crypto');
-const html=fs.readFileSync('index.html','utf8').replace(/\r\n?/g,'\n');
-const hashes=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([,s])=>"'sha256-"+crypto.createHash('sha256').update(s).digest('base64')+"'");
-if(hashes.length!==2) throw Error('Check scripts');
-console.log(hashes.join(' '))
-```
+The early CSP meta tag allows only same-origin scripts (`script-src 'self'`),
+same-origin styles plus inline style attributes
+(`style-src 'self' 'unsafe-inline'`), and data images for the favicon. There
+are no inline scripts or style blocks. Keep the policy ahead of the theme
+script and stylesheet. Note `'self'` covers the whole
+`ivankaijuntse.github.io` origin, which the homepage shares; the homepage has
+a separate policy that blocks scripts. Both sites share the same browser
+storage origin. Never assume URL paths isolate notes or backup handles.
 
 The link codec bounds compressed and expanded data to 8 MiB and checks up to
 5,000 notes and 20,000 combined ties. Keep the sender and both legacy and current

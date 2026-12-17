@@ -314,8 +314,9 @@ by anyone with access to them, including through a synced folder.
 
 ## Running it locally
 
-Arbor is a single file, `index.html`, with no dependencies or build step. You can open it
-directly, but sharing links work best when it's served:
+Arbor is plain HTML, CSS and JavaScript files (`index.html`, `style.css`,
+`js/*.js`) with no dependencies or build step. Keep the files together and
+serve the folder — sharing links work best that way:
 
 ```sh
 python -m http.server 8765
@@ -348,7 +349,9 @@ Deleted. Running Arbor itself still needs only a browser.
 
 | File | What it is |
 |---|---|
-| `index.html` | The whole app: HTML, CSS and JavaScript |
+| `index.html` | Markup and script/style loading |
+| `style.css` | All styles |
+| `js/*.js` | The app, split by section and loaded in order (see NOTES.md) |
 | [tests/](tests/) | Chrome regression tests and their dependencies |
 | [regression.yml](.github/workflows/regression.yml) | Pull request checks |
 | `NOTES.md` | Detailed notes for developers: code layout, data formats, past decisions |

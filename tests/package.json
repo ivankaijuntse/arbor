@@ -3,8 +3,7 @@
   "private": true,
   "scripts": {
     "test": "node --test arbor.test.cjs",
-    "bench": "node bench.cjs",
-    "csp": "node update-csp.cjs"
+    "bench": "node bench.cjs"
   },
   "devDependencies": {
     "playwright-core": "1.62.1"

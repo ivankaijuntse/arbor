@@ -7,8 +7,13 @@ controls and workflows from the user's perspective.
 ## Scope
 
 [Arbor](https://ivankaijuntse.github.io/arbor/) is a local-first philosophy notes app.
-The entire application lives in `index.html` at the root of this repository. Keep it
-dependency-free, with inline CSS, SVG and vanilla JavaScript. There is no build step.
+The application is plain files at the root of this repository: `index.html`
+(markup), `style.css`, and `js/*.js` loaded in order by classic script tags.
+Keep it dependency-free vanilla JavaScript with no build step. The JS files
+share one top-level scope (the old single IIFE, split by section): names must
+stay unique across files, load order in `index.html` matters, and top-level
+code may only call functions defined in its own or an earlier file. See the
+Code map in NOTES.md for which file holds what.
 The [homepage](https://github.com/ivankaijuntse/ivankaijuntse.github.io) is a separate
 repository. Its project card has a copy of Arbor's tree. Its own favicon is independent.
 
@@ -40,15 +45,15 @@ Use disposable data for new tests in `tests/arbor.test.cjs`. Keep test dependenc
 under `tests/` and out of the app. The GitHub Actions check is advisory. Inspect
 the results for the latest PR commit and investigate failures before merging.
 
-**After changing either inline script**, refresh its SHA-256 fingerprint in the
-Content Security Policy near the top of `index.html` with
-`npm --prefix tests run csp`. Follow **Script policy** in [NOTES.md](NOTES.md). Check the browser console on load. A stale hash prevents that
-script from running even if the syntax is valid. Preserve the restrictive policy.
+There are no inline scripts or style blocks; the Content Security Policy near
+the top of `index.html` allows only same-origin scripts and styles. Follow
+**Script policy** in [NOTES.md](NOTES.md), preserve the restrictive policy,
+and check the browser console on load.
 
-From the repository root, parse both inline scripts with Node without running them.
+From the repository root, parse every app script with Node without running it.
 
 ```sh
-node -e "const fs=require('node:fs'), vm=require('node:vm'); const blocks=[...fs.readFileSync('index.html','utf8').matchAll(/<script>([\s\S]*?)<\/script>/g)]; if(blocks.length!==2) throw Error('Check script count'); for(const [,code] of blocks) new vm.Script(code); console.log('Both scripts parsed')"
+for f in js/*.js; do node --check "$f" || exit 1; done; echo 'All scripts parsed'
 ```
 
 Serve the folder as described in the README. Use an isolated browser profile with
