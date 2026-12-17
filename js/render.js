@@ -238,7 +238,6 @@ function drawEdge(e, a, b, box) {
 
 let drawnView = {};
 function draw() {
-  drawMinimapSoon();
   const { x, y, k } = view;
   if (drawnView.k !== k) {
     let g = 24 * k;

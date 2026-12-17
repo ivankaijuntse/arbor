@@ -1,4 +1,4 @@
-// Search, folders, exports, minimap, presentation.
+// Search, folders, exports, presentation.
 // Loaded in order by index.html; top-level names are shared across
 // js/*.js (one scope, split by section). See NOTES.md Code map.
 'use strict';
@@ -309,59 +309,7 @@ async function exportPng() {
   canvas.toBlob(blob => blob ? downloadBlob(blob, exportBase() + '.png') : toast('Could not create the PNG.'), 'image/png');
 }
 
-/* ---------- Minimap and presentation ---------- */
-let minimapOn = false;
-try { minimapOn = localStorage.getItem('arbor.minimap') === '1'; } catch (_) {}
-function drawMinimap() {
-  const canvas = $('#minimap');
-  canvas.hidden = !minimapOn;
-  if (!minimapOn || !space) return;
-  const nodes = Object.values(space.nodes);
-  const ctx = canvas.getContext('2d');
-  const W = canvas.width, H = canvas.height;
-  ctx.clearRect(0, 0, W, H);
-  if (!nodes.length) { canvas._map = null; return; }
-  const pad = 30;
-  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-  for (const n of nodes) { x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); }
-  x0 -= pad; x1 += pad; y0 -= pad; y1 += pad;
-  const k = Math.min(W / (x1 - x0), H / (y1 - y0));
-  const px = x => (x - x0) * k + (W - (x1 - x0) * k) / 2;
-  const py = y => (y - y0) * k + (H - (y1 - y0) * k) / 2;
-  canvas._map = { x0, y0, k, ox: (W - (x1 - x0) * k) / 2, oy: (H - (y1 - y0) * k) / 2 };
-  const dark = document.documentElement.dataset.theme === 'dark';
-  ctx.strokeStyle = dark ? '#8a7d68' : '#a08e6f';
-  ctx.lineWidth = 1;
-  for (const n of nodes) for (const p of n.parents) {
-    ctx.beginPath(); ctx.moveTo(px(N(p).x), py(N(p).y)); ctx.lineTo(px(n.x), py(n.y)); ctx.stroke();
-  }
-  ctx.strokeStyle = dark ? '#e08a7a' : '#b3402e';
-  ctx.setLineDash([3, 3]);
-  for (const [a, b] of space.oppositions) {
-    ctx.beginPath(); ctx.moveTo(px(N(a).x), py(N(a).y)); ctx.lineTo(px(N(b).x), py(N(b).y)); ctx.stroke();
-  }
-  ctx.setLineDash([]);
-  for (const n of nodes) {
-    const c = NOTE_COLORS[(n.color || 0) - 1];
-    ctx.fillStyle = c ? c[dark ? 'dark' : 'light'] : (dark ? '#ece4d4' : '#2b2419');
-    ctx.beginPath();
-    ctx.arc(px(n.x), py(n.y), Math.max(2, radius(n.id) * k), 0, TAU);
-    ctx.fill();
-  }
-  const tl = toWorld(0, 0), br = toWorld(visibleWidth(), innerHeight);
-  ctx.strokeStyle = dark ? '#ece4d4' : '#2b2419';
-  ctx.strokeRect(px(tl.x), py(tl.y), (br.x - tl.x) * k, (br.y - tl.y) * k);
-}
-function minimapGo(e) {
-  const canvas = $('#minimap'), m = canvas._map;
-  if (!m) return;
-  const r = canvas.getBoundingClientRect();
-  const wx = (e.clientX - r.left - m.ox) / m.k + m.x0;
-  const wy = (e.clientY - r.top - m.oy) / m.k + m.y0;
-  view.x = visibleWidth() / 2 - wx * view.k;
-  view.y = innerHeight / 2 - wy * view.k;
-  draw(); save();
-}
+/* ---------- Presentation ---------- */
 let presenting = null;
 function presentOrder() {
   const order = [], seen = new Set();
@@ -416,19 +364,6 @@ function stepPresent(delta) {
   presenting.at = Math.min(presenting.order.length - 1, Math.max(0, presenting.at + delta));
   showPresent();
 }
-let minimapQueued = false;
-function drawMinimapSoon() {
-  if (!minimapOn || minimapQueued) return;
-  minimapQueued = true;
-  requestAnimationFrame(() => { minimapQueued = false; drawMinimap(); });
-}
-$('#minimap').addEventListener('pointerdown', e => {
-  minimapGo(e);
-  const move = ev => minimapGo(ev);
-  const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); };
-  addEventListener('pointermove', move);
-  addEventListener('pointerup', up);
-});
 $('#presentPrev').onclick = () => stepPresent(-1);
 $('#presentNext').onclick = () => stepPresent(1);
 $('#presentClose').onclick = stopPresent;

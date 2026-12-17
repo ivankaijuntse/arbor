@@ -40,15 +40,13 @@ function openSpacesMenu() {
     ...(preview ? [] : [{ text: 'Version history', run: openHistory }]),
     ...(preview ? [] : [{ text: 'Recently Deleted', run: openTrash }]),
     { text: 'Space statistics', run: openStats },
-    { text: minimapOn ? 'Hide minimap' : 'Show minimap', run: () => {
-      minimapOn = !minimapOn;
-      try { localStorage.setItem('arbor.minimap', minimapOn ? '1' : '0'); } catch (_) {}
-      drawMinimap();
-    } },
     { text: 'Present', run: startPresent },
-    { text: 'Export as Markdown', run: () => downloadBlob(new Blob([exportMarkdown()], { type: 'text/markdown' }), exportBase() + '.md') },
-    { text: 'Export as SVG', run: () => { const svg = exportSvg(); if (svg) downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), exportBase() + '.svg'); else toast('Add a note first.'); } },
-    { text: 'Export as PNG', run: () => exportPng().catch(() => toast('Could not export this space as PNG.')) },
+    { text: 'Export as', hint: '›', run: () => showMenu([
+      { label: 'Export as' },
+      { text: 'Markdown', hint: '.md', run: () => downloadBlob(new Blob([exportMarkdown()], { type: 'text/markdown' }), exportBase() + '.md') },
+      { text: 'SVG', hint: '.svg', run: () => { const svg = exportSvg(); if (svg) downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), exportBase() + '.svg'); else toast('Add a note first.'); } },
+      { text: 'PNG', hint: '.png', run: () => exportPng().catch(() => toast('Could not export this space as PNG.')) },
+    ], r.left, r.bottom + 6) },
     '-',
     ...backupMenuItems(),
     ...(readOnly() ? [] : [{ text: 'Delete this space', danger: true, run: deleteSpace }]),
