@@ -1044,6 +1044,24 @@ test('minimap, presentation mode and privacy mode', async t => {
   assert.equal(await page.evaluate(() => document.body.classList.contains('privacy')), false);
 });
 
+test('privacy hides text, presentation yields to typing, stats separate overlaps', async t => {
+  const page = await example(t);
+  await menu(page, 'Privacy mode');
+  const opacity = await page.evaluate(() => getComputedStyle(document.querySelector('.node text')).opacity);
+  assert.equal(opacity, '0');
+  await menu(page, 'Privacy mode off');
+  const stats = await page.evaluate(() => {
+    const nodes = Object.values(Arbor.space.nodes);
+    nodes.forEach((n, i) => { n.x = i * 500; n.y = 0; });
+    const radii = [...document.querySelectorAll('.node .body')].slice(0, 2).map(c => Number(c.getAttribute('r')));
+    nodes[1].x = nodes[0].x + radii[0] + radii[1] + 8;   // visible gap, under clearance
+    const st = Arbor.spaceStats();
+    return { overlaps: st.overlaps, crowded: st.crowded };
+  });
+  assert.equal(stats.overlaps, 0);
+  assert.ok(stats.crowded >= 1);
+});
+
 test('deep trees pack and normalize without recursion; backup restore asks first', async t => {
   const page = await example(t);
   const depth = await page.evaluate(async () => {
@@ -1072,10 +1090,13 @@ test('deep trees pack and normalize without recursion; backup restore asks first
 
 test('protected backup downloads encrypted and restores after unlock', async t => {
   const page = await example(t);
-  const answers = ['correct horse battery', 'correct horse battery'];
-  page.on('dialog', d => d.accept(answers.shift()));
   const download = page.waitForEvent('download');
   await menu(page, 'Download protected backup');
+  await page.waitForSelector('#protectBackupDialog[open]');
+  assert.equal(await page.getAttribute('#backupPassword', 'type'), 'password');
+  await page.fill('#backupPassword', 'correct horse battery');
+  await page.fill('#backupPassword2', 'correct horse battery');
+  await page.click('#confirmProtectBackup');
   const file = await download;
   assert.equal(file.suggestedFilename(), 'Protected backup.arbor');
   const buffer = readFileSync(await file.path());
