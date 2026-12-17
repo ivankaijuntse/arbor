@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-muTVx/i+RoPRdWSxaBiDl7PGwaXlqUkPjJ+b5FjMwmg='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-vWiMjsg1t0Op7ueQV3Vz5h+0IxeJyFa+HvX+RG1gFBA='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -847,15 +847,45 @@ const NOTE_COLORS = [
 const nodeFlags = n => (n.collapsed ? 1 : 0) | (n.pinned ? 2 : 0) | ((n.color || 0) << 2);
 const hasExtras = s => Object.values(s.nodes).some(n => n.pinned || n.color)
   || !!(s.tieNotes && Object.keys(s.tieNotes).length);
-const spaceVersion = s => hasExtras(s) ? 6 : hasCollapsed(s) ? 5 : 4;
-const tieKey = (a, b, opposition) => opposition ? [a, b].sort().join('|') : a + '|' + b;
+const spaceVersion = s => s.tieNotes && Object.keys(cleanTieNotes(s)).length ? 7
+  : hasExtras(s) ? 6 : hasCollapsed(s) ? 5 : 4;
+// A description belongs to one relationship: branch parent->child and the
+// opposition between the same pair are different ties, so keys carry the kind.
+const tieKey = (a, b, opposition) => opposition ? 'o:' + [a, b].sort().join('|') : 'b:' + a + '|' + b;
+const parseTieKey = key => {
+  const m = /^([bo]):([^|]+)\|([^|]+)$/.exec(key);
+  if (m) return { opposition: m[1] === 'o', a: m[2], b: m[3] };
+  const [a, b] = String(key).split('|');   // pre-kind keys (format v6 / link v7)
+  return a && b ? { opposition: null, a, b } : null;
+};
+/** Descriptions for ties that still exist, migrated to kinded keys. A legacy
+    unkinded key whose pair has both a branch and an opposition described the
+    same text on both, so it is kept on both; the two originals cannot be
+    recovered separately. Stale entries are dropped, never serialized. */
+function cleanTieNotes(space) {
+  const notes = {}, nodes = space.nodes || {};
+  const opposed = new Set((space.oppositions || []).map(pair => tieKey(pair[0], pair[1], true)));
+  for (const [key, text] of Object.entries(space.tieNotes || {})) {
+    const t = parseTieKey(key);
+    if (!t || !nodes[t.a] || !nodes[t.b] || t.a === t.b || typeof text !== 'string' || !text.trim()) continue;
+    const value = text.slice(0, 1000);
+    if (t.opposition !== true && nodes[t.b].parents?.includes(t.a)) notes[tieKey(t.a, t.b, false)] = value;
+    if (t.opposition !== false && opposed.has(tieKey(t.a, t.b, true))) notes[tieKey(t.a, t.b, true)] = value;
+  }
+  return notes;
+}
+const pruneTieNotes = space => {
+  const notes = cleanTieNotes(space);
+  if (Object.keys(notes).length) space.tieNotes = notes; else delete space.tieNotes;
+};
 
 const SpaceCodec = {
   FORMAT: 'arbor-space',
-  VERSION: 6,   // 6 adds pins, colors and tie descriptions; 5 folds. Emit the oldest that fits.
+  VERSION: 7,   // 7 kinds tie descriptions; 6 pins/colors/descriptions; 5 folds. Emit the oldest that fits.
   /** Space -> portable plain object (what a space file carries). */
   encode(space) {
     const copy = JSON.parse(JSON.stringify(space));
+    pruneTieNotes(copy);   // never serialize descriptions of ties that are gone
     copy.settings = shareSettings(space);
     return { format: this.FORMAT, version: spaceVersion(copy), space: copy };
   },
@@ -926,31 +956,31 @@ const SpaceCodec = {
     };
     if (space.rootId && N[space.rootId]) visit(space.rootId);
     Object.keys(N).forEach(visit);
-    const v = hasExtras(space) ? 7 : hasCollapsed(space) ? 6 : 5;
+    const v = Object.keys(cleanTieNotes(space)).length ? 8 : hasExtras(space) ? 7 : hasCollapsed(space) ? 6 : 5;
     const d = order.map(id => {
       const n = N[id], ps = n.parents.map(p => index.get(p));
       const row = [n.title, n.text, ps.length === 0 ? -1 : ps.length === 1 ? ps[0] : ps, Math.round(n.x), Math.round(n.y)];
-      if (v === 7) row.push(nodeFlags(n));
+      if (v >= 7) row.push(nodeFlags(n));
       else if (n.collapsed) row.push(true);
       return row;
     });
     const o = space.oppositions.map(([a, b]) => [index.get(a), index.get(b)]);
-    const t = Object.entries(space.tieNotes || {}).map(([key, text]) => {
-      const [a, b] = key.split('|');
-      return [index.get(a), index.get(b), text];
+    const t = Object.entries(cleanTieNotes(space)).map(([key, text]) => {
+      const { a, b, opposition } = parseTieKey(key);
+      return [index.get(a), index.get(b), opposition ? 1 : 0, text];
     }).filter(([a, b]) => a !== undefined && b !== undefined);
     return { f: 'arbor', v, n: space.name, r: index.get(space.rootId) ?? 0, d, o, t, settings: shareSettings(space) };
   },
   unpack(o) {
     if (!o || o.f !== 'arbor' || !Array.isArray(o.d)) throw new Error('This link does not contain an Arbor space.');
-    if (o.v > 7) throw new Error('This link was made with a newer version of Arbor.');
+    if (o.v > 8) throw new Error('This link was made with a newer version of Arbor.');
     checkLinkGraph(o.d, o.o);
     const ids = o.d.map(() => uid()), nodes = {}, now = Date.now();
     o.d.forEach((e, i) => {
       nodes[ids[i]] = { id: ids[i], title: String(e[0] || ''), text: String(e[1] || ''), parents: [], children: [],
                         x: Number(e[3]) || 0, y: Number(e[4]) || 0, created: now };
       if (o.v === 6 && e[5] === true) nodes[ids[i]].collapsed = true;
-      if (o.v === 7 && Number.isInteger(e[5])) {
+      if (o.v >= 7 && Number.isInteger(e[5])) {
         if (e[5] & 1) nodes[ids[i]].collapsed = true;
         if (e[5] & 2) nodes[ids[i]].pinned = true;
         const color = e[5] >> 2;
@@ -973,9 +1003,10 @@ const SpaceCodec = {
     }
     const tieNotes = {};
     for (const row of Array.isArray(o.t) ? o.t : []) {
-      if (Array.isArray(row) && ids[row[0]] && ids[row[1]] && typeof row[2] === 'string' && row[2]) {
-        tieNotes[ids[row[0]] + '|' + ids[row[1]]] = row[2];
-      }
+      if (!Array.isArray(row) || !ids[row[0]] || !ids[row[1]]) continue;
+      // v8 rows carry the kind; v7 rows are legacy keys normalizeSpace migrates.
+      if (typeof row[3] === 'string' && row[3]) tieNotes[tieKey(ids[row[0]], ids[row[1]], row[2] === 1)] = row[3];
+      else if (typeof row[2] === 'string' && row[2]) tieNotes[ids[row[0]] + '|' + ids[row[1]]] = row[2];
     }
     const space = normalizeSpace({ id: uid(), name: String(o.n || 'Shared space'), rootId: ids[o.r] || ids[0] || null, nodes, oppositions, tieNotes });
     if (!(o.v >= 2)) Object.defineProperty(space, 'needsTidy', { value: true });   // not saved or shared
@@ -1058,7 +1089,7 @@ function encodeLink({ v, settings, n, r, d, o, t = [] }) {
   d.forEach(([title, text, parents, x, y, extra], i) => {
     const ps = Array.isArray(parents) ? parents : parents < 0 ? [] : [parents];
     // v6 packs the fold in the low bit; v7 packs fold/pin/color flags below the count.
-    uint(v === 7 ? ps.length * 32 + (extra || 0) : v === 6 ? ps.length * 2 + (extra ? 1 : 0) : ps.length);
+    uint(v >= 7 ? ps.length * 32 + (extra || 0) : v === 6 ? ps.length * 2 + (extra ? 1 : 0) : ps.length);
     for (const p of ps) uint(i - p);
     const anchor = d[ps[0]];
     signed(x - (anchor?.[3] ?? 0)); signed(y - (anchor?.[4] ?? 0));
@@ -1066,9 +1097,9 @@ function encodeLink({ v, settings, n, r, d, o, t = [] }) {
   });
   uint(o.length);
   for (const [a, b] of o) { uint(a); uint(b); }
-  if (v === 7) {
+  if (v >= 7) {
     uint(t.length);
-    for (const [a, b, text] of t) { uint(a); uint(b); str(text); }
+    for (const [a, b, kind, text] of t) { uint(a); uint(b); if (v >= 8) uint(kind); str(text); }
   }
   return Uint8Array.from(out);
 }
@@ -1095,15 +1126,15 @@ function decodeLink(bytes) {
     return decoder.decode(bytes.subarray(at - length, at));
   }
   const v = uint(), flags = uint();
-  if (v > 7) throw new Error('This link was made with a newer version of Arbor.');
-  check((v === 5 || v === 6 || v === 7) && flags < 4);
+  if (v > 8) throw new Error('This link was made with a newer version of Arbor.');
+  check((v === 5 || v === 6 || v === 7 || v === 8) && flags < 4);
   const settings = { theme: flags & 1 ? 'dark' : 'light', autoTidy: !!(flags & 2) };
   const n = str(), r = uint(), count = uint(), d = [], o = [];
   checkLinkSize(count <= LINK_NOTES);
   let branches = 0;
   check(r < Math.max(1, count) && count <= (bytes.length - at) / 5);
   for (let i = 0; i < count; i++) {
-    const parents = [], field = uint(), size = v === 7 ? Math.floor(field / 32) : v === 6 ? Math.floor(field / 2) : field;
+    const parents = [], field = uint(), size = v >= 7 ? Math.floor(field / 32) : v === 6 ? Math.floor(field / 2) : field;
     branches += size;
     checkLinkSize(branches <= LINK_TIES);
     check(size <= i);
@@ -1114,7 +1145,7 @@ function decodeLink(bytes) {
     }
     const anchor = d[parents[0]];
     const x = signed() + (anchor?.[3] ?? 0), y = signed() + (anchor?.[4] ?? 0);
-    d.push([str(), str(), parents, x, y, v === 7 ? field % 32 : v === 6 && field % 2 === 1]);
+    d.push([str(), str(), parents, x, y, v >= 7 ? field % 32 : v === 6 && field % 2 === 1]);
   }
   const pairs = uint();
   checkLinkSize(pairs + branches <= LINK_TIES);
@@ -1124,13 +1155,13 @@ function decodeLink(bytes) {
     o.push([a, b]);
   }
   const t = [];
-  if (v === 7) {
+  if (v >= 7) {
     const notes = uint();
     checkLinkSize(notes <= LINK_TIES);
     for (let j = 0; j < notes; j++) {
-      const a = uint(), b = uint(), text = str();
-      check(a < count && b < count && a !== b);
-      t.push([a, b, text]);
+      const a = uint(), b = uint(), kind = v >= 8 ? uint() : null, text = str();
+      check(a < count && b < count && a !== b && (kind === null || kind <= 1));
+      t.push(kind === null ? [a, b, text] : [a, b, kind, text]);
     }
   }
   check(at === bytes.length);
@@ -1231,14 +1262,13 @@ function writeSpacePayload(w, { version, space }) {
   w.uint(oppositions.length);
   for (const [a, b] of oppositions) { w.uint(index.get(a)); w.uint(index.get(b)); }
   if (version >= 6) {
-    const notes = Object.entries(space.tieNotes || {}).filter(([key]) => {
-      const [a, b] = key.split('|');
-      return index.has(a) && index.has(b);
-    });
+    const notes = Object.entries(cleanTieNotes(space));
     w.uint(notes.length);
     for (const [key, text] of notes) {
-      const [a, b] = key.split('|');
-      w.uint(index.get(a)); w.uint(index.get(b)); w.str(text);
+      const { a, b, opposition } = parseTieKey(key);
+      w.uint(index.get(a)); w.uint(index.get(b));
+      if (version >= 7) w.uint(opposition ? 1 : 0);
+      w.str(text);
     }
   }
 }
@@ -1277,8 +1307,9 @@ function readSpacePayload(r) {
   if (version >= 6) {
     const notes = {};
     for (let i = 0, n = r.uint(); i < n; i++) {
-      const a = rows[r.uint()]?.node.id, b = rows[r.uint()]?.node.id, text = r.str();
-      if (a && b && text) notes[a + '|' + b] = text;
+      const a = rows[r.uint()]?.node.id, b = rows[r.uint()]?.node.id;
+      const kind = version >= 7 ? r.uint() : null, text = r.str();
+      if (a && b && text) notes[kind === null ? a + '|' + b : tieKey(a, b, kind === 1)] = text;
     }
     if (Object.keys(notes).length) space.tieNotes = notes;
   }
@@ -1460,12 +1491,8 @@ function normalizeSpace(s) {
     if (Number.isInteger(color) && color >= 1 && color <= NOTE_COLORS.length) n.color = color;
   }
   if (s.tieNotes && typeof s.tieNotes === 'object') {
-    const notes = {};
-    for (const [key, text] of Object.entries(s.tieNotes)) {
-      const [a, b] = String(key).split('|');
-      if (N[a] && N[b] && a !== b && typeof text === 'string' && text.trim()) notes[a + '|' + b] = text.slice(0, 1000);
-    }
-    if (Object.keys(notes).length) out.tieNotes = notes;
+    out.tieNotes = s.tieNotes;
+    pruneTieNotes(out);   // migrate legacy keys; drop descriptions of missing ties
   }
   if (!N[out.rootId]) out.rootId = Object.keys(N)[0] || null;
   return out;
@@ -3036,7 +3063,7 @@ function snapshot(previous) {
   }
   const oppositions = previous && sameOppositions(previous.oppositions)
     ? previous.oppositions : space.oppositions.map(pair => [...pair]);
-  return { ...space, nodes, oppositions };
+  return { ...space, nodes, oppositions, tieNotes: space.tieNotes ? { ...space.tieNotes } : undefined };
 }
 function matchesSnapshot(s) {
   // A native text undo can restore the original content with a newer timestamp.
@@ -3164,7 +3191,10 @@ function cutTies(edges) {
     if (opposition) opposed.add(JSON.stringify([p, c]));
     else cutLink(p, c);
   }
-  if (opposed.size) space.oppositions = space.oppositions.filter(pair => !opposed.has(JSON.stringify(pair)));
+  if (opposed.size) {
+    space.oppositions = space.oppositions.filter(pair => !opposed.has(JSON.stringify(pair)));
+    for (const pair of opposed) { const [a, b] = JSON.parse(pair); if (space.tieNotes) delete space.tieNotes[tieKey(a, b, true)]; }
+  }
   autoTidy();
   commit();
 }
@@ -3176,6 +3206,7 @@ function discardFreshIfBlank() {
   if (!n || n.title.trim() || n.text.trim() || n.children.length || opposedTo(id).length) return;
   for (const p of [...n.parents]) cutLink(p, id);
   delete space.nodes[id];
+  pruneTieNotes(space);
   disp.delete(id);
   if (space.rootId === id) space.rootId = Object.keys(space.nodes)[0] || null;
   if (selectedId === id) { selectedId = null; document.body.classList.remove('panel-open'); }
@@ -5394,7 +5425,12 @@ function deletedGraph(ids) {
       else if (!child.parents.includes(p)) bridges.push([p, child.id]);
     }
   }
-  return { nodes: ids.map(N), links, bridges, root: space.rootId,
+  const tieNotes = {};
+  for (const [key, text] of Object.entries(cleanTieNotes(space))) {
+    const { a, b } = parseTieKey(key);
+    if (removed.has(a) || removed.has(b)) tieNotes[key] = text;
+  }
+  return { nodes: ids.map(N), links, bridges, root: space.rootId, tieNotes,
            oppositions: space.oppositions.filter(pair => pair.some(id => removed.has(id))) };
 }
 async function archiveDeletion(ids) {
@@ -5447,6 +5483,11 @@ function restoreNotes(data) {
     if (!N(a) || !N(b)) { skipped++; continue; }
     if (!opposedTo(a).includes(b)) space.oppositions.push([a, b]);
   }
+  // Descriptions return only for connections that actually came back.
+  if (data.tieNotes) {
+    space.tieNotes = { ...(space.tieNotes || {}), ...data.tieNotes };
+    pruneTieNotes(space);
+  }
   if (restored.has(data.root)) space.rootId = data.root;
   autoTidy();
   commit();
@@ -5475,6 +5516,7 @@ async function restoreTrashItem(info) {
         children: n.children.filter(id => group.has(id)), parents: n.parents.filter(id => group.has(id)) };
       recovered.rootId = group.has(data.root) ? data.root : info.ids[0];
       recovered.oppositions = data.oppositions.filter(pair => pair.every(id => group.has(id)));
+      if (data.tieNotes) { recovered.tieNotes = data.tieNotes; pruneTieNotes(recovered); }
       syncDom(); syncPositions(); fit();
     } else {
       const recovered = normalizeSpace(data.space);
@@ -5568,7 +5610,7 @@ async function recordVersion(prior, next) {
   if (hint?.day === day && now >= hint.last && now - hint.last < intervalMs) return;
   if (!Object.values(prior.nodes).some(n => n.title.trim() || n.text.trim())) return;
   // A metadata-only commit or a change of camera is not a new version.
-  const content = s => JSON.stringify([s.name, s.rootId, s.nodes, s.oppositions]);
+  const content = s => JSON.stringify([s.name, s.rootId, s.nodes, s.oppositions, cleanTieNotes(s)]);
   if (content(prior) === content(next)) return;
   let saved;
   await arborDb('readwrite', db => {
@@ -5757,9 +5799,21 @@ $('#recoveryFile').onchange = async e => {
   e.target.value = '';
   if (!file) return;
   try {
-    const obj = await SpaceCodec.readFile(file);
+    let obj = await SpaceCodec.readFile(file);
+    if (obj?.format === SEALED_FILE) {
+      let bytes = obj.bytes;
+      if (!bytes) bytes = unb64url(obj.data);   // older JSON envelope
+      const plain = await requestUnlock(bytes, 'file');
+      if (!plain) throw new Error('Unlock cancelled. Nothing was changed.');
+      if (plain[0] === 0x42) {   // 'B': protected backup, same as normal opening
+        obj = decodeBackupPayload(plain[1] ? await expandBytes(plain.subarray(2), Infinity) : plain.subarray(2));
+      } else {
+        obj = plain[0] === 0x7b ? JSON.parse(new TextDecoder().decode(plain))
+          : decodeSpacePayload(plain[0] ? await expandBytes(plain.subarray(1), Infinity) : plain.subarray(1));
+      }
+    }
     let list;
-    if (obj?.format === BACKUP_FORMAT && !(obj.version > 5)) list = obj.spaces;
+    if (obj?.format === BACKUP_FORMAT && !(obj.version > 7)) list = obj.spaces;
     else if (obj?.format === SpaceCodec.FORMAT && !(obj.version > SpaceCodec.VERSION)) list = [obj.space];
     if (!Array.isArray(list) || !list.length) throw new Error('Choose a supported Arbor backup or space file.');
     const next = { ...emptyStore(), spaces: {}, order: [] };
@@ -5902,7 +5956,7 @@ function stopBackup() {
 // Export directly from memory, including edits the browser could not save.
 function backupObject() {
   const spaces = store.order.map(id => SpaceCodec.encode(store.spaces[id]).space);
-  const obj = { format: BACKUP_FORMAT, version: spaces.some(hasExtras) ? 6 : store.folders.length ? 5 : spaces.some(hasCollapsed) ? 4 : 3, created: Date.now(), spaces };
+  const obj = { format: BACKUP_FORMAT, version: Math.max(3, store.folders.length ? 5 : 3, ...spaces.map(spaceVersion)), created: Date.now(), spaces };
   if (store.folders.length) { obj.folders = store.folders; obj.spaceFolders = store.spaceFolders; }
   return obj;
 }
@@ -5964,10 +6018,22 @@ function restoreBackup(obj) {
       || obj.spaces.some(raw => !record(raw) || !record(raw.nodes))) {
     toast('This backup file is damaged.'); return;
   }
-  if (obj.version > 6) { toast('This backup was made with a newer version of Arbor.'); return; }
+  if (obj.version > 7) { toast('This backup was made with a newer version of Arbor.'); return; }
   const noteCount = obj.spaces.reduce((k, raw) => k + Object.keys(raw.nodes).length, 0);
   if (noteCount > CONFIG.importNotes) { toast('This backup is too large to restore here.'); return; }
-  if (!confirm(`Restore ${obj.spaces.length === 1 ? '1 space' : obj.spaces.length + ' spaces'} (${noteCount} notes) from this backup? Your current spaces stay; changed copies come back as “(from backup)”.`)) {
+  // Validate everything before mutating, so a damaged entry is reported up
+  // front instead of silently skipped mid-restore.
+  const prepared = [], invalid = [];
+  for (const raw of obj.spaces) {
+    try {
+      if (!Object.values(raw.nodes).every(record)) throw new Error('incomplete');
+      prepared.push(withSettings(normalizeSpace(raw), raw.settings));
+    } catch (e) { invalid.push(raw?.name || 'Untitled space'); }
+  }
+  if (invalid.length && !confirm(`${invalid.length} of ${obj.spaces.length} spaces in this backup are damaged and will be skipped (${invalid.join(', ')}). Restore the rest?`)) {
+    toast('Restore cancelled.'); return;
+  }
+  if (!confirm(`Restore ${prepared.length === 1 ? '1 space' : prepared.length + ' spaces'} (${noteCount} notes) from this backup? Your current spaces stay; changed copies come back as “(from backup)”.`)) {
     toast('Restore cancelled.');
     return;
   }
@@ -5985,14 +6051,13 @@ function restoreBackup(obj) {
     if (folderId) store.spaceFolders[spaceId] = folderId;
   };
   let added = 0, same = 0;
-  for (const raw of obj.spaces) {
-    let s;
-    try { s = withSettings(normalizeSpace(raw), raw.settings); } catch (e) { continue; }
-    if (!s || !s.nodes) continue;
+  for (const s of prepared) {
     const mine = store.spaces[s.id];
-    if (mine && mine.name === s.name && JSON.stringify(mine.nodes) === JSON.stringify(s.nodes)
+    if (mine && mine.name === s.name && mine.rootId === s.rootId
+        && JSON.stringify(mine.nodes) === JSON.stringify(s.nodes)
         && JSON.stringify(mine.oppositions) === JSON.stringify(s.oppositions)
-        && (!s.settings || JSON.stringify(shareSettings(mine)) === JSON.stringify(s.settings))) { fileSpace(s.id, s.id); same++; continue; }
+        && JSON.stringify(cleanTieNotes(mine)) === JSON.stringify(cleanTieNotes(s))
+        && (!s.settings || JSON.stringify(shareSettings(mine)) === JSON.stringify(s.settings))) { same++; continue; }
     const rawId = s.id;
     if (mine || !s.id) { s.id = uid(); s.name = (s.name || 'Untitled space') + ' (from backup)'; }
     importSettings(s.id, s.settings);
@@ -6006,7 +6071,7 @@ function restoreBackup(obj) {
   saveNow();
   scheduleBackup();
   if (!added) toast(same ? 'Everything in this backup is already here.' : 'This backup has no spaces in it.');
-  else toast(`Restored ${added === 1 ? 'a space' : added + ' spaces'} from the backup; find ${added === 1 ? 'it' : 'them'} in the spaces menu.` + (same ? ` ${same} already matched.` : ''));
+  else toast(`Restored ${added === 1 ? 'a space' : added + ' spaces'} from the backup; find ${added === 1 ? 'it' : 'them'} in the spaces menu.` + (same ? ` ${same} already matched.` : '') + (invalid.length ? ` ${invalid.length} damaged ${invalid.length === 1 ? 'space was' : 'spaces were'} skipped.` : ''));
 }
 function backupMenuItems() {
   const items = [];
