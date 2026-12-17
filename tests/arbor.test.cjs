@@ -41,11 +41,11 @@ after(async () => {
 });
 
 test('app files parse, load in order and match the content security policy', () => {
-  assert.ok(!/<script>/.test(html), 'No inline scripts');
-  assert.ok(!/<style>/.test(html), 'No inline style block');
+  assert.ok(!/<script[\s>]/i.test(html.replace(/<script\s+src="[^"]+"\s*><\/script\s*>/gi, '')), 'No inline scripts');
+  assert.ok(!/<style[\s>]/i.test(html), 'No inline style block');
   assert.match(html, /script-src 'self'; style-src 'self' 'unsafe-inline'/);
   assert.ok(html.includes('<link rel="stylesheet" href="style.css">'));
-  const srcs = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
+  const srcs = [...html.matchAll(/<script\s+src="([^"]+)"\s*><\/script\s*>/gi)].map(m => m[1]);
   assert.deepEqual(srcs, ['js/theme.js', 'js/codec.js', 'js/store.js', 'js/layout.js',
     'js/render.js', 'js/panel.js', 'js/canvas.js', 'js/search.js', 'js/spaces.js',
     'js/backup.js', 'js/boot.js']);
