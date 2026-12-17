@@ -9,6 +9,10 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-16** — Removed privacy mode (owner's request): spaces-menu item,
+  `setPrivacy`/`privacyOn`, `body.privacy` CSS, tooltip suppression and the
+  description-editing guard are gone; tests and README/NOTES reference
+  sections updated. Protected shares/backups are unaffected.
 - **2026-12-16** — Split the single `index.html` into `index.html` (markup),
   `style.css`, and `js/*.js` (theme, codec, store, layout, render, panel,
   canvas, search, spaces, backup, boot) at the existing section banners, in
@@ -507,9 +511,6 @@ purpose (the owner asked for no arrows or curves).
   `drawMinimapSoon` from `draw()`.
 - **Present** (spaces menu): one-note-at-a-time BFS walk from the roots with
   a bottom bar, arrow keys/space, and fullscreen where allowed.
-- **Privacy mode** (spaces menu): blurs bubble text, panel, space name and
-  menu. It is a screen-concealment aid only — see Known limits; it does not
-  encrypt anything.
 - **Focus** follows the open note. Choose a link distance or Whole branch
   and dim or hide other bubbles and ties. Fit frames the focused set. Search
   temporarily suspends Focus. Closing the note exits it and loading another
@@ -557,7 +558,7 @@ top-level code may only call functions from its own or an earlier file
 graph/metrics), `layout.js` (Tidy/Auto tidy), `render.js` (collapse/render/
 mutations/undo), `panel.js` (selection/panel/focus/view), `canvas.js`
 (gestures/menus/tabs/rename), `search.js` (search/folders/exports/minimap/
-presentation/privacy), `spaces.js` (spaces menu/sharing/opening/keyboard),
+presentation), `spaces.js` (spaces menu/sharing/opening/keyboard),
 `backup.js` (backup/trash/history/recovery/restore), `boot.js`
 (theme/toast/boot). Section banners in the code (search for them):
 
@@ -590,7 +591,7 @@ presentation/privacy), `spaces.js` (spaces menu/sharing/opening/keyboard),
 | Menus / Spaces / Sharing / Example / Keyboard / Theme / Boot | as named |
 | Statistics | `layoutScore`, `spaceStats`, `openStats`, `#statsDialog` |
 | Exports | `exportMarkdown`, `exportSvg`, `exportPng`, `downloadBlob`, `exportBase` (defined just before `openSpacesMenu`) |
-| Minimap / Present / Privacy | `drawMinimap`, `minimapGo`, `presentOrder`, `startPresent`/`stepPresent`/`stopPresent`, `setPrivacy` (same area) |
+| Minimap / Present | `drawMinimap`, `minimapGo`, `presentOrder`, `startPresent`/`stepPresent`/`stopPresent` (same area) |
 | Pins / colors / tie descriptions | `NOTE_COLORS`, `nodeFlags`, `hasExtras`, `spaceVersion`, `tieKey`; editing in `nodeMenu`/`edgeMenu`; rendering in `syncBubble`/`syncDom` |
 | Limits | `CONFIG` near the link constants: link bytes/notes/ties, undo entries/bytes, import caps |
 
@@ -769,9 +770,6 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
   `layoutGraph` (drag-fixed branches are isolated instead); `runTidy`
   restores pin coordinates and fans branches around pins, and
   `separateRoots` reserves pinned roots first.
-- Privacy mode hides bubble text (`opacity: 0`) and blurs panels/search/
-  presentation/dialogs (`body.privacy` rules); edge tooltips are suppressed
-  in `syncDom`. Anything new that renders note text must join those rules.
 - `draw` records the visible endpoints of each line after clipping and offsetting it.
   `traceCut` tests each piece of the drag against those segments in world coordinates.
   `cutTies` removes all marked lines together and calls Auto tidy once, so the whole
@@ -806,8 +804,6 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
 - QA/Codex review (2026-12-16) found these still-unfixed bugs; the data-
   integrity items (tie identity, recovery, restore, undo/history/trash
   descriptions) are fixed. Remaining:
-  - Privacy blur is fixed 7px: zooming to 300–400% makes titles readable, and
-    search, the presentation bar and tie tooltips are not blurred at all.
   - Tidy can move a pinned root (`separateRoots` ignores pins).
   - Protected-backup password uses plaintext `prompt()`; downloading one does
     not clear the weekly backup reminder.
