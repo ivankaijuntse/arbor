@@ -46,7 +46,6 @@ function openSpacesMenu() {
       drawMinimap();
     } },
     { text: 'Present', run: startPresent },
-    { text: privacyOn ? 'Privacy mode off' : 'Privacy mode', run: () => setPrivacy(!privacyOn) },
     { text: 'Export as Markdown', run: () => downloadBlob(new Blob([exportMarkdown()], { type: 'text/markdown' }), exportBase() + '.md') },
     { text: 'Export as SVG', run: () => { const svg = exportSvg(); if (svg) downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), exportBase() + '.svg'); else toast('Add a note first.'); } },
     { text: 'Export as PNG', run: () => exportPng().catch(() => toast('Could not export this space as PNG.')) },

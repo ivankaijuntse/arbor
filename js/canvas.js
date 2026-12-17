@@ -326,7 +326,6 @@ function edgeMenu({ p: parentId, c: childId, opposition }, x, y) {
   const key = tieKey(parentId, childId, opposition);
   const note = space.tieNotes?.[key];
   const describe = readOnly() ? [] : [{ text: note ? 'Edit description' : 'Describe this ' + (opposition ? 'opposition' : 'connection'), run: () => {
-    if (privacyOn) { toast('Turn privacy mode off to edit descriptions.'); return; }
     const text = prompt(opposition ? 'Why do these notes oppose each other?' : 'Why does this note stem from that one?', note || '');
     if (text === null) return;
     checkpoint();

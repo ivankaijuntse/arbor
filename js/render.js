@@ -138,7 +138,7 @@ function syncDom() {
     // Give a branch and a tie between the same notes separate hit targets.
     const offset = opposition && (N(p).parents.includes(c) || N(c).parents.includes(p)) ? 12 : 0;
     if (e.offset !== offset) { e.offset = offset; e.segment = null; }
-    const note = privacyOn ? null : space.tieNotes?.[tieKey(p, c, opposition)];
+    const note = space.tieNotes?.[tieKey(p, c, opposition)];
     const titleText = note || (opposition ? 'Mutual opposition' : '');
     if (e.titleText !== titleText) {
       e.titleText = titleText;

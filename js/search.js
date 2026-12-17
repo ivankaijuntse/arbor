@@ -1,4 +1,4 @@
-// Search, folders, exports, minimap, presentation, privacy.
+// Search, folders, exports, minimap, presentation.
 // Loaded in order by index.html; top-level names are shared across
 // js/*.js (one scope, split by section). See NOTES.md Code map.
 'use strict';
@@ -309,7 +309,7 @@ async function exportPng() {
   canvas.toBlob(blob => blob ? downloadBlob(blob, exportBase() + '.png') : toast('Could not create the PNG.'), 'image/png');
 }
 
-/* ---------- Minimap, presentation, privacy ---------- */
+/* ---------- Minimap and presentation ---------- */
 let minimapOn = false;
 try { minimapOn = localStorage.getItem('arbor.minimap') === '1'; } catch (_) {}
 function drawMinimap() {
@@ -416,15 +416,6 @@ function stepPresent(delta) {
   presenting.at = Math.min(presenting.order.length - 1, Math.max(0, presenting.at + delta));
   showPresent();
 }
-var privacyOn = false;
-function setPrivacy(on) {
-  privacyOn = on;
-  document.body.classList.toggle('privacy', on);
-  document.title = on ? 'Arbor' : (space.name || 'Untitled') + ' — Arbor';
-  syncDom();   // edge tooltips must drop descriptions while concealed
-  toast(on ? 'Privacy mode on. Note contents are concealed.' : 'Privacy mode off.');
-}
-
 let minimapQueued = false;
 function drawMinimapSoon() {
   if (!minimapOn || minimapQueued) return;

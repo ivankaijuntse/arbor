@@ -1050,7 +1050,7 @@ test('exports as Markdown, SVG and PNG', async t => {
   assert.deepEqual([...readFileSync(await file.path()).subarray(1, 4)], [0x50, 0x4e, 0x47]);
 });
 
-test('minimap, presentation mode and privacy mode', async t => {
+test('minimap and presentation mode', async t => {
   const page = await example(t);
   await menu(page, 'Show minimap');
   await page.waitForSelector('#minimap:not([hidden])');
@@ -1065,18 +1065,10 @@ test('minimap, presentation mode and privacy mode', async t => {
   assert.match(await page.locator('#presentCount').textContent(), /3 \/ 13/);
   await page.click('#presentClose');
   await page.waitForSelector('#presentBar[hidden]', { state: 'attached' });
-  await menu(page, 'Privacy mode');
-  assert.equal(await page.evaluate(() => document.body.classList.contains('privacy')), true);
-  await menu(page, 'Privacy mode off');
-  assert.equal(await page.evaluate(() => document.body.classList.contains('privacy')), false);
 });
 
-test('privacy hides text, presentation yields to typing, stats separate overlaps', async t => {
+test('stats separate overlaps from crowded pairs', async t => {
   const page = await example(t);
-  await menu(page, 'Privacy mode');
-  const opacity = await page.evaluate(() => getComputedStyle(document.querySelector('.node text')).opacity);
-  assert.equal(opacity, '0');
-  await menu(page, 'Privacy mode off');
   const stats = await page.evaluate(() => {
     const nodes = Object.values(Arbor.space.nodes);
     nodes.forEach((n, i) => { n.x = i * 500; n.y = 0; });

@@ -185,9 +185,8 @@ temporary. **Save a copy** keeps the original shared state.
   arranges around it) or give it a color. Right-click a line to describe why
   the notes are connected or opposed; the description shows on hover and in
   exports. Pins, colors and descriptions travel in links, files and backups.
-- **Minimap, Present, Privacy mode** in the spaces menu: a clickable overview
-  map; a one-note-at-a-time walk through the argument (arrow keys); and a
-  blur that conceals note contents on screen.
+- **Minimap and Present** in the spaces menu: a clickable overview map, and
+  a one-note-at-a-time walk through the argument (arrow keys).
 - **Export** from the spaces menu as Markdown (an outline with note text,
   tie descriptions and oppositions), SVG, or PNG (twice size, themed, with
   colors and pins).

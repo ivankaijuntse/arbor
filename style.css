@@ -295,11 +295,6 @@ body.panel-floating #panelDock .to-dock { display: block; }
 #presentTitle { font: 24px var(--serif); }
 #presentText { color: var(--ink-soft); white-space: pre-wrap; margin: 6px 0; max-height: 30vh; overflow-y: auto; }
 .present-controls { display: flex; gap: 10px; align-items: center; justify-content: center; }
-body.privacy .node text { opacity: 0; }
-body.privacy #panel, body.privacy #spaceName, body.privacy #menu,
-body.privacy #searchPanel, body.privacy #presentBar, body.privacy dialog,
-body.privacy #toast, body.privacy #previewBar { filter: blur(14px); }
-body.privacy #minimap { display: none; }
 #menu { position: fixed; z-index: 20; min-width: 200px; max-height: calc(100vh - 16px); overflow-y: auto; padding: 5px; display: none; }
 #menu.open { display: block; }
 #menu button { display: flex; width: 100%; text-align: left; padding: 7px 10px; border: 0; background: none; border-radius: 7px; font-size: 13.5px; cursor: pointer; gap: 10px; justify-content: space-between; }
