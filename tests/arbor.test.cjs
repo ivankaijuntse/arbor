@@ -1,9 +1,8 @@
 const { after, before, test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createHash } = require('node:crypto');
-const { readFileSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const { createServer } = require('node:http');
-const { join } = require('node:path');
+const { extname, join, normalize } = require('node:path');
 const { Script } = require('node:vm');
 const { chromium } = require('playwright-core');
 
@@ -11,9 +10,20 @@ const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8').replace(/
 const key = 'arbor.store.v1';
 const root = '.node.root .body';
 let browser, url;
+const rootDir = join(__dirname, '..');
+const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8' };
 const server = createServer((req, res) => {
-  res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.end(req.url === '/' ? html : '<title>Storage fixture</title>');
+  const path = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
+  if (path === '/fixture') {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end('<title>Storage fixture</title>');
+    return;
+  }
+  if (path === '/favicon.ico') { res.statusCode = 204; res.end(); return; }
+  const file = normalize(join(rootDir, path === '/' ? 'index.html' : path));
+  if (!file.startsWith(rootDir) || !existsSync(file)) { res.statusCode = 404; res.end('Not found'); return; }
+  res.setHeader('Content-Type', types[extname(file)] || 'application/octet-stream');
+  res.end(readFileSync(file));
 });
 
 before(async () => {
@@ -30,15 +40,16 @@ after(async () => {
   await browser?.close();
 });
 
-test('both inline scripts parse and match the content security policy', () => {
-  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
-  assert.equal(scripts.length, 2);
-  const policy = html.match(/script-src ([^;]+)/)[1];
-  for (const [, code] of scripts) {
-    new Script(code);
-    const hash = createHash('sha256').update(code).digest('base64');
-    assert.ok(policy.includes("'sha256-" + hash + "'"), 'Refresh the inline script hashes');
-  }
+test('app files parse, load in order and match the content security policy', () => {
+  assert.ok(!/<script>/.test(html), 'No inline scripts');
+  assert.ok(!/<style>/.test(html), 'No inline style block');
+  assert.match(html, /script-src 'self'; style-src 'self' 'unsafe-inline'/);
+  assert.ok(html.includes('<link rel="stylesheet" href="style.css">'));
+  const srcs = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
+  assert.deepEqual(srcs, ['js/theme.js', 'js/codec.js', 'js/store.js', 'js/layout.js',
+    'js/render.js', 'js/panel.js', 'js/canvas.js', 'js/search.js', 'js/spaces.js',
+    'js/backup.js', 'js/boot.js']);
+  for (const src of srcs) new Script(readFileSync(join(rootDir, src), 'utf8'));
 });
 
 // Each context has its own storage. Only the handoff test shares one between tabs.
