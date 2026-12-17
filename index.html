@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-vWiMjsg1t0Op7ueQV3Vz5h+0IxeJyFa+HvX+RG1gFBA='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Wk9WUB25XzOOynK75P69CvzHWHVcoZs6CEopngRkSy4=' 'sha256-W8uTrsQ3brJWyYGgEGZfb+gbv2uR+cwFH41ts+SNi+E='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arbor — a tree of thought</title>
 <link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
@@ -5956,7 +5956,7 @@ function stopBackup() {
 // Export directly from memory, including edits the browser could not save.
 function backupObject() {
   const spaces = store.order.map(id => SpaceCodec.encode(store.spaces[id]).space);
-  const obj = { format: BACKUP_FORMAT, version: Math.max(3, store.folders.length ? 5 : 3, ...spaces.map(spaceVersion)), created: Date.now(), spaces };
+  const obj = { format: BACKUP_FORMAT, version: spaces.some(s => s.tieNotes && Object.keys(s.tieNotes).length) ? 7 : spaces.some(hasExtras) ? 6 : store.folders.length ? 5 : spaces.some(hasCollapsed) ? 4 : 3, created: Date.now(), spaces };
   if (store.folders.length) { obj.folders = store.folders; obj.spaceFolders = store.spaceFolders; }
   return obj;
 }
