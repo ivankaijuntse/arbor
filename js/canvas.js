@@ -265,7 +265,19 @@ function showMenu(items, x, y) {
     if (it.indent) b.style.paddingLeft = '26px';
     b.disabled = !!it.disabled;
     if (it.expanded !== undefined) b.setAttribute('aria-expanded', String(it.expanded));
-    if (it.onContext) b.oncontextmenu = e => { e.preventDefault(); hideMenu(); it.onContext(); };
+    if (it.onContext) {
+      b.oncontextmenu = e => { e.preventDefault(); hideMenu(); it.onContext(); };
+      // Touch path: long-press opens the same menu as right-click.
+      let pressTimer = null, pressed = false;
+      b.addEventListener('pointerdown', e => {
+        if (e.pointerType === 'mouse') return;
+        pressed = false;
+        pressTimer = setTimeout(() => { pressed = true; hideMenu(); it.onContext(); }, 500);
+      });
+      for (const event of ['pointerup', 'pointercancel', 'pointerleave'])
+        b.addEventListener(event, () => clearTimeout(pressTimer));
+      b.addEventListener('click', e => { if (pressed) { e.preventDefault(); e.stopImmediatePropagation(); pressed = false; } }, true);
+    }
     if (it.dragSpace) {
       b.draggable = true;
       b.title = 'Drag onto a folder to file this space, or onto Spaces to unfile it';

@@ -25,8 +25,8 @@ function openSpacesMenu() {
           hint: collapsed ? '▸ ' + ids.length : '▾',
           current: collapsed && ids.includes(space.id) && !preview,
           ...(canFile ? { onDrop: id => fileSpaceIn(id, folder.id) } : {}),
-          onContext: () => folderMenu(folder, r.left, r.bottom + 6),
-          run: () => toggleFolder(folder) },
+          ...(canFile ? { onContext: () => folderMenu(folder, r.left, r.bottom + 6) } : {}),
+          run: () => { if (canFile) toggleFolder(folder); } },
         ...(collapsed ? [] : ids.map(id => spaceItem(id, true))),
       ];
     }),
@@ -643,16 +643,27 @@ function suggestImportLinks(notes) {
       byTitle.get(title).push({ j, score: single ? 1.2 : 2 });
     }
   });
-  const maxTitleWords = Math.max(1, ...[...byTitle.keys()].map(t => t.split(' ').length));
+  const byFirstWord = new Map();
+  for (const [title, hits] of byTitle) {
+    const titleWords = title.split(' ');
+    if (!byFirstWord.has(titleWords[0])) byFirstWord.set(titleWords[0], []);
+    byFirstWord.get(titleWords[0]).push({ titleWords, hits });
+  }
   notes.forEach((note, i) => {
     const textWords = note.text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ');
     const seen = new Set();
-    for (let a = 0; a < textWords.length; a++)
-      for (let len = 1; len <= maxTitleWords && a + len <= textWords.length; len++) {
-        const hits = byTitle.get(textWords.slice(a, a + len).join(' '));
-        if (hits) for (const { j, score } of hits)
+    for (let a = 0; a < textWords.length; a++) {
+      const options = byFirstWord.get(textWords[a]);
+      if (!options) continue;
+      for (const { titleWords, hits } of options) {
+        if (a + titleWords.length > textWords.length) continue;
+        let match = true;
+        for (let k = 1; k < titleWords.length; k++)
+          if (textWords[a + k] !== titleWords[k]) { match = false; break; }
+        if (match) for (const { j, score } of hits)
           if (j !== i && !seen.has(j)) { seen.add(j); candidates.push({ parent: j, child: i, score }); }
       }
+    }
   });
   // Keyword similarity via an inverted index over terms that are not too
   // common to be distinctive, so large imports stay fast instead of O(n^2).
@@ -682,11 +693,41 @@ function suggestImportLinks(notes) {
   }
   candidates.sort((x, y) => y.score - x.score);
   const links = [], parentsOf = notes.map(() => []), childrenOf = notes.map(() => []);
-  const reaches = (from, to, seen = new Set()) =>
-    from === to || childrenOf[from].some(c => !seen.has(c) && (seen.add(c), reaches(c, to, seen)));
+  // Incremental topological order: a link parent->child can only close a
+  // cycle when child already precedes parent, and then only nodes between
+  // them need checking (iteratively, so long chains cannot overflow).
+  const position = notes.map((_, i) => i);
+  const order = notes.map((_, i) => i);
+  const wouldCycle = (parent, child) => {
+    if (position[parent] < position[child]) return false;
+    const seen = new Set([child]), stack = [child], reached = [];
+    while (stack.length) {
+      const node = stack.pop();
+      reached.push(node);
+      for (const next of childrenOf[node])
+        if (!seen.has(next) && position[next] <= position[parent]) { seen.add(next); stack.push(next); }
+    }
+    if (seen.has(parent)) return true;
+    // Move reached nodes after parent, keeping their relative order;
+    // only the slice between child and parent changes.
+    const from = position[child], to = position[parent];
+    const slice = order.slice(from, to + 1);
+    const moved = reached.sort((a, b) => position[a] - position[b]);
+    const kept = slice.filter(node => !seen.has(node));
+    [...kept, ...moved].forEach((node, i) => { order[from + i] = node; position[node] = from + i; });
+    return false;
+  };
+  // Very large imports keep one parent per note and use union-find, so a
+  // long mention chain stays linear instead of quadratic.
+  const maxParents = notes.length > 3000 ? 1 : 2;
+  const component = notes.map((_, i) => i);
+  const find = x => component[x] === x ? x : (component[x] = find(component[x]));
   for (const { parent, child } of candidates) {
-    if (parentsOf[child].length >= 2 || parentsOf[child].includes(parent)) continue;
-    if (reaches(child, parent)) continue;   // would close a cycle
+    if (parentsOf[child].length >= maxParents || parentsOf[child].includes(parent)) continue;
+    if (maxParents === 1) {
+      if (find(parent) === find(child)) continue;
+      component[find(parent)] = find(child);
+    } else if (wouldCycle(parent, child)) continue;
     parentsOf[child].push(parent); childrenOf[parent].push(child);
     links.push([parent, child]);
   }

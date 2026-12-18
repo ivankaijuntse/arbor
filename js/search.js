@@ -175,6 +175,7 @@ function fileSpaceIn(id, folderId) {
   openSpacesMenu();
 }
 function toggleFolder(folder) {
+  if (readOnly()) return;
   store.collapsedFolders = store.collapsedFolders || {};
   if (store.collapsedFolders[folder.id]) delete store.collapsedFolders[folder.id];
   else store.collapsedFolders[folder.id] = true;
@@ -183,6 +184,7 @@ function toggleFolder(folder) {
   openSpacesMenu();
 }
 function folderMenu(folder, x, y) {
+  if (readOnly()) return;
   showMenu([
     { label: folder.name },
     { text: store.collapsedFolders?.[folder.id] ? 'Expand folder' : 'Collapse folder', run: () => toggleFolder(folder) },
