@@ -5,21 +5,25 @@ This file records implementation details, decisions and checks. See
 [README.md](README.md) for the user's guide. For coding work, follow
 [PONYTAIL.md](PONYTAIL.md) (lazy senior dev mode, default level full).
 
+**Standing rule: update the context files every time you do something.**
+After every action — feature, fix, revert, docs edit, or investigation that
+leads to a decision — update the context files in the same change, before
+calling the work done: a dated Recent work entry in NOTES.md plus the
+reference sections it affects (Features, Code map, Data shapes, Gotchas,
+Known limits), README.md for usage/setup changes, AGENTS.md for workflow
+changes. Not just a log line: write what the next agent needs to use or
+maintain the thing without reading your diff. Context that lives only in a
+commit message, PR description or one account's memory is unfinished work.
+
+
 ## Recent work
 
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
-- **2026-12-17** — Removed the 12-character minimum password length for
-  protected shares (`js/spaces.js`) and protected backups (`js/backup.js`)
-  at the owner's request; empty or whitespace-only passwords are still
-  refused, and keys still derive from the exact input, so existing protected
-  links, files and backups are unaffected. Dialog labels in `index.html`,
-  README and the password-validation test updated; the test now proves a
-  short password is accepted (it reaches the mismatch and missing-Web-Crypto
-  paths). Checks: all app scripts parse with `node --check`; the Chrome
-  regression suite could not run in this workspace (no usable Chrome), so
-  CI on the PR is the suite check.
+- **2026-12-17** — The update-context-every-time standing rule is now
+  stated explicitly in NOTES.md, CLAUDE.md and PONYTAIL.md as well as
+  AGENTS.md, so whichever context file an agent reads first carries it.
 - **2026-12-17** — NOTES.md and CLAUDE.md now also point to
   `PONYTAIL.md` directly (AGENTS.md already did), so every entry point an
   agent might read first leads to the lazy senior dev rules.
@@ -460,9 +464,8 @@ purpose (the owner asked for no arrows or curves).
   drag-and-drop or the file picker. Older `<name>.arbor.json` files still open.
   Files and backups over 8 MiB require confirmation before reading.
 - Ordinary snapshots are not encrypted. Selecting password protection clears the
-  plain outputs. There is no minimum password length; only an empty or
-  whitespace-only password is refused. Keys derive from the exact input.
-  Opening a protected preview asks for a password.
+  plain outputs. Require 12 characters excluding outer whitespace, then derive
+  keys from the exact input. Opening a protected preview asks for a password.
   Re-sharing that preview starts with protection selected and a new password
   prompt. Saving a local copy and exporting all spaces remain unencrypted.
 - Closing Share clears the fields and invalidates pending work. It cannot

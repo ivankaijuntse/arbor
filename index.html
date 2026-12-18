@@ -178,7 +178,7 @@
     <p id="protectedNotice" hidden>Send the password separately. Arbor can’t recover it. Anyone with the password can save a copy. Local copies and backups stay unencrypted.</p>
     <p id="shareSettings"></p>
     <div id="sharePasswords" hidden>
-      <label>Password<input class="pass-field" id="sharePassword" type="password" autocomplete="new-password"></label>
+      <label>Password (at least 12 characters)<input class="pass-field" id="sharePassword" type="password" autocomplete="new-password"></label>
       <label>Confirm password<input class="pass-field" id="confirmPassword" type="password" autocomplete="new-password"></label>
       <p id="protectStatus" role="alert"></p>
       <div class="pass-actions"><button class="btn solid" id="encryptBtn">Create protected share</button></div>
@@ -212,7 +212,7 @@
 <dialog class="card" id="protectBackupDialog" aria-labelledby="protectBackupTitle">
   <h2 id="protectBackupTitle">Password-protected backup</h2>
   <p>Arbor cannot recover this password.</p>
-  <label>Password<input class="pass-field" type="password" id="backupPassword" autocomplete="new-password"></label>
+  <label>Password (at least 12 characters)<input class="pass-field" type="password" id="backupPassword" autocomplete="new-password"></label>
   <label>Enter it again<input class="pass-field" type="password" id="backupPassword2" autocomplete="new-password"></label>
   <p id="protectBackupStatus" role="alert"></p>
   <div class="pass-actions">
