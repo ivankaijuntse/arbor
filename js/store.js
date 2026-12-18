@@ -34,7 +34,9 @@ function decodeStore(text) {
   }
   const spaceFolders = {};
   for (const id of order) if (folderIds.has(raw.spaceFolders?.[id])) spaceFolders[id] = raw.spaceFolders[id];
-  return { spaces, order, folders, spaceFolders, currentId: Object.hasOwn(spaces, raw.currentId) ? raw.currentId : order[0],
+  const collapsedFolders = {};
+  for (const id of folderIds) if (raw.collapsedFolders?.[id]) collapsedFolders[id] = true;
+  return { spaces, order, folders, spaceFolders, collapsedFolders, currentId: Object.hasOwn(spaces, raw.currentId) ? raw.currentId : order[0],
            views: record(raw.views) ? raw.views : {}, helpHidden: !!raw.helpHidden, spaceThemes,
            theme: raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : null,
            autoTidy: record(raw.autoTidy) ? raw.autoTidy : {}, backup: record(raw.backup) ? raw.backup : {},
@@ -46,7 +48,7 @@ function decodeStore(text) {
 }
 function emptyStore() {
   const s = newSpace('First inquiry');
-  return { spaces: { [s.id]: s }, order: [s.id], folders: [], spaceFolders: {}, currentId: s.id, views: {}, helpHidden: false, theme: null, spaceThemes: {}, autoTidy: {}, panelPos: null, panelSizes: {}, backup: {} };
+  return { spaces: { [s.id]: s }, order: [s.id], folders: [], spaceFolders: {}, collapsedFolders: {}, currentId: s.id, views: {}, helpHidden: false, theme: null, spaceThemes: {}, autoTidy: {}, panelPos: null, panelSizes: {}, backup: {} };
 }
 function loadStore() {
   let text;
@@ -130,7 +132,7 @@ function syncStore() {
       else delete latest[key];
       dirty = true;
     }
-    for (const field of ['spaces', 'views', 'autoTidy', 'spaceThemes', 'spaceFolders']) {
+    for (const field of ['spaces', 'views', 'autoTidy', 'spaceThemes', 'spaceFolders', 'collapsedFolders']) {
       for (const id of new Set([...Object.keys(before[field]), ...Object.keys(store[field])])) {
         // Only the editor can change this record. If a concurrent save of
         // another space observed an older storage snapshot, keep our edit.

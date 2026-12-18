@@ -917,10 +917,22 @@ test('folders organize spaces in the menu, persist, and ride along in backups', 
   await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('already here'));
   assert.equal(await page.evaluate(k => JSON.parse(localStorage.getItem(k)).folders.length, key), 2);
 
-  // Deleting a folder unfiles its spaces without deleting them.
-  page.once('dialog', d => d.accept());
+  // Clicking a folder header collapses it; the state persists across reload.
   await page.click('#spacesBtn');
-  await page.locator('#menu button.folder-head', { hasText: 'Ethics' }).click();
+  await page.locator('#menu button.folder-head', { hasText: 'Philosophy' }).click();
+  assert.ok(!(await page.locator('#menu').textContent()).includes('Filed space'));
+  assert.equal(await page.locator('#menu button.folder-head', { hasText: 'Philosophy' })
+    .getAttribute('aria-expanded'), 'false');
+  await page.reload();
+  await editable(page);
+  await page.click('#spacesBtn');
+  assert.ok(!(await page.locator('#menu').textContent()).includes('Filed space'));
+  await page.locator('#menu button.folder-head', { hasText: 'Philosophy' }).click();
+  assert.ok((await page.locator('#menu').textContent()).includes('Filed space'));
+
+  // Deleting a folder (right-click menu) unfiles its spaces without deleting them.
+  page.once('dialog', d => d.accept());
+  await page.locator('#menu button.folder-head', { hasText: 'Ethics' }).click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Delete folder' }).click();
   await page.waitForFunction(k => {
     const s = JSON.parse(localStorage.getItem(k));
@@ -929,7 +941,7 @@ test('folders organize spaces in the menu, persist, and ride along in backups', 
   await page.reload();
   await editable(page);
   await page.click('#spacesBtn');
-  assert.equal(await page.locator('#menu button.folder-head').textContent(), 'Philosophy');
+  assert.ok((await page.locator('#menu button.folder-head').textContent()).startsWith('Philosophy'));
 });
 
 test('tidiness score and space statistics describe the layout', async t => {
