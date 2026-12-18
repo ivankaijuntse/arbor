@@ -275,7 +275,12 @@ function showMenu(items, x, y) {
         pressTimer = setTimeout(() => { pressed = true; hideMenu(); it.onContext(); }, 500);
       });
       for (const event of ['pointerup', 'pointercancel', 'pointerleave'])
-        b.addEventListener(event, () => clearTimeout(pressTimer));
+        b.addEventListener(event, () => {
+          clearTimeout(pressTimer);
+          // If no click follows (slid off after the long-press), do not
+          // swallow the next tap: reset once this gesture's click passed.
+          setTimeout(() => { pressed = false; }, 0);
+        });
       b.addEventListener('click', e => { if (pressed) { e.preventDefault(); e.stopImmediatePropagation(); pressed = false; } }, true);
     }
     if (it.dragSpace) {

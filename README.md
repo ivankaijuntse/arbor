@@ -184,8 +184,8 @@ temporary. **Save a copy** keeps the original shared state.
 - **Folders** organize spaces in the spaces menu, marked with a small tree.
   **＋ New folder** creates an empty one; drag a space onto a folder to file it,
   or onto **Spaces** to unfile it. Click a folder to collapse or expand it
-  (the count shows how many spaces it hides); right-click it to rename or
-  delete it (its spaces stay, just unfiled). A new space made while you are in a filed space
+  (the count shows how many spaces it hides); right-click it (or long-press
+  on touch) to rename or delete it (its spaces stay, just unfiled). A new space made while you are in a filed space
   joins the same folder. Folders travel in backup files.
 - **Import documents** in the spaces menu turns a folder of documents (or
   several chosen files) into a new space named after the folder: one note per
@@ -193,7 +193,8 @@ temporary. **Save a copy** keeps the original shared state.
   finds likely connections (a note mentioning another's title, or notes
   sharing distinctive keywords), asks whether to connect them; cancel imports
   them unconnected. No text leaves your browser, and opposition ties are
-  never guessed.
+  never guessed. Very large imports (over 3,000 documents) connect each
+  note to at most one parent, so they stay fast.
   Dropping a folder or document files onto Arbor does the same. Supported:
   `.docx`, `.odt`, `.gdoc`, `.md`, `.txt`, `.html` and `.rtf`. Text is read
   locally in your browser and reduced to plain text, keeping headings, list

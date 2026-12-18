@@ -21,6 +21,14 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-18** — Fixed the union-find `find` from the audit fixes below:
+  it was recursive, so a very large import whose last note mentions the
+  chain's first note still overflowed the stack (the plain chain never
+  searches deep, which is why it looked fixed). `find` is now iterative
+  with path halving; a 20,001-note chain test covers it and fails on the
+  old code. Also: a long-press that slides off a folder header no longer
+  swallows the next tap, and README documents long-press folder menus and
+  the one-parent limit above 3,000 imported documents.
 - **2026-12-18** — Audit fixes for PRs #60–#64: folder headers are inert
   in read-only previews (`toggleFolder`/`folderMenu` guard `readOnly()`,
   header context menu only when filing is allowed) and long-press opens
