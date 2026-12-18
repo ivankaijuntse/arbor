@@ -156,8 +156,8 @@ function showShareDialog() {
 protectShare.onchange = resetShareMode;
 $('#encryptBtn').onclick = () => {
   const password = $('#sharePassword').value;
-  if (Array.from(password.trim()).length < 12) {
-    $('#protectStatus').textContent = 'Use at least 12 characters, excluding spaces at the ends.';
+  if (!password.trim()) {
+    $('#protectStatus').textContent = 'Enter a password.';
     $('#sharePassword').focus();
   } else if (password !== $('#confirmPassword').value) {
     $('#protectStatus').textContent = 'The passwords don’t match.';
