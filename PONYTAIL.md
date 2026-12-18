@@ -68,6 +68,11 @@ Never cut: validation at trust boundaries, error handling that prevents data
 loss, security, accessibility, the calibration real hardware needs, anything
 the user asked for.
 
+Also never cut context: **update the project's context files every time you do
+something** (AGENTS.md / NOTES.md / README.md or their equivalents) — a dated
+log entry plus the reference sections your change affects, in the same change.
+The next agent or account starts from those files, not from your chat.
+
 ### Levels
 
 | Level | Behavior |
