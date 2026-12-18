@@ -305,7 +305,6 @@ body.panel-floating #panelDock .to-dock { display: block; }
 #menu hr { border: 0; border-top: 1px solid var(--paper-2); margin: 4px 2px; }
 #menu .label { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-soft); padding: 6px 10px 3px; }
 #menu button.folder-head { font-weight: 600; align-items: center; justify-content: flex-start; }
-#menu button.folder-head .hint { margin-left: auto; }
 #menu button.folder-head svg { width: 15px; height: 15px; flex: none; }
 #menu button.folder-head .logo-bg { fill: var(--paper-2); }
 #menu button.folder-head .logo-tree { fill: var(--ink); }

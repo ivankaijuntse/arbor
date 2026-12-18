@@ -21,15 +21,14 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
-- **2026-12-18** — Folders in the spaces menu are collapsible, at the
-  owner's request: clicking a folder header toggles it (`toggleFolder` in
-  `js/search.js`, header in `js/spaces.js`), hiding its spaces behind a
-  chevron and count; state persists in `store.collapsedFolders` (validated
-  in `decodeStore`, merged across tabs like `spaceFolders`, not in backups).
-  Rename/delete moved to right-click on the header (`onContext` in
-  `showMenu`, `js/canvas.js`), and the folder menu also offers
-  collapse/expand. Folder test extended: collapse hides spaces, survives
-  reload, expands again, delete via right-click. Checks: full suite local.
+- **2026-12-18** — Auto-connect audit fixes: title mentions also match
+  the basename after the last ` / ` (subfolder imports title notes
+  `Sub / Name`, but other notes mention just `Name`; without this the
+  keyword fallback could link backwards), and candidate generation uses
+  an inverted index over distinctive terms instead of comparing every
+  pair — 2,000 synthetic notes went from ~8.8s of frozen tab to ~86ms,
+  same connections on the test set. Regression test for subfolder
+  basename matching.
 - **2026-12-18** — Import auto-connect (`suggestImportLinks` in
   `js/spaces.js`, called by `importDocuments`): imported notes are analyzed
   locally — title mentions (multi-word titles strongest; single-word only
@@ -527,10 +526,7 @@ purpose (the owner asked for no arrows or curves).
   indented; no extra per-folder lines. `＋ New folder` creates an empty folder.
   Drag a space onto a folder header (or a space in it) to file it, and onto
   the **Spaces** label or an unfiled space to unfile it. Clicking a folder
-  header collapses/expands it (`store.collapsedFolders`, local UI state,
-  chevron + hidden count on the header, `aria-expanded`); right-clicking it
-  opens rename/delete (spaces become unfiled, never deleted), which also
-  offers collapse/expand.
+  header renames or deletes it (spaces become unfiled, never deleted).
   Duplicate folder names are refused case-insensitively. A new space inherits
   the current space's folder. Dragging hides in previews/read-only.
 - **Import documents** (spaces menu, Folder or Files; or drop a folder /
@@ -730,8 +726,7 @@ space = { id, name, created, updated, rootId, oppositions: [[id, id], ...],
           nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created,
                            collapsed?: true, pinned?: true, color?: 1..6 } } }
 store = { spaces: {id: space}, order: [id], folders: [{id, name}],
-          spaceFolders: {spaceId: folderId}, collapsedFolders: {folderId: true},
-          currentId, views: {spaceId: {x,y,k}},
+          spaceFolders: {spaceId: folderId}, currentId, views: {spaceId: {x,y,k}},
           helpHidden, theme: 'dark'|'light'|null, spaceThemes: {spaceId: 'dark'|'light'},
           autoTidy: {spaceId: true}, panelPos: 'right'|{x,y}|null,
           panelSizes: {dock?, width?, height?, top?, sheet?},

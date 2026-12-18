@@ -174,18 +174,9 @@ function fileSpaceIn(id, folderId) {
   saveNow();
   openSpacesMenu();
 }
-function toggleFolder(folder) {
-  store.collapsedFolders = store.collapsedFolders || {};
-  if (store.collapsedFolders[folder.id]) delete store.collapsedFolders[folder.id];
-  else store.collapsedFolders[folder.id] = true;
-  pendingEdits();
-  saveNow();
-  openSpacesMenu();
-}
 function folderMenu(folder, x, y) {
   showMenu([
     { label: folder.name },
-    { text: store.collapsedFolders?.[folder.id] ? 'Expand folder' : 'Collapse folder', run: () => toggleFolder(folder) },
     { text: 'Rename folder', run: () => {
       const name = (prompt('Folder name', folder.name) || '').trim();
       if (!name || name === folder.name) { openSpacesMenu(); return; }
@@ -199,7 +190,6 @@ function folderMenu(folder, x, y) {
       const count = store.order.filter(id => store.spaceFolders[id] === folder.id).length;
       if (!confirm(`Delete the folder “${folder.name}”? Its ${count === 1 ? 'space stays' : count + ' spaces stay'} in Arbor, just unfiled.`)) { openSpacesMenu(); return; }
       store.folders = store.folders.filter(f => f.id !== folder.id);
-      if (store.collapsedFolders) delete store.collapsedFolders[folder.id];
       for (const id of Object.keys(store.spaceFolders)) {
         if (store.spaceFolders[id] === folder.id) delete store.spaceFolders[id];
       }
