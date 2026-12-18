@@ -1233,6 +1233,23 @@ test('Auto tidy uncrosses shared branches without moving either root or changing
   assert.deepEqual(await readGraph(page), after);
 });
 
+test('Auto tidy lays siblings out in stored order, ignoring current positions', async t => {
+  // Stored order b, c, d, but they currently sit in the reverse angular order.
+  const page = await layoutExample(t, [
+    ['a', [], 0, 0], ['b', ['a'], -94, 54], ['c', ['a'], 94, 54], ['d', ['a'], 0, -108],
+  ]);
+  await page.click('#autoTidyBtn');
+  const after = await readGraph(page);
+  const angle = id => Math.atan2(after[id].y - after.a.y, after[id].x - after.a.x);
+  // Canonical fan from the top: b, then c, then d, evenly spaced.
+  assert.ok(Math.abs(angle('b') + Math.PI / 2) < 1e-6);
+  assert.ok(Math.abs(angle('c') - Math.PI / 6) < 1e-6);
+  assert.ok(Math.abs(angle('d') - 5 * Math.PI / 6) < 1e-6);
+  await page.click('#autoTidyBtn');
+  await page.click('#autoTidyBtn');
+  assert.deepEqual(await readGraph(page), after);
+});
+
 test('Auto tidy counts crossing oppositions on a dark phone and stays stable after reload', async t => {
   const pairs = [['c', 'd'], ['a', 'e']];
   const page = await layoutExample(t, [

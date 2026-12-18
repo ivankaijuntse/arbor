@@ -515,7 +515,8 @@ $('#autoTidyBtn').onclick = () => {
     store.autoTidy[space.id] = true;
     discardFreshIfBlank();
     checkpoint();
-    runTidy();
+    tidyFresh = true;
+    try { runTidy(); } finally { tidyFresh = false; }
     commit();
     toast('Auto tidy is on for this space: it re-tidies after every change.');
   }

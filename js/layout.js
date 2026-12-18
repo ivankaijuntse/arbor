@@ -13,9 +13,12 @@
      make a pentagon, whose lines draw a star), and their ordinary
      branches fan outwards, away from it. A group that joins separate
      parts of the tree just sits between its parents.
-   Siblings keep the order in which they currently sit around their
-   parent, so tidying evens out the user's arrangement rather than
-   reshuffling it. */
+   Manual Tidy keeps siblings in the order in which they currently sit
+   around their parent, evening out the user's arrangement. Auto tidy
+   (tidyFresh) ignores current positions instead: siblings take their
+   stored order and every choice prefers the tidier result over the
+   smaller move, so the layout comes from the graph alone. Roots, pins
+   and a just-dragged branch stay anchored either way. */
 const TAU = 2 * Math.PI;
 /** The direction a note "grows" in: the average heading from its parents to it (0 without parents). */
 function directionInto(n) {
@@ -73,7 +76,7 @@ function placeBetweenParents(id, avoid = []) {
   // Nearest clear spot on each side; the preferred side wins unless the other is much closer.
   const nearest = sign => { let t = 0; while (t < 1e5 && !clearAt(mx + sign * ax * t, my + sign * ay * t)) t += 4; return t; };
   const tp = nearest(1), tn = nearest(-1);
-  const lean = hl ? Math.abs(ax * hx + ay * hy) : 0;   // how strongly the parents favour the + side
+  const lean = !tidyFresh && hl ? Math.abs(ax * hx + ay * hy) : 0;   // how strongly the parents favour the + side
   const t = tn * (1 + lean) < tp ? -tn : tp;
   n.x = mx + ax * t; n.y = my + ay * t;
 }
@@ -161,7 +164,7 @@ function placeGroup(group, rootId, region, settled, allowShape = true) {
   //    Place it directly on a regular polygon, keeping the anchor fixed.
   if (anchors.length === 1 && count === members.length * (members.length - 1)) {
     const a = T(anchors[0]), first = T(free[0]);
-    const heading = Math.atan2(first.y - a.y, first.x - a.x);
+    const heading = tidyFresh ? -Math.PI / 2 : Math.atan2(first.y - a.y, first.x - a.x);
     const step = TAU / members.length;
     free.forEach((id, i) => {
       const angle = heading + Math.PI + (i + 1) * step;
@@ -440,7 +443,7 @@ function reduceCrossings(region, roots, core, starts) {
   }
   // A new direction must keep the same sibling order on the next Tidy.
   function staysInFan(p, x, y) {
-    if (core.has(p.id)) return true;
+    if (tidyFresh || core.has(p.id)) return true;
     const parent = T(T(p.id).parents[0]);
     const start = starts.get(parent.id) ?? directionInto(parent) - Math.PI;
     const angle = (x, y) => ((Math.atan2(y - parent.y, x - parent.x) - start) % TAU + TAU) % TAU;
@@ -485,11 +488,13 @@ function reduceCrossings(region, roots, core, starts) {
       for (const [dx, dy] of offsets) {
         budget -= work;
         if (budget < 0) return;
-        const cost = (dx * dx + dy * dy) * moving.size;
-        if (best && best.gain >= before && best.cost <= cost + 1e-6) continue;
+        // Manual Tidy prefers the smaller move; Auto tidy prefers shorter lines.
+        let cost = (dx * dx + dy * dy) * moving.size;
+        if (!tidyFresh && best && best.gain >= before && best.cost <= cost + 1e-6) continue;
         if (!staysInFan(list[0], list[0].x + dx, list[0].y + dy)) continue;
         for (const p of list) { p.x += dx; p.y += dy; }
         for (const p of swap) { p.x -= dx; p.y -= dy; }
+        if (tidyFresh) cost = changed.reduce((sum, l) => sum + Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y), 0);
         if (!tiesCross(e, f) && clear()) {
           const gain = before - crossings();
           if (gain > 0 && (!best || gain > best.gain || (gain === best.gain && cost < best.cost - 1e-6))) {
@@ -569,7 +574,7 @@ function tidyPositions(id, roots = new Set([id])) {
     const fixed = n.parents.concat(n.children.filter(c => core.has(c)));
     const { start, slots } = branchSlots(n, fixed, kids.length);
     starts.set(n.id, start);
-    orderAround(kids, origin, start);
+    if (!tidyFresh) orderAround(kids, origin, start);
     kids.forEach((c, i) => fitBranch(n, trees.get(c), slots[i], obstacles));
   }
   reduceCrossings(region, roots, core, starts);
@@ -740,7 +745,10 @@ function runTidy(id = null, fixed = null) {
    undo step. */
 const autoTidyOn = () => !readOnly() && !!store.autoTidy[space.id];
 function autoTidy(moving = null) {
-  if (autoTidyOn()) runTidy(null, moving && fixedAfterDrag(moving));
+  if (!autoTidyOn()) return;
+  tidyFresh = true;
+  try { runTidy(null, moving && fixedAfterDrag(moving)); }
+  finally { tidyFresh = false; }
 }
 function updateAutoTidySwitch() { $('#autoTidyBtn').setAttribute('aria-checked', String(shareSettings(space).autoTidy)); }
 function canTidy(id) {
