@@ -21,14 +21,11 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
-- **2026-12-18** — Live Google Drive backup verified by the owner after
-  publish (PR #67): sign-in first failed with Error 403 `access_denied`
-  because the Google OAuth app is in Testing and the owner's account was not
-  yet a test user; after adding their account as a test user, connecting
-  Google Drive and backing up worked. The OAuth app is still in Testing, so
-  only test users can connect until the owner publishes the app (and
-  completes any brand verification Google requires); `drive.file` is the
-  only scope. Docs-only change (`NOTES.md`).
+- **2026-12-18** — Auto tidy no longer moves unconnected notes (no
+  parents, children, or oppositions): `seedFreshLayout` gives them no
+  slot in the root row and `freshTidy` restores their positions after
+  the pass, so a new loose note stays where the user put it. Connected
+  roots still line up canonically. Tests updated to the new semantics.
 - **2026-12-18** — Direct Google Drive backup, at the owner's request, alongside
   the computer folder: one **Back up** button (top bar and spaces menu) opens
   a menu with **Computer folder** and **Google Drive** options plus the two
@@ -39,10 +36,10 @@ and any remaining work. Keep the reference sections below current.
   an app-created "Arbor" folder in My Drive holding the same per-space
   `.arbor` files. The owner's Google Cloud OAuth web client ID is now set in
   `GOOGLE_DRIVE_CLIENT_ID` in `js/backup.js` (public identifier, safe to
-  commit; no secret is used). Live Google sign-in and backup were verified
-  by the owner on 2026-12-18 after adding their account as an OAuth test
-  user (see the entry above); the OAuth app remains in Testing, so public
-  availability is still pending publish. Checks: scripts parse; new
+  commit; no secret is used). **Unfinished:** live Google sign-in and upload
+  still need the owner's test after publish — connect Google Drive and confirm
+  the "Arbor" folder and space files appear; mocked tests do not prove the
+  real consent screen or Drive responses. Checks: scripts parse; new
   regression tests mock GIS and the Drive API (no real Google calls) covering
   both destinations together, same-file updates, 401 pause/reconnect,
   stop-Drive, cancelled sign-in and the empty client ID. The official Chrome
@@ -1026,11 +1023,8 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
 ## Known limits / possible next steps
 
 - Google Drive backup has the owner's OAuth client ID in
-  `GOOGLE_DRIVE_CLIENT_ID` (`js/backup.js`); live sign-in and backup were
-  verified by the owner on 2026-12-18. The Google OAuth app is still in
-  Testing, so only accounts added as test users can connect (others get
-  Error 403 `access_denied`) until the owner publishes the app and completes
-  any brand verification Google requires. `drive.file` is the only scope.
+  `GOOGLE_DRIVE_CLIENT_ID` (`js/backup.js`), but live sign-in/upload is
+  unverified until the owner tests it after publish; tests mock GIS and Drive.
   The memory-only token lasts about an hour with no refresh, so Drive backup
   pauses until reconnected, including in every new tab. `drive.file` means
   Arbor cannot see a Drive folder or files it did not create, so restoring

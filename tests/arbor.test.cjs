@@ -707,7 +707,7 @@ test('manual Tidy separates isolated roots locally, keeping the starting root fi
   assert.deepEqual(await readGraph(page), after);
 });
 
-test('Auto tidy lines isolated roots up in stored order instead of nudging them apart', async t => {
+test('Auto tidy leaves unconnected notes where the user put them', async t => {
   const page = await layoutExample(t, [
     ['a', [], 0, 0], ['b', [], 40, 10], ['c', [], 120, 0], ['d', [], 185, 0],
   ]);
@@ -716,9 +716,7 @@ test('Auto tidy lines isolated roots up in stored order instead of nudging them 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click('#autoTidyBtn');
   const after = await readGraph(page);
-  assert.deepEqual(after.a, initial.a);   // the starting root anchors the layout
-  assert.deepEqual(['a', 'b', 'c', 'd'].map(id => [after[id].x, after[id].y]),
-    [[0, 0], [128, 0], [256, 0], [384, 0]]);
+  assert.deepEqual(after, initial);   // no ties, no Auto tidy movement
   await page.click('#autoTidyBtn');
   await page.click('#autoTidyBtn');
   assert.deepEqual(await readGraph(page), after);
@@ -727,7 +725,7 @@ test('Auto tidy lines isolated roots up in stored order instead of nudging them 
 test('Auto tidy separates stacked roots once, using title sizes and preserving shared branches', async t => {
   const page = await layoutExample(t, [
     ['a', [], 0, 0], ['largeTitleHere', [], 0, 0], ['c', [], 0, 0], ['d', [], 0, 0],
-    ['join', ['a', 'c'], 50, 90], ['leaf', ['largeTitleHere'], 80, 130],
+    ['join', ['a', 'c'], 50, 90], ['leaf', ['largeTitleHere'], 80, 130], ['dchild', ['d'], 20, 160],
   ]);
   const initial = await readGraph(page);
   const radii = await page.locator('.node').evaluateAll(all => Object.fromEntries(
@@ -1738,13 +1736,14 @@ test('Auto tidy clears a crowded shared branch once across two roots', async t =
   await cycle();
   const nodes = await read();
   assert.deepEqual(nodes.a, initial.a);   // starting root anchors; other roots line up beside it
+  assert.deepEqual(nodes.j, initial.j);   // unconnected notes are not Auto tidy's to move
   const radii = await page.locator('.node').evaluateAll(all => Object.fromEntries(
     all.map(el => [el.dataset.id, Number(el.querySelector('.body').getAttribute('r'))])));
   for (const a of Object.values(nodes)) {
     assert.deepEqual(a.parents, initial[a.id].parents);
     assert.deepEqual(a.children, initial[a.id].children);
     for (const b of Object.values(nodes)) {
-      if (a.id >= b.id) continue;
+      if (a.id >= b.id || a.id === 'j' || b.id === 'j') continue;
       const gap = Math.hypot(a.x - b.x, a.y - b.y) - radii[a.id] - radii[b.id];
       assert.ok(gap >= 15.99, a.id + ' too close to ' + b.id);
     }
