@@ -923,7 +923,9 @@ $('#loadExample').onclick = () => {
   const sk = add('Skepticism', 'We cannot rule out radical deception, so perhaps we know nothing about the external world.', root);
   add('“Here is one hand”', 'Moore: I am more certain that I have hands than I am of any premise in the skeptic’s argument.', sk);
   add('Contextualism', '“Knows” shifts with conversational standards. The skeptic raises the standards without refuting everyday knowledge.', sk);
-  tidyPositions(root);
+  // The example button only shows in an empty space, so lay the example
+  // out the way Auto tidy would: turning Auto tidy on must not move it.
+  freshTidy();
   commit();
   fit();
 };
