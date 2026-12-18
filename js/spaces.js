@@ -19,11 +19,15 @@ function openSpacesMenu() {
     ...unfiled.map(id => spaceItem(id, false)),
     ...store.folders.flatMap(folder => {
       const ids = store.order.filter(id => store.spaceFolders[id] === folder.id);
+      const collapsed = !!store.collapsedFolders?.[folder.id];
       return [
-        { text: folder.name, icon: 'tree', className: 'folder-head',
+        { text: folder.name, icon: 'tree', className: 'folder-head', expanded: !collapsed,
+          hint: collapsed ? '▸ ' + ids.length : '▾',
+          current: collapsed && ids.includes(space.id) && !preview,
           ...(canFile ? { onDrop: id => fileSpaceIn(id, folder.id) } : {}),
-          run: () => folderMenu(folder, r.left, r.bottom + 6) },
-        ...ids.map(id => spaceItem(id, true)),
+          onContext: () => folderMenu(folder, r.left, r.bottom + 6),
+          run: () => toggleFolder(folder) },
+        ...(collapsed ? [] : ids.map(id => spaceItem(id, true))),
       ];
     }),
     '-',
