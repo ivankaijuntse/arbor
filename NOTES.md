@@ -37,8 +37,7 @@ and any remaining work. Keep the reference sections below current.
   nothing. Per-file `modifiedTime`/`size`/`md5Checksum` are tracked in
   `store.backup.drive.files` (old `{id, name}` entries migrate by one
   download-and-compare); damaged/oversized cloud files are counted and
-  skipped, never deleting local spaces. Also restores the verified-live-Drive
-  notes from PR #68, which PR #69's snapshot merge had reverted. Checks:
+  skipped, never deleting local spaces. Checks:
   scripts parse; mocked GIS/Drive regression test covers 401 during the
   check, Cancel, Keep local, no re-ask, changed-cloud re-ask, Use cloud
   (replace/add/keep, history retained) and a fresh device choosing cloud.
@@ -53,7 +52,7 @@ and any remaining work. Keep the reference sections below current.
   Google Drive and backing up worked. The OAuth app is still in Testing, so
   only test users can connect until the owner publishes the app (and
   completes any brand verification Google requires); `drive.file` is the
-  only scope. (Restored after PR #69's merge reverted PR #68's entry.)
+  only scope.
 - **2026-12-18** — Auto tidy no longer moves unconnected notes (no
   parents, children, or oppositions): `seedFreshLayout` gives them no
   slot in the root row and `freshTidy` restores their positions after
