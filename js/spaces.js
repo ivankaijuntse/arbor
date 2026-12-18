@@ -19,15 +19,11 @@ function openSpacesMenu() {
     ...unfiled.map(id => spaceItem(id, false)),
     ...store.folders.flatMap(folder => {
       const ids = store.order.filter(id => store.spaceFolders[id] === folder.id);
-      const collapsed = !!store.collapsedFolders?.[folder.id];
       return [
-        { text: folder.name, icon: 'tree', className: 'folder-head', expanded: !collapsed,
-          hint: collapsed ? '▸ ' + ids.length : '▾',
-          current: collapsed && ids.includes(space.id) && !preview,
+        { text: folder.name, icon: 'tree', className: 'folder-head',
           ...(canFile ? { onDrop: id => fileSpaceIn(id, folder.id) } : {}),
-          onContext: () => folderMenu(folder, r.left, r.bottom + 6),
-          run: () => toggleFolder(folder) },
-        ...(collapsed ? [] : ids.map(id => spaceItem(id, true))),
+          run: () => folderMenu(folder, r.left, r.bottom + 6) },
+        ...ids.map(id => spaceItem(id, true)),
       ];
     }),
     '-',
@@ -629,24 +625,51 @@ function suggestImportLinks(notes) {
     return { v, norm: Math.sqrt(norm) };
   });
   const candidates = [];
-  notes.forEach((note, i) => {
-    const text = ' ' + note.text.toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ';
-    notes.forEach((other, j) => {
-      if (i === j) return;
-      const title = other.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-      // A title mention is the strongest signal; skip generic one-word titles
-      // that are also common words in the stop list.
+  // Title mentions, indexed by normalized title (and by the basename after
+  // the last " / ", since subfolder imports title notes "Sub / Name" but
+  // other notes mention just "Name"). Scan each text's word n-grams.
+  const byTitle = new Map();
+  notes.forEach((note, j) => {
+    for (const raw of [note.title, note.title.split(' / ').pop()]) {
+      const title = raw.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      if (title.length < 4 || IMPORT_STOP.has(title)) continue;
       const single = !title.includes(' ');
-      if (title.length >= 4 && !IMPORT_STOP.has(title) && text.includes(' ' + title + ' ')
-          && (!single || (df.get(title) || 0) <= Math.max(2, notes.length / 4)))
-        candidates.push({ parent: j, child: i, score: single ? 1.2 : 2 });
-    });
+      if (single && (df.get(title) || 0) > Math.max(2, notes.length / 4)) continue;
+      if (!byTitle.has(title)) byTitle.set(title, []);
+      byTitle.get(title).push({ j, score: single ? 1.2 : 2 });
+    }
   });
-  for (let i = 0; i < notes.length; i++) for (let j = i + 1; j < notes.length; j++) {
+  const maxTitleWords = Math.max(1, ...[...byTitle.keys()].map(t => t.split(' ').length));
+  notes.forEach((note, i) => {
+    const textWords = note.text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ');
+    const seen = new Set();
+    for (let a = 0; a < textWords.length; a++)
+      for (let len = 1; len <= maxTitleWords && a + len <= textWords.length; len++) {
+        const hits = byTitle.get(textWords.slice(a, a + len).join(' '));
+        if (hits) for (const { j, score } of hits)
+          if (j !== i && !seen.has(j)) { seen.add(j); candidates.push({ parent: j, child: i, score }); }
+      }
+  });
+  // Keyword similarity via an inverted index over terms that are not too
+  // common to be distinctive, so large imports stay fast instead of O(n^2).
+  const dots = new Map();
+  const postings = new Map();
+  vectors.forEach(({ v }, i) => {
+    for (const [w, weight] of v) {
+      if (df.get(w) > Math.max(20, notes.length / 4)) continue;
+      if (!postings.has(w)) postings.set(w, []);
+      postings.get(w).push([i, weight]);
+    }
+  });
+  for (const list of postings.values())
+    for (let a = 0; a < list.length; a++) for (let b = a + 1; b < list.length; b++) {
+      const key = list[a][0] * notes.length + list[b][0];
+      dots.set(key, (dots.get(key) || 0) + list[a][1] * list[b][1]);
+    }
+  for (const [key, dot] of dots) {
+    const i = Math.floor(key / notes.length), j = key % notes.length;
     const a = vectors[i], b = vectors[j];
     if (!a.norm || !b.norm) continue;
-    let dot = 0;
-    for (const [w, weight] of a.v) if (b.v.has(w)) dot += weight * b.v.get(w);
     const score = dot / (a.norm * b.norm);
     if (score < 0.35) continue;
     // Broader note (more distinct terms) becomes the parent.

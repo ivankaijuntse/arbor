@@ -915,22 +915,10 @@ test('folders organize spaces in the menu, persist, and ride along in backups', 
   await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('already here'));
   assert.equal(await page.evaluate(k => JSON.parse(localStorage.getItem(k)).folders.length, key), 2);
 
-  // Clicking a folder header collapses it; the state persists across reload.
-  await page.click('#spacesBtn');
-  await page.locator('#menu button.folder-head', { hasText: 'Philosophy' }).click();
-  assert.ok(!(await page.locator('#menu').textContent()).includes('Filed space'));
-  assert.equal(await page.locator('#menu button.folder-head', { hasText: 'Philosophy' })
-    .getAttribute('aria-expanded'), 'false');
-  await page.reload();
-  await editable(page);
-  await page.click('#spacesBtn');
-  assert.ok(!(await page.locator('#menu').textContent()).includes('Filed space'));
-  await page.locator('#menu button.folder-head', { hasText: 'Philosophy' }).click();
-  assert.ok((await page.locator('#menu').textContent()).includes('Filed space'));
-
-  // Deleting a folder (right-click menu) unfiles its spaces without deleting them.
+  // Deleting a folder unfiles its spaces without deleting them.
   page.once('dialog', d => d.accept());
-  await page.locator('#menu button.folder-head', { hasText: 'Ethics' }).click({ button: 'right' });
+  await page.click('#spacesBtn');
+  await page.locator('#menu button.folder-head', { hasText: 'Ethics' }).click();
   await page.getByRole('menuitem', { name: 'Delete folder' }).click();
   await page.waitForFunction(k => {
     const s = JSON.parse(localStorage.getItem(k));
@@ -939,7 +927,7 @@ test('folders organize spaces in the menu, persist, and ride along in backups', 
   await page.reload();
   await editable(page);
   await page.click('#spacesBtn');
-  assert.ok((await page.locator('#menu button.folder-head').textContent()).startsWith('Philosophy'));
+  assert.equal(await page.locator('#menu button.folder-head').textContent(), 'Philosophy');
 });
 
 test('tidiness score and space statistics describe the layout', async t => {
@@ -1177,6 +1165,26 @@ test('importing documents offers connections from their text', async t => {
   assert.deepEqual(graph['Virtue ethics'], []);
   assert.deepEqual(graph['Cooking rice'], []);
   assert.match(await page.textContent('#toast'), /with 1 connection from their text/);
+});
+
+test('import auto-connect matches subfolder titles by basename', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'arbor-connect-sub-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const folder = join(root, 'Docs');
+  mkdirSync(join(folder, 'Ethics'), { recursive: true });
+  writeFileSync(join(folder, 'Ethics', 'Virtue ethics.md'),
+    'Virtue ethics says character and habit matter for flourishing.');
+  writeFileSync(join(folder, 'Habit.md'),
+    'Habit shapes character. Virtue ethics treats habit as moral education.');
+  const page = await example(t);
+  page.on('dialog', dialog => dialog.accept());
+  await page.setInputFiles('#docFolderInput', folder);
+  await page.waitForFunction(() => Object.keys(Arbor.space.nodes).length === 2
+    && Object.values(Arbor.space.nodes).some(n => n.parents.length));
+  const graph = await page.evaluate(() => Object.fromEntries(
+    Object.values(Arbor.space.nodes).map(n => [n.title,
+      n.parents.map(id => Arbor.space.nodes[id].title)])));
+  assert.deepEqual(graph['Habit'], ['Ethics / Virtue ethics']);
 });
 
 test('exports as Markdown, SVG and PNG', async t => {
