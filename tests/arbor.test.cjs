@@ -1250,6 +1250,17 @@ test('Auto tidy lays siblings out in stored order, ignoring current positions', 
   assert.deepEqual(await readGraph(page), after);
 });
 
+test('Auto tidy keeps a dragged branch where it was dropped', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], 400, 400], ['b', ['a'], 400, 292], ['c', ['a'], 494, 454], ['d', ['a'], 306, 454],
+  ], [], dragView);
+  await page.click('#autoTidyBtn');
+  const initial = await readGraph(page);
+  await dragNote(page, 'b', 220, 160);
+  const after = await readGraph(page);
+  assert.deepEqual(after.b, { ...initial.b, x: initial.b.x + 220, y: initial.b.y + 160 });
+});
+
 test('Auto tidy counts crossing oppositions on a dark phone and stays stable after reload', async t => {
   const pairs = [['c', 'd'], ['a', 'e']];
   const page = await layoutExample(t, [

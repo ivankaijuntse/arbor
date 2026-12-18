@@ -485,6 +485,8 @@ function reduceCrossings(region, roots, core, starts) {
         return true;
       }
       const before = crossings();
+      const lengthBefore = tidyFresh
+        ? changed.reduce((sum, l) => sum + Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y), 0) : 0;
       for (const [dx, dy] of offsets) {
         budget -= work;
         if (budget < 0) return;
@@ -494,7 +496,8 @@ function reduceCrossings(region, roots, core, starts) {
         if (!staysInFan(list[0], list[0].x + dx, list[0].y + dy)) continue;
         for (const p of list) { p.x += dx; p.y += dy; }
         for (const p of swap) { p.x -= dx; p.y -= dy; }
-        if (tidyFresh) cost = changed.reduce((sum, l) => sum + Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y), 0);
+        // Delta, not total, so candidates moving different groups compare fairly.
+        if (tidyFresh) cost = changed.reduce((sum, l) => sum + Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y), 0) - lengthBefore;
         if (!tiesCross(e, f) && clear()) {
           const gain = before - crossings();
           if (gain > 0 && (!best || gain > best.gain || (gain === best.gain && cost < best.cost - 1e-6))) {
