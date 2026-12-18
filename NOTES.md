@@ -21,6 +21,26 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-18** — Direct Google Drive backup, at the owner's request, alongside
+  the computer folder: one **Back up** button (top bar and spaces menu) opens
+  a menu with **Computer folder** and **Google Drive** options plus the two
+  downloads; both destinations can run at once (`openBackupMenu`,
+  `connectDrive`, `writeDriveBackup` in `js/backup.js`; multi-tab handling in
+  `syncStore`, `js/store.js`; CSP in `index.html`). Drive uses Google Identity
+  Services loaded on demand, `drive.file` scope only, a memory-only token, and
+  an app-created "Arbor" folder in My Drive holding the same per-space
+  `.arbor` files. The owner's Google Cloud OAuth web client ID is now set in
+  `GOOGLE_DRIVE_CLIENT_ID` in `js/backup.js` (public identifier, safe to
+  commit; no secret is used). **Unfinished:** live Google sign-in and upload
+  still need the owner's test after publish — connect Google Drive and confirm
+  the "Arbor" folder and space files appear; mocked tests do not prove the
+  real consent screen or Drive responses. Checks: scripts parse; new
+  regression tests mock GIS and the Drive API (no real Google calls) covering
+  both destinations together, same-file updates, 401 pause/reconnect,
+  stop-Drive, cancelled sign-in and the empty client ID. The official Chrome
+  suite runs in CI on the PR (no Chrome in the implementing workspace; an
+  equivalent sandbox run passed the backup/CSP tests, with 13 pre-existing
+  sandbox-artifact failures reproducing on clean `main`).
 - **2026-12-18** — Fixed the union-find `find` from the audit fixes below:
   it was recursive, so a very large import whose last note mentions the
   chain's first note still overflowed the stack (the plain chain never
@@ -632,15 +652,34 @@ purpose (the owner asked for no arrows or curves).
   or initialize folder backups while `recovery` is set. `replaceDamaged` checks
   that the primary record is unchanged under the store lock and asks for consent
   before replacing it. Keep recovery data local and separate from `backupDir`.
-- **Back up automatically** (Chrome and Edge on a computer, via the File System Access API):
-  - You pick a folder once, ideally one synced by OneDrive or Google Drive.
-  - Arbor writes every space there 3 seconds after a change, as
-    `<name> (<id8>).arbor`, in the normal space-file format. (Files written
-    by older versions as `.arbor.json` are replaced on the next backup.)
-  - Renaming a space replaces its file. Deleted spaces keep their last file.
-  - The folder handle is stored in IndexedDB (`arbor` db, `kv` store, key `backupDir`).
-  - After a browser restart, the browser may ask again: the top bar shows
-    **Backup paused**; click it to resume.
+- **Back up** (top bar, or the spaces menu) opens one menu with two
+  independent automatic destinations, either or both at once, plus the two
+  downloads below. Each shows its state there (change/resume/stop for the
+  computer folder, connect/reconnect/stop for Google Drive).
+  - **Computer folder** (Chrome and Edge on a computer, via the File System
+    Access API): you pick a folder once, ideally one synced by OneDrive or
+    Google Drive. The handle is stored in IndexedDB (`arbor` db, `kv` store,
+    key `backupDir`); after a browser restart the browser may ask again.
+  - **Google Drive** (any browser): sign in with Google Identity Services,
+    loaded only when chosen, with the `drive.file` scope only — Arbor can
+    see and change just the folder and files it creates. It finds or creates
+    an "Arbor" folder in My Drive (marked `appProperties.arborBackupFolder`,
+    oldest match wins, so reconnects and other browsers reuse it; existing
+    space files there are adopted by `appProperties.arborSpaceId` instead of
+    duplicated) and updates each space's file by stored Drive file ID,
+    recreating it if it was deleted in Drive. The access token is memory-only
+    (never localStorage/IndexedDB) and lasts about an hour; there is no
+    backend or refresh token, so on expiry, a 401, or in a new tab the Drive
+    backup is paused until the user reconnects. Stopping it clears the token
+    and config; files already in Drive stay. Restoring from Drive means
+    downloading the `.arbor` file and opening it as usual.
+  - Either way Arbor writes every space 3 seconds after a change, as
+    `<name> (<hash>).arbor`, in the normal space-file format, skipping
+    unchanged spaces. (Folder files written by older versions as
+    `.arbor.json` are replaced on the next backup.) Renaming a space renames
+    its file; deleted spaces keep their last file. Both destinations write
+    under the same Web Lock; a Drive config change in another tab pauses or
+    clears this tab's token instead of overwriting the files map.
 - **Download all spaces** works in every browser. It saves one binary file,
   `Arbor backup <date>.arbor`, carrying the same
   `{ format: 'arbor-backup', version, created, spaces: [...] }` object.
@@ -650,11 +689,10 @@ purpose (the owner asked for no arrows or curves).
   opposition and shared settings count as changes.
   Restoring merges folders by ID, then by name, and files restored spaces
   (including unchanged ones) accordingly.
-- **Download protected backup** (spaces menu) encrypts the all-space backup
-  with a password (same envelope as protected shares; sealed payload starts
-  with `B` + compression flag). Opening it asks for the password, then for
-  restore confirmation. The password is currently entered via `prompt()`
-  (plaintext) — see Known limits.
+- **Download protected backup** (under **Back up**) encrypts the all-space
+  backup with a password (same envelope as protected shares; sealed payload
+  starts with `B` + compression flag; masked password dialog). Opening it
+  asks for the password, then for restore confirmation.
 - Opening a backup file with "Open a file" or by dropping it **restores** it.
   Restoring first asks for confirmation with space/note counts and validates
   shape and size caps (`CONFIG.importSpaces`/`importNotes`):
@@ -663,16 +701,16 @@ purpose (the owner asked for no arrows or curves).
   - A changed one comes back as "<name> (from backup)".
 - Backup state shows quietly in the top bar (`#backupStatus`,
   `updateBackupStatus`), like Google Docs' save status: "Back up" until a
-  folder is chosen, then "✓ Backed up" (the folder name is in the tooltip).
-  Clicking it chooses/changes the folder, resumes a paused backup, or
-  downloads a backup, depending on state. Icon only at phone width; hidden
-  in previews and during recovery.
+  destination is set up, then "✓ Backed up" (destinations in the tooltip),
+  "Backing up", or a warning "Backup paused"/"Backup failed" naming the
+  destination. Clicking it opens the Back up menu. Icon only at phone width;
+  hidden in previews and during recovery.
 - **No prompt on open:** earlier versions toasted **Choose folder** on every
   open at the owner's request; on 2026-12-15 the owner asked for something
   less intrusive, so the top-bar status replaced the toasts and the bottom
   "Backed up" pill. Pausing is silent too; only a missing folder or a failed
   write still toasts.
-- **Reminder elsewhere:** in browsers without folder access, the top bar
+- **Reminder:** with neither automatic destination set up, the top bar
   offers **Download backup** after 7 days without a backup, if there are notes.
 
 **Other**
@@ -757,7 +795,7 @@ import/keyboard),
 | Moving and resizing the note panel | `placePanel`, `togglePanelDock`, `startPanelDrag`, `resizedPanel`, `savePanel` |
 | View helpers | `visibleWidth`, `zoomAt`, `fit`, `nodeAt` |
 | Canvas gestures | `dragIds`, pointer handling, linking, pan and box selection |
-| Automatic backup | `chooseBackupFolder`, `runBackup`, `downloadAllSpaces`, `restoreBackup`, `initBackup`, `updateBackupStatus` |
+| Automatic backup | `openBackupMenu`, `chooseBackupFolder`, `connectDrive`, `ensureDriveFolder`, `writeDriveBackup`, `runBackup`, `downloadAllSpaces`, `restoreBackup`, `initBackup`, `updateBackupStatus` |
 | Recovery | `decodeStore`, `rememberStore`, `localCopy`, `showRecovery`, `replaceDamaged` |
 | Version history | `recordVersion`, `openHistory`, `historyDialog`, `historyPreview` |
 | Recently Deleted | `archiveDeletion`, `deletedGraph`, `restoreNotes`, `openTrash`, `restoreTrashItem`, `pruneTrash` |
@@ -782,7 +820,8 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
           helpHidden, theme: 'dark'|'light'|null, spaceThemes: {spaceId: 'dark'|'light'},
           autoTidy: {spaceId: true}, panelPos: 'right'|{x,y}|null,
           panelSizes: {dock?, width?, height?, top?, sheet?},
-          backup: { folder, files: {spaceId: fileName}, last, since } }
+          backup: { folder, files: {spaceId: fileName}, last, since,
+                    drive?: { folderId, files: {spaceId: {id, name}}, last } } }
 ```
 
 - Branches form a DAG. `parents[0]` is the first parent. Each mutual tie is stored once
@@ -970,12 +1009,26 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
     `7aa8e9f`.
   - In testing, desktop Chromium's built-in autocorrect changed nothing; it only underlines.
 - **No cap on the number of parents.** Offered, not requested.
-- **Backup goes to a folder the owner picks.** There is no server, so cloud sync isn't
-  possible. The owner chose the folder option over a daily download or reminders only. It only
-  works in Chrome and Edge on a computer; other browsers get "Download all spaces" and the
-  weekly reminder.
+- **Backup goes where the owner picks.** Originally a folder only (no
+  server, so no cloud sync), in Chrome and Edge on a computer. On 2026-12-18
+  the owner asked for direct Google Drive sign-in as well, behind the same
+  single Back up button; both destinations can run together. Drive backup is
+  the one feature that uploads notes, and only when turned on.
 
 ## Known limits / possible next steps
+
+- Google Drive backup has the owner's OAuth client ID in
+  `GOOGLE_DRIVE_CLIENT_ID` (`js/backup.js`), but live sign-in/upload is
+  unverified until the owner tests it after publish; tests mock GIS and Drive.
+  The memory-only token lasts about an hour with no refresh, so Drive backup
+  pauses until reconnected, including in every new tab. `drive.file` means
+  Arbor cannot see a Drive folder or files it did not create, so restoring
+  is download-then-open, and moving the Arbor folder's files elsewhere
+  orphans them from Arbor's view. Duplicate Arbor folders (e.g. created
+  before appProperties marking) resolve to the oldest. Uploads are multipart,
+  which Google recommends under 5 MB per file; a space file larger than that
+  may be rejected (the computer folder and downloads still work) until
+  resumable uploads are added.
 
 - Document import is plain text only: images, comments, footnotes, headers/
   footers and rich formatting are dropped, and legacy `.doc` and `.pdf` are
@@ -999,11 +1052,17 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
 
 ## Script policy
 
-The early CSP meta tag allows only same-origin scripts (`script-src 'self'`),
+The early CSP meta tag allows same-origin scripts plus the Google Identity
+Services script (`script-src 'self' https://accounts.google.com/gsi/client`),
 same-origin styles plus inline style attributes
-(`style-src 'self' 'unsafe-inline'`), and data images for the favicon. There
-are no inline scripts or style blocks. Keep the policy ahead of the theme
-script and stylesheet. Note `'self'` covers the whole
+(`style-src 'self' 'unsafe-inline'`), data images for the favicon, GIS frames
+(`frame-src https://accounts.google.com/gsi/`) and connections to GIS and the
+Drive API (`connect-src https://accounts.google.com/gsi/
+https://www.googleapis.com`). There are no inline scripts or style blocks.
+The GIS script is inserted dynamically only when the user chooses Google
+Drive backup — that is the trust boundary: until then nothing third-party
+loads and nothing is uploaded. Keep the policy ahead of the theme script and
+stylesheet. Note `'self'` covers the whole
 `ivankaijuntse.github.io` origin, which the homepage shares; the homepage has
 a separate policy that blocks scripts. Both sites share the same browser
 storage origin. Never assume URL paths isolate notes or backup handles.
@@ -1056,7 +1115,7 @@ to a real backup folder.
 | Protected shares | Try wrong passwords, damaged data, cancel and retry. Verify a large space still offers a protected file. |
 | Rendering | Pan a large graph, resize, zoom, cut a line with both ends out of view, undo, then Fit. Check geometry after editing a title and after a slow Tidy animation. |
 | Note panel | Resize each mode, switch modes, reload, shrink and expand the window, then reset one mode. Verify the camera stays still and previews leave preferences intact. |
-| Backup | Use a disposable folder. Restore twice to check deduplication, then change one note and check the conflict copy. |
+| Backup | Use a disposable folder. Restore twice to check deduplication, then change one note and check the conflict copy. For Drive, never test against a real account in the suite; mock GIS and Drive fetch. |
 
 For a layout test with a shared link, use **Save a copy** before running Tidy.
 For delivery and the owner's standing merge preference, follow [AGENTS.md](AGENTS.md).

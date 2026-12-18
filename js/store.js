@@ -177,16 +177,43 @@ function syncStore() {
     const refresh = !preview && !removed && changed(space, remote.spaces[space.id]);
     if (!removed) remote.currentId = store.currentId;
     if (!preview && !removed && !refresh) remote.spaces[space.id] = space;
+    let backupChanged = false;
     if (!changed(store.backup, remote.backup)) remote.backup = store.backup;
-    else if (backupDir && store.backup.folder !== remote.backup.folder) {
-      backupDir = null;
-      backupState = 'off';
-      clearTimeout(backupTimer);
-      backupWritten.clear();
+    else {
+      backupChanged = true;
+      // Another tab changed the backup destinations. Follow it: a folder
+      // this tab no longer owns must not be written, and a Drive token
+      // only ever belongs to the tab that signed in.
+      if (backupDir && store.backup.folder !== remote.backup.folder) {
+        backupDir = null;
+        backupState = 'off';
+        backupPending = false;
+        backupWritten.clear();
+      }
+      const localDrive = store.backup.drive, remoteDrive = remote.backup.drive;
+      if (!remoteDrive?.folderId && localDrive?.folderId) {
+        driveToken = null;
+        driveTokenExpiry = 0;
+        clearTimeout(driveExpiryTimer);
+        driveState = 'off';
+        driveFailed = false; drivePending = false;
+        driveWritten.clear();
+      } else if (remoteDrive?.folderId && localDrive?.folderId !== remoteDrive.folderId) {
+        driveToken = null;
+        driveTokenExpiry = 0;
+        clearTimeout(driveExpiryTimer);
+        driveState = 'paused';
+        driveFailed = false; drivePending = false;
+        driveWritten.clear();
+      } else if (remoteDrive?.folderId && driveState === 'off') {
+        driveState = 'paused';
+      }
+      if (backupState !== 'on' && driveState !== 'on') clearTimeout(backupTimer);
     }
     const panelChanged = changed(store.panelPos, remote.panelPos) || changed(store.panelSizes, remote.panelSizes);
     store = remote;
     baseline = JSON.stringify(store);
+    if (backupChanged && typeof updateBackupStatus === 'function') updateBackupStatus();
     if (panelChanged && !preview) {
       cancelPanelDrag?.();
       placePanel();
