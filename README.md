@@ -182,8 +182,9 @@ temporary. **Save a copy** keeps the original shared state.
   back the toolbar. That first tap on the canvas won't create a note.
 - **Folders** organize spaces in the spaces menu, marked with a small tree.
   **＋ New folder** creates an empty one; drag a space onto a folder to file it,
-  or onto **Spaces** to unfile it. Click a folder to rename or delete it (its
-  spaces stay, just unfiled). A new space made while you are in a filed space
+  or onto **Spaces** to unfile it. Click a folder to collapse or expand it
+  (the count shows how many spaces it hides); right-click it to rename or
+  delete it (its spaces stay, just unfiled). A new space made while you are in a filed space
   joins the same folder. Folders travel in backup files.
 - **Import documents** in the spaces menu turns a folder of documents (or
   several chosen files) into a new space named after the folder: one note per
