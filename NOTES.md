@@ -9,6 +9,11 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-17** — Self-check of the ponytail/context/export work: PR
+  diffs contain only the intended files, live site serves, minimap
+  mentions remain only in historical entries. Fixed: PONYTAIL.md now
+  carries the full MIT notice (not just attribution), ponytail debt also
+  scans the legacy `ponytail:` marker, AGENTS.md intro paragraph break.
 - **2026-12-17** — Added `PONYTAIL.md`, a single-file adaptation of
   DietrichGebert/ponytail (MIT) for Muse and other chatbots: lazy senior
   dev rules, lite/full/ultra levels, plain-language review/audit/debt/gain

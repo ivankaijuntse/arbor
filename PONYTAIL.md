@@ -84,8 +84,9 @@ No slash commands needed; these phrases work in any chat:
   list what can be deleted or shrunk, smallest first. Don't rewrite unasked.
 - **ponytail audit** — same, but over the whole codebase or a named area: find
   dead code, unused options, wrappers and dependencies that a few lines replace.
-- **ponytail debt** — list every `shortcut:` comment in the code with its limit
-  and upgrade trigger, so deferred work stays visible.
+- **ponytail debt** — list every `shortcut:` comment in the code (older code
+  may say `ponytail:`) with its limit and upgrade trigger, so deferred work
+  stays visible. One-shot report; changes nothing.
 - **ponytail gain** — estimate what the lazy version saved (lines, dependencies,
   files not created) versus the obvious full build. Estimates, labelled as such.
 
@@ -101,3 +102,29 @@ never over them. In particular, laziness never cuts:
   same PR, so other agents and accounts can pick the work up cold;
 - delivery: focused PR, checks inspected, auto-merge when clean, live site
   verified, results reported with what was skipped and why.
+
+## License
+
+The rules above are adapted from DietrichGebert/ponytail, MIT License:
+
+> MIT License
+>
+> Copyright (c) 2026 DietrichGebert
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
