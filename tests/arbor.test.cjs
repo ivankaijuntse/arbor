@@ -798,6 +798,18 @@ test('an opposition tie alone attaches a note, and the example shows one', async
   assert.equal(await examplePage.locator('.edge.opposition').count(), 1);
 });
 
+test('turning Auto tidy on does not move the example space', async t => {
+  const page = await example(t);
+  const positions = () => page.evaluate(() => Object.fromEntries(
+    Object.values(Arbor.space.nodes).map(n => [n.title, [n.x, n.y]])));
+  const before = await positions();
+  assert.equal(Object.keys(before).length, 13);
+  assert.equal(await page.locator('.edge.opposition').count(), 1);
+  await page.click('#autoTidyBtn');
+  assert.equal(await page.locator('#autoTidyBtn').getAttribute('aria-checked'), 'true');
+  assert.deepEqual(await positions(), before);
+});
+
 test('backup state sits quietly in the top bar instead of toasts', async t => {
   // Folder backup: the status offers setup, then confirms each backup in place.
   const context = await profile(t);
