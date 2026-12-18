@@ -264,6 +264,8 @@ function showMenu(items, x, y) {
     if (it.className) b.classList.add(it.className);
     if (it.indent) b.style.paddingLeft = '26px';
     b.disabled = !!it.disabled;
+    if (it.expanded !== undefined) b.setAttribute('aria-expanded', String(it.expanded));
+    if (it.onContext) b.oncontextmenu = e => { e.preventDefault(); hideMenu(); it.onContext(); };
     if (it.dragSpace) {
       b.draggable = true;
       b.title = 'Drag onto a folder to file this space, or onto Spaces to unfile it';
