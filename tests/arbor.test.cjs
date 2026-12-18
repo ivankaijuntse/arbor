@@ -942,6 +942,22 @@ test('folders organize spaces in the menu, persist, and ride along in backups', 
   await editable(page);
   await page.click('#spacesBtn');
   assert.ok((await page.locator('#menu button.folder-head').textContent()).startsWith('Philosophy'));
+
+  // In a read-only share preview, folder headers neither toggle nor
+  // offer rename/delete.
+  await page.keyboard.press('Escape');
+  await page.click('#shareBtn');
+  await page.waitForFunction(() => document.querySelector('#shareLink').value.includes('#s='));
+  const link = await page.inputValue('#shareLink');
+  await page.goto(link);
+  await page.waitForSelector('body.previewing');
+  await page.click('#spacesBtn');
+  await page.locator('#menu button.folder-head', { hasText: 'Philosophy' }).click();
+  assert.ok((await page.locator('#menu').textContent()).includes('Filed space'));
+  await page.locator('#menu button.folder-head', { hasText: 'Philosophy' })
+    .evaluate(b => b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+  assert.ok(!(await page.locator('#menu').textContent()).includes('Rename folder'));
+  assert.ok(!await page.evaluate(k => JSON.parse(localStorage.getItem(k)).collapsedFolders?.f1, key));
 });
 
 test('tidiness score and space statistics describe the layout', async t => {

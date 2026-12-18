@@ -21,6 +21,15 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-18** — Audit fixes for PRs #60–#64: folder headers are inert
+  in read-only previews (`toggleFolder`/`folderMenu` guard `readOnly()`,
+  header context menu only when filing is allowed) and long-press opens
+  the folder menu on touch; auto-connect title mentions are indexed by
+  first word (50k-word text + long title: ~1.5s to ~19ms) and the cycle
+  check is iterative with a topological order, switching to one parent
+  per note with union-find above 3,000 notes so a 20,000-note mention
+  chain completes instead of overflowing the stack. Folder test covers
+  the preview guard.
 - **2026-12-18** — Restored collapsible folders (PR #60), silently
   reverted by PR #61's stale-snapshot push; cherry-picked onto current
   main, keeping the auto-connect audit fixes and the Auto tidy rework.
