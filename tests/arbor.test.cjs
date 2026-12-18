@@ -917,8 +917,12 @@ test('one Back up entry offers computer folder and Google Drive, running both', 
         const id = method === 'PATCH' ? existingId : 'drive-file-' + (++drive.seq);
         drive.files[id] = { ...drive.files[id], id, name: meta.name, body: bodyText,
           parents: meta.parents || drive.files[id]?.parents,
-          appProperties: meta.appProperties || drive.files[id]?.appProperties, trashed: false };
-        return reply(200, { id, name: meta.name });
+          appProperties: meta.appProperties || drive.files[id]?.appProperties, trashed: false,
+          modifiedTime: '2026-12-18T01:00:' + String(++drive.seq).padStart(2, '0') + 'Z',
+          size: String(bodyText.length), md5Checksum: 'md5-' + drive.seq };
+        const f = drive.files[id];
+        return reply(200, { id, name: meta.name, modifiedTime: f.modifiedTime,
+          size: f.size, md5Checksum: f.md5Checksum });
       }
       return reply(404, { error: { message: 'unknown endpoint' } });
     };
@@ -983,7 +987,9 @@ test('one Back up entry offers computer folder and Google Drive, running both', 
   assert.deepEqual(spaceFile.parents, [folder.id]);
   assert.match(spaceFile.name, /\.arbor$/);
   assert.equal(drive.saved.drive.folderId, folder.id);
-  assert.deepEqual(Object.values(drive.saved.drive.files), [{ id: spaceFile.id, name: spaceFile.name }]);
+  assert.equal(Object.values(drive.saved.drive.files)[0].id, spaceFile.id);
+  assert.equal(Object.values(drive.saved.drive.files)[0].name, spaceFile.name);
+  assert.ok(Object.values(drive.saved.drive.files)[0].modifiedTime);
   assert.ok(drive.calls.every(c => c.auth === 'Bearer test-token'));
 
   // An edit updates the same Drive file.
@@ -1015,6 +1021,196 @@ test('one Back up entry offers computer folder and Google Drive, running both', 
   assert.equal(await page.evaluate(() => window.__drive.calls.filter(c => c.method === 'PATCH').length), before.patches);
   assert.equal(await label(), 'Backed up');
   assert.doesNotMatch(await page.locator('#backupStatus').getAttribute('title'), /Google Drive/);
+});
+
+test('Google Drive save conflict asks before overwriting either side', async t => {
+  const mk = (id, name, title) => ({ id, name, created: 1, updated: 1, rootId: 'root',
+    oppositions: [], nodes: { root: { id: 'root', title, text: '', parents: [], children: [],
+      x: 0, y: 0, created: 1 } } });
+  async function conflictPage() {
+    const context = await profile(t);
+    const backupSource = readFileSync(join(rootDir, 'js/backup.js'), 'utf8')
+      .replace(/const GOOGLE_DRIVE_CLIENT_ID = '[^']*';/, "const GOOGLE_DRIVE_CLIENT_ID = 'test-client-id';");
+    await context.route('**/js/backup.js', route =>
+      route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: backupSource }));
+    await context.route('https://accounts.google.com/gsi/client', route =>
+      route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: `
+        window.google = { accounts: { oauth2: { initTokenClient: config => ({
+          requestAccessToken: () => config.callback({ access_token: 'test-token', expires_in: 3600 }),
+        }) } } };` }));
+    await context.addInitScript(() => {
+      window.__drive = { files: {}, calls: [], seq: 100, fail401Download: false };
+      const reply = (status, data) => new Response(JSON.stringify(data),
+        { status, headers: { 'Content-Type': 'application/json' } });
+      const realFetch = window.fetch.bind(window);
+      window.fetch = async (url, options = {}) => {
+        if (!String(url).startsWith('https://www.googleapis.com/')) return realFetch(url, options);
+        const drive = window.__drive, method = options.method || 'GET';
+        const parsed = new URL(url);
+        drive.calls.push({ method, url: String(url) });
+        if (options.headers?.Authorization !== 'Bearer test-token')
+          return reply(401, { error: { message: 'bad token' } });
+        if (method === 'GET' && parsed.pathname === '/drive/v3/files') {
+          const q = parsed.searchParams.get('q') || '';
+          const files = Object.values(drive.files).filter(f => !f.trashed &&
+            (q.includes('application/vnd.google-apps.folder')
+              ? f.mimeType === 'application/vnd.google-apps.folder' && f.appProperties?.arborBackupFolder === '1'
+              : f.parents?.includes(q.match(/'([^']+)' in parents/)?.[1]) && f.appProperties?.arborBackupFile === '1'))
+            .map(({ body, bodyBytes, ...f }) => f);
+          return reply(200, { files });
+        }
+        const download = parsed.pathname.match(/^\/drive\/v3\/files\/([^/]+)$/);
+        if (method === 'GET' && download && parsed.searchParams.get('alt') === 'media') {
+          if (drive.fail401Download) { drive.fail401Download = false; return reply(401, { error: { message: 'expired' } }); }
+          const f = drive.files[decodeURIComponent(download[1])];
+          if (!f) return reply(404, { error: { message: 'gone' } });
+          return new Response(new Uint8Array(f.bodyBytes || []),
+            { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
+        }
+        if (method === 'POST' && parsed.pathname === '/drive/v3/files') {
+          const meta = JSON.parse(await new Blob([options.body]).text());
+          const id = 'drive-folder-' + (++drive.seq);
+          drive.files[id] = { id, ...meta, createdTime: '2026-12-18T00:00:00Z' };
+          return reply(200, { id, name: meta.name });
+        }
+        if (parsed.pathname.startsWith('/upload/drive/v3/files')) {
+          const bodyText = await new Blob([options.body]).text();
+          const meta = JSON.parse(bodyText.split('\r\n\r\n')[1].split('\r\n--')[0]);
+          const existingId = parsed.pathname.split('/').pop();
+          if (method === 'PATCH' && !drive.files[existingId]) return reply(404, { error: { message: 'gone' } });
+          const id = method === 'PATCH' ? existingId : 'drive-file-' + (++drive.seq);
+          drive.files[id] = { ...drive.files[id], id, name: meta.name, body: bodyText,
+            parents: meta.parents || drive.files[id]?.parents,
+            appProperties: meta.appProperties || drive.files[id]?.appProperties, trashed: false,
+            modifiedTime: '2026-12-18T02:00:' + String(++drive.seq % 60).padStart(2, '0') + 'Z',
+            size: String(bodyText.length), md5Checksum: 'md5-' + drive.seq };
+          const f = drive.files[id];
+          return reply(200, { id, name: meta.name, modifiedTime: f.modifiedTime,
+            size: f.size, md5Checksum: f.md5Checksum });
+        }
+        return reply(404, { error: { message: 'unknown endpoint' } });
+      };
+    });
+    const page = await context.newPage();
+    await page.goto(url + 'fixture');
+    await page.evaluate(({ k, spaces }) => {
+      localStorage.setItem(k, JSON.stringify({ spaces, order: Object.keys(spaces),
+        currentId: 'match', views: {}, helpHidden: true, backup: {} }));
+    }, { k: key, spaces: { match: mk('match', 'Local match', 'local'),
+      localonly: mk('localonly', 'Local only', 'mine') } });
+    await page.goto(url);
+    await editable(page);
+    await page.evaluate(async cloudSpaces => {
+      const folder = { id: 'cloud-folder', name: 'Arbor',
+        mimeType: 'application/vnd.google-apps.folder',
+        appProperties: { arborBackupFolder: '1' }, createdTime: '2026-12-18T00:00:00Z' };
+      window.__drive.files[folder.id] = folder;
+      for (const s of cloudSpaces) {
+        const bytes = await Arbor.SpaceCodec.fileBytes(
+          { ...s, settings: { theme: 'light', autoTidy: false } });
+        const id = 'cloud-' + s.id;
+        window.__drive.files[id] = { id, name: s.name + ' (hash).arbor', parents: [folder.id],
+          appProperties: { arborBackupFile: '1', arborSpaceId: s.id },
+          createdTime: '2026-12-18T00:00:00Z', modifiedTime: '2026-12-18T00:10:00Z',
+          size: String(bytes.length), md5Checksum: 'md5-' + s.id, bodyBytes: [...bytes] };
+      }
+      window.__drive.files['cloud-broken'] = { id: 'cloud-broken', name: 'Broken.arbor',
+        parents: [folder.id], appProperties: { arborBackupFile: '1', arborSpaceId: 'broken' },
+        createdTime: '2026-12-18T00:00:00Z', modifiedTime: '2026-12-18T00:10:00Z',
+        size: '3', md5Checksum: 'md5-broken', bodyBytes: [1, 2, 3] };
+    }, [mk('match', 'Cloud match', 'cloud'), mk('cloudonly', 'Cloud only', 'theirs')]);
+    return page;
+  }
+  const stored = page => page.evaluate(k => JSON.parse(localStorage.getItem(k)), key);
+  const uploads = page => page.evaluate(() =>
+    window.__drive.calls.filter(c => c.url.includes('/upload/')).length);
+  const dialogOpen = page => page.evaluate(() => document.querySelector('#driveConflictDialog').open);
+  const waitDialog = async page => {
+    for (let i = 0; i < 100 && !await dialogOpen(page); i++) await page.waitForTimeout(100);
+    assert.equal(await dialogOpen(page), true, 'conflict dialog did not open');
+  };
+
+  // Cancel (and a 401 while downloading) changes nothing on either side.
+  const page = await conflictPage();
+  await page.evaluate(() => { window.__drive.fail401Download = true; });
+  await backupMenu(page, 'Google Drive');
+  await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('paused'));
+  assert.equal(await dialogOpen(page), false);
+  assert.equal((await stored(page)).backup.drive, undefined);
+  assert.equal(await uploads(page), 0);
+  await backupMenu(page, 'Reconnect Google Drive');
+  await waitDialog(page);
+  const text = await page.locator('#driveConflictText').textContent();
+  assert.match(text, /2 spaces/);
+  assert.match(text, /1 space matches this device but differ/);
+  assert.match(text, /1 space is only in Google Drive/);
+  assert.match(text, /1 space is only on this device/);
+  assert.match(text, /1 cloud file is damaged or too large/);
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('not connected'));
+  assert.equal(await uploads(page), 0);
+  assert.equal((await stored(page)).spaces.match.name, 'Local match');
+  assert.equal((await stored(page)).backup.drive, undefined);
+
+  // Keep local: matching cloud file overwritten, cloud-only untouched and
+  // remembered, local-only uploaded; reconnecting does not ask again.
+  await backupMenu(page, 'Google Drive');
+  await waitDialog(page);
+  await page.getByRole('button', { name: 'Keep local save' }).click();
+  await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+  let drive = await page.evaluate(() => window.__drive);
+  assert.ok(drive.calls.some(c => c.method === 'PATCH' && c.url.includes('/cloud-match')));
+  assert.equal(drive.files['cloud-cloudonly'].modifiedTime, '2026-12-18T00:10:00Z');
+  assert.ok(Object.values(drive.files).some(f => f.appProperties?.arborSpaceId === 'localonly'));
+  let saved = await stored(page);
+  assert.ok(saved.backup.drive.declined['cloud-cloudonly']);
+  assert.ok(saved.backup.drive.declined['cloud-broken']);
+  const lists = drive.calls.filter(c => c.method === 'GET').length;
+  await backupMenu(page, /Google Drive connected/);
+  await page.waitForFunction(n => window.__drive.calls.filter(c => c.method === 'GET').length > n, lists);
+  await page.waitForTimeout(300);
+  assert.equal(await dialogOpen(page), false);
+
+  // The cloud copy changes on another device: reconnecting asks again, and
+  // Use cloud replaces matching, adds cloud-only, keeps local-only.
+  await page.evaluate(async () => {
+    const s = { id: 'match', name: 'Cloud match v2', created: 1, updated: 2, rootId: 'root',
+      oppositions: [], settings: { theme: 'light', autoTidy: false },
+      nodes: { root: { id: 'root', title: 'cloud v2', text: '', parents: [], children: [],
+        x: 0, y: 0, created: 1 } } };
+    const bytes = await Arbor.SpaceCodec.fileBytes(s);
+    Object.assign(window.__drive.files['cloud-match'], { bodyBytes: [...bytes],
+      modifiedTime: '2026-12-18T03:00:00Z', size: String(bytes.length), md5Checksum: 'md5-v2' });
+  });
+  await backupMenu(page, /Google Drive connected/);
+  await waitDialog(page);
+  await page.getByRole('button', { name: 'Use cloud save' }).click();
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces.cloudonly, key);
+  saved = await stored(page);
+  assert.equal(saved.spaces.match.name, 'Cloud match v2');
+  assert.equal(saved.spaces.match.nodes.root.title, 'cloud v2');
+  assert.ok(saved.spaces.localonly);
+  assert.ok(saved.backup.drive.files.cloudonly);
+  assert.ok(saved.backup.drive.declined['cloud-broken']);
+  const history = await page.evaluate(() => new Promise(resolve => {
+    const open = indexedDB.open('arbor', 1);
+    open.onsuccess = () => {
+      const req = open.result.transaction('kv').objectStore('kv').get('history:match');
+      req.onsuccess = () => resolve(req.result);
+    };
+  }));
+  assert.equal(history.recent[0].space.name, 'Local match');
+
+  // Fresh device choosing cloud first: local-only spaces upload afterwards.
+  const fresh = await conflictPage();
+  await backupMenu(fresh, 'Google Drive');
+  await waitDialog(fresh);
+  await fresh.getByRole('button', { name: 'Use cloud save' }).click();
+  await fresh.waitForFunction(() =>
+    Object.values(window.__drive.files).some(f => f.appProperties?.arborSpaceId === 'localonly'));
+  const freshSaved = await stored(fresh);
+  assert.equal(freshSaved.spaces.match.name, 'Cloud match');
+  assert.ok(freshSaved.spaces.cloudonly && freshSaved.spaces.localonly);
 });
 
 test('Google Drive backup without a client ID says it is not set up', async t => {
