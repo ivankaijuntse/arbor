@@ -67,6 +67,27 @@ and any remaining work. Keep the reference sections below current.
   only test users can connect until the owner publishes the app (and
   completes any brand verification Google requires); `drive.file` is the
   only scope.
+- **2026-12-18** — Stale-snapshot guard CI
+  (`tests/stale-snapshot-guard.cjs`, first step of the regression suite),
+  at the owner's request after stale-snapshot PRs reverted merged work
+  three times (#52 over #51, #61 over #60, #69 dropping #68's notes
+  entry). On every PR it fails when (1) a touched file is byte-identical
+  to an older version of itself on `main` (last 40 first-parent commits)
+  while differing from current `main`, or (2) the branch diverged behind
+  `main` and touches files `main` changed since divergence. Intentional
+  restores/reverts bypass with `[stale-snapshot-ok]` in a commit message.
+  Simulated against the last 25 merged PRs before landing: flags #52,
+  #61 (stale) and #53, #64 (intentional restores), passes the other 21;
+  it does not catch a partial stale merge whose resulting file is a new
+  combination (#69). A red guard means rebase onto current `main`,
+  inspect the diff for reverted work, and push only the intended files —
+  never merge past it with the marker unless the revert is the point of
+  the PR. It runs inside the existing regression workflow rather than
+  its own because the agents' GitHub app lacks workflows write
+  permission (pushing `.github/workflows/*` returns 403); split it into
+  its own workflow if that permission is ever granted. Locally it skips
+  (no PR context); `GUARD_HEAD`/`GUARD_BASE` override refs to simulate
+  past PRs.
 - **2026-12-18** — Auto tidy no longer moves unconnected notes (no
   parents, children, or oppositions): `seedFreshLayout` gives them no
   slot in the root row and `freshTidy` restores their positions after
