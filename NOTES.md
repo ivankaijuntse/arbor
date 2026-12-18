@@ -21,6 +21,17 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-18** — Import auto-connect (`suggestImportLinks` in
+  `js/spaces.js`, called by `importDocuments`): imported notes are analyzed
+  locally — title mentions (multi-word titles strongest; single-word only
+  when the word is rare in the set) and TF-IDF cosine over distinctive
+  keywords (threshold 0.35, broader note becomes parent). Candidates are
+  taken best-first, at most two parents per note, cycles refused, and the
+  user confirms before any link is applied (cancel imports unconnected, as
+  before). Opposition ties are never guessed; no server or model, text
+  never leaves the browser. Root becomes the note with most children when
+  connected. Regression test imports related/unrelated Markdown and
+  accepts the prompt.
 - **2026-12-17** — Import documents, at the owner's request (`importDocuments`
   and the parsers above it in `js/spaces.js`, inputs in `index.html`): the
   spaces menu's **Import documents** (Folder or Files), or dropping a folder /
@@ -513,7 +524,10 @@ purpose (the owner asked for no arrows or curves).
 - **Import documents** (spaces menu, Folder or Files; or drop a folder /
   document files): one new space named after the folder, one note per
   document (title from the file name, `Sub / Name` in subfolders), grid
-  layout, no parents/children/oppositions. `.docx`, `.odt`, `.gdoc`, `.md`,
+  layout. `suggestImportLinks` analyzes the text locally (title mentions,
+  TF-IDF keyword cosine ≥ 0.35, broader note as parent, ≤2 parents, no
+  cycles, never oppositions) and the user confirms before links apply;
+  cancel imports unconnected. `.docx`, `.odt`, `.gdoc`, `.md`,
   `.txt`, `.html`, `.rtf`; plain text only (see Known limits). The imported
   space inherits the current space's folder, like a new space. Hidden,
   unsupported and unreadable files are skipped and reported in the toast;
