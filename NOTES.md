@@ -21,6 +21,21 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-17** — Import documents, at the owner's request (`importDocuments`
+  and the parsers above it in `js/spaces.js`, inputs in `index.html`): the
+  spaces menu's **Import documents** (Folder or Files), or dropping a folder /
+  document files, creates one new space named after the folder with one
+  unconnected note per document in a grid. `.docx`/`.odt` are unzipped locally
+  (`unzipEntry`, stored/deflate, 64 MiB expanded cap) and their XML reduced to
+  plain text (headings, `•` list items, table rows as `a | b`); `.md`/`.txt`
+  pass through, `.html`/`.rtf` are stripped to text, and `.gdoc` shortcuts
+  become notes holding the Google Docs link, since the text is not in the
+  file. Unsupported/hidden/temp files are skipped and counted in the toast,
+  unreadable ones named; subfolder documents are titled `Sub / Name`; totals
+  over 8 MiB ask first. No data-shape change. Regression test imports a real
+  folder fixture (docx, odt, gdoc, md, html, rtf, skipped pdf) and a dropped
+  txt. Checks: scripts parse; the new test passes in local Chromium; CI is
+  the full-suite check.
 - **2026-12-17** — Audit fixes for recent PRs: a branch dragged with
   Auto tidy on now stays where dropped (`fixedAfterDrag` anchors the
   dragged set itself, as README already claimed; fresh layout was
@@ -495,6 +510,14 @@ purpose (the owner asked for no arrows or curves).
   header renames or deletes it (spaces become unfiled, never deleted).
   Duplicate folder names are refused case-insensitively. A new space inherits
   the current space's folder. Dragging hides in previews/read-only.
+- **Import documents** (spaces menu, Folder or Files; or drop a folder /
+  document files): one new space named after the folder, one note per
+  document (title from the file name, `Sub / Name` in subfolders), grid
+  layout, no parents/children/oppositions. `.docx`, `.odt`, `.gdoc`, `.md`,
+  `.txt`, `.html`, `.rtf`; plain text only (see Known limits). The imported
+  space inherits the current space's folder, like a new space. Hidden,
+  unsupported and unreadable files are skipped and reported in the toast;
+  nothing is created when no document could be read.
 - **Share link:** the whole space travels in the URL after `#s=`, so nothing is uploaded.
   Opening a link shows a read-only **preview** with "Save a copy".
 - **Share file:** `<name>.arbor` (binary, see Data shapes) can be downloaded, or opened by
@@ -634,7 +657,8 @@ top-level code may only call functions from its own or an earlier file
 graph/metrics), `layout.js` (Tidy/Auto tidy), `render.js` (collapse/render/
 mutations/undo), `panel.js` (selection/panel/focus/view), `canvas.js`
 (gestures/menus/tabs/rename), `search.js` (search/folders/exports/
-presentation), `spaces.js` (spaces menu/sharing/opening/keyboard),
+presentation), `spaces.js` (spaces menu/sharing/opening/document
+import/keyboard),
 `backup.js` (backup/trash/history/recovery/restore), `boot.js`
 (theme/toast/boot). Section banners in the code (search for them):
 
@@ -665,6 +689,7 @@ presentation), `spaces.js` (spaces menu/sharing/opening/keyboard),
 | Version history | `recordVersion`, `openHistory`, `historyDialog`, `historyPreview` |
 | Recently Deleted | `archiveDeletion`, `deletedGraph`, `restoreNotes`, `openTrash`, `restoreTrashItem`, `pruneTrash` |
 | Menus / Spaces / Sharing / Example / Keyboard / Theme / Boot | as named |
+| Importing documents | `importDocuments`, `documentText`, `docxText`, `odtText`, `htmlText`, `rtfText`, `unzipEntry`, `droppedEntries` in `js/spaces.js`; `#docFolderInput`/`#docFilesInput` in `index.html` |
 | Statistics | `layoutScore`, `spaceStats`, `openStats`, `#statsDialog` |
 | Exports | `exportMarkdown`, `exportSvg`, `exportPng`, `downloadBlob`, `exportBase` (defined just before `openSpacesMenu`) |
 | Present | `presentOrder`, `startPresent`/`stepPresent`/`stopPresent` |
@@ -877,6 +902,13 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
   weekly reminder.
 
 ## Known limits / possible next steps
+
+- Document import is plain text only: images, comments, footnotes, headers/
+  footers and rich formatting are dropped, and legacy `.doc` and `.pdf` are
+  not supported. A `.gdoc` shortcut carries no text, so it imports as a link
+  note. Folder picking depends on `webkitdirectory` support; the Files picker
+  and drag-and-drop are the fallbacks. Very large imports can exceed
+  localStorage even after the over-8-MiB confirmation.
 
 - The local search can leave crossings in crowded or fully connected groups.
   On large graphs it may reach the work limit before considering every pair.

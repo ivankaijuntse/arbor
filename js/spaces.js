@@ -37,6 +37,11 @@ function openSpacesMenu() {
     } },
     ...(readOnly() ? [] : [{ text: '＋ New folder', run: newFolder }]),
     { text: 'Open a file', run: () => { fileInput.value = ''; fileInput.click(); } },
+    ...(readOnly() ? [] : [{ text: 'Import documents', hint: '›', run: () => showMenu([
+      { label: 'Import documents as a new space' },
+      { text: 'Folder', hint: '.docx .gdoc .md', run: () => { docFolderInput.value = ''; docFolderInput.click(); } },
+      { text: 'Files', hint: 'choose several', run: () => { docFilesInput.value = ''; docFilesInput.click(); } },
+    ], r.left, r.bottom + 6) }]),
     ...(preview ? [] : [{ text: 'Version history', run: openHistory }]),
     ...(preview ? [] : [{ text: 'Recently Deleted', run: openTrash }]),
     { text: 'Space statistics', run: openStats },
@@ -366,27 +371,339 @@ async function openSharedFile(file) {
   clearShareHash();
   showShared(shared, 'file', locked);
 }
-const fileInput = $('#fileInput');
+/* ---------- Importing documents ----------
+   A folder (or several files) of documents becomes one new space:
+   one note per document, laid out in a grid, with no connections.
+   Everything is read locally; .docx/.odt are unzipped and their XML
+   reduced to plain text here, so no dependency or upload is involved.
+   A .gdoc file is only a shortcut to Google Docs, so it becomes a
+   note holding the link instead of the document text. */
+const DOC_EXTS = new Set(['docx', 'odt', 'gdoc', 'md', 'markdown', 'txt', 'text', 'html', 'htm', 'rtf']);
+const docExt = name => (String(name || '').match(/\.([^.]+)$/)?.[1] || '').toLowerCase();
+const isDocFile = file => DOC_EXTS.has(docExt(file.name)) && !file.name.startsWith('.') && !file.name.startsWith('~$');
+const cleanDocLines = lines => lines.map(line => line.replace(/[ \t]+$/g, ''))
+  .join('\n').replace(/\n{3,}/g, '\n\n').trim();
+
+async function unzipEntry(bytes, wanted) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('This file is not a readable document.');
+  const count = view.getUint16(eocd + 10, true);
+  let at = view.getUint32(eocd + 16, true);
+  for (let k = 0; k < count; k++) {
+    if (view.getUint32(at, true) !== 0x02014b50) break;
+    const flags = view.getUint16(at + 8, true), method = view.getUint16(at + 10, true);
+    const packed = view.getUint32(at + 20, true), size = view.getUint32(at + 24, true);
+    const nameLen = view.getUint16(at + 28, true), extraLen = view.getUint16(at + 30, true);
+    const commentLen = view.getUint16(at + 32, true), local = view.getUint32(at + 42, true);
+    const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLen));
+    if (name === wanted) {
+      if (flags & 1) throw new Error('This document is password-protected.');
+      if (packed === 0xffffffff || size === 0xffffffff) throw new Error('This document is too large to import.');
+      if (size > 64 * 1024 * 1024) throw new Error('This document is too large to import.');
+      const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+      const data = bytes.subarray(start, start + packed);
+      if (method === 0) return data;
+      if (method !== 8 || typeof DecompressionStream !== 'function') {
+        throw new Error('This browser cannot unpack this document.');
+      }
+      try { return await expandBytes(data, 64 * 1024 * 1024); }
+      catch (_) { throw new Error('This document is damaged or too large to import.'); }
+    }
+    at += 46 + nameLen + extraLen + commentLen;
+  }
+  throw new Error('This file is not a readable document.');
+}
+function parseDocXml(bytes) {
+  const doc = new DOMParser().parseFromString(new TextDecoder().decode(bytes), 'text/xml');
+  if (doc.querySelector('parsererror')) throw new Error('This document is damaged.');
+  return doc;
+}
+const xmlAttr = (el, name) => [...el.attributes].find(a => a.localName === name)?.value || '';
+function docxParagraph(p) {
+  let text = '';
+  const walk = node => {
+    for (const child of node.childNodes) {
+      if (child.nodeType !== 1) continue;
+      const kind = child.localName;
+      if (kind === 't') text += child.textContent;
+      else if (kind === 'tab') text += '\t';
+      else if (kind === 'br' || kind === 'cr') text += '\n';
+      else if (kind === 'del' || kind === 'instrText' || kind === 'txbxContent') continue;
+      else walk(child);
+    }
+  };
+  walk(p);
+  const style = [...p.getElementsByTagNameNS('*', 'pStyle')].map(el => xmlAttr(el, 'val')).join(' ');
+  if (p.getElementsByTagNameNS('*', 'numPr').length && text.trim()) text = '• ' + text.trimStart();
+  return /^(Title|Heading)/i.test(style) && text.trim() ? '\n' + text + '\n' : text;
+}
+async function docxText(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const doc = parseDocXml(await unzipEntry(bytes, 'word/document.xml'));
+  const lines = [];
+  const walk = node => {
+    for (const child of node.childNodes) {
+      if (child.nodeType !== 1) continue;
+      if (child.localName === 'p') lines.push(docxParagraph(child));
+      else if (child.localName === 'tbl') {
+        for (const row of child.childNodes) {
+          if (row.localName !== 'tr') continue;
+          const cells = [...row.childNodes].filter(c => c.localName === 'tc')
+            .map(cell => [...cell.getElementsByTagNameNS('*', 'p')].map(docxParagraph).join('\n').trim());
+          lines.push(cells.join(' | '));
+        }
+      } else if (child.localName !== 'sectPr') walk(child);
+    }
+  };
+  walk(doc.documentElement);
+  return cleanDocLines(lines.flatMap(line => line.split('\n')));
+}
+function odtInline(node) {
+  let text = '';
+  for (const child of node.childNodes) {
+    if (child.nodeType === 3) { text += child.textContent; continue; }
+    if (child.nodeType !== 1) continue;
+    const kind = child.localName;
+    if (kind === 's') text += ' '.repeat(Math.min(100, Number(xmlAttr(child, 'c')) || 1));
+    else if (kind === 'tab') text += '\t';
+    else if (kind === 'line-break') text += '\n';
+    else if (kind === 'note') continue;
+    else text += odtInline(child);
+  }
+  return text;
+}
+async function odtText(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const doc = parseDocXml(await unzipEntry(bytes, 'content.xml'));
+  const lines = [];
+  const walk = (node, inList) => {
+    for (const child of node.childNodes) {
+      if (child.nodeType !== 1) continue;
+      const kind = child.localName;
+      if (kind === 'p' || kind === 'h') {
+        const text = odtInline(child);
+        lines.push(kind === 'h' && text.trim() ? '\n' + text + '\n' : inList && text.trim() ? '• ' + text.trimStart() : text);
+      } else if (kind === 'table') {
+        for (const row of child.getElementsByTagNameNS('*', 'table-row')) {
+          const cells = [...row.childNodes].filter(c => c.localName === 'table-cell')
+            .map(cell => [...cell.getElementsByTagNameNS('*', 'p')].map(p => odtInline(p).trim()).join('\n'));
+          lines.push(cells.join(' | '));
+        }
+      } else if (kind !== 'automatic-styles' && kind !== 'styles' && kind !== 'font-face-decls') {
+        walk(child, inList || kind === 'list');
+      }
+    }
+  };
+  walk(doc.documentElement, false);
+  return cleanDocLines(lines.flatMap(line => line.split('\n')));
+}
+function htmlText(source) {
+  const doc = new DOMParser().parseFromString(source, 'text/html');
+  doc.querySelectorAll('script, style, noscript, svg').forEach(el => el.remove());
+  const lines = [];
+  const inline = node => {
+    let text = '';
+    for (const child of node.childNodes) {
+      if (child.nodeType === 3) text += child.textContent;
+      else if (child.nodeType === 1) text += child.localName === 'br' ? '\n' : inline(child);
+    }
+    return text;
+  };
+  const walk = node => {
+    for (const child of node.childNodes) {
+      if (child.nodeType !== 1) continue;
+      const kind = child.localName;
+      if (/^h[1-6]$/.test(kind)) lines.push('', inline(child).trim(), '');
+      else if (kind === 'li') lines.push('• ' + inline(child).trim());
+      else if (kind === 'tr') {
+        lines.push([...child.children].map(cell => inline(cell).trim()).join(' | '));
+      } else if (['p', 'blockquote', 'pre', 'figcaption'].includes(kind)) lines.push(inline(child).trim());
+      else walk(child);
+    }
+  };
+  walk(doc.body);
+  return cleanDocLines(lines.length ? lines : [doc.body.textContent || '']);
+}
+function rtfText(source) {
+  const skipKinds = new Set(['fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'object',
+    'header', 'footer', 'headerl', 'headerr', 'footerl', 'footerr', 'themedata', 'colorschememapping',
+    'latentstyles', 'datastore', 'generator', 'filetbl', 'listtable', 'listoverridetable', 'rsidtbl']);
+  const symbols = { bullet: '• ', endash: '–', emdash: '—', lquote: '‘', rquote: '’',
+    ldblquote: '“', rdblquote: '”', ellipsis: '…', tab: '\t', cell: ' | ' };
+  let out = '', fallback = 0;
+  const stack = [{ skip: false, uc: 1, seen: false }];
+  const top = () => stack[stack.length - 1];
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '{') { stack.push({ ...top(), seen: false }); continue; }
+    if (ch === '}') { if (stack.length > 1) stack.pop(); continue; }
+    if (ch === '\\') {
+      const rest = source.slice(i + 1);
+      const hex = rest.match(/^'([0-9a-f]{2})/i);
+      if (hex) {
+        if (!top().skip && !fallback) out += new TextDecoder('windows-1252').decode(Uint8Array.of(parseInt(hex[1], 16)));
+        if (fallback) fallback--;
+        top().seen = true; i += 3; continue;
+      }
+      const word = rest.match(/^([a-z]+)(-?\d+)? ?/i);
+      if (word) {
+        const [, name, arg] = word;
+        if (!top().seen && skipKinds.has(name)) top().skip = true;
+        top().seen = true;
+        i += word[0].length;
+        if (top().skip) continue;
+        if (name === 'uc') top().uc = Number(arg) || 0;
+        else if (name === 'u') {
+          const code = Number(arg);
+          out += String.fromCharCode(code < 0 ? code + 65536 : code);
+          fallback = top().uc;
+        } else if (['par', 'line', 'sect', 'row'].includes(name)) out += '\n';
+        else if (symbols[name]) out += symbols[name];
+        continue;
+      }
+      const symbol = rest[0] || '';
+      if (symbol === '*' && !top().seen) top().skip = true;
+      top().seen = true;
+      if (!top().skip && '{}~\\'.includes(symbol)) out += symbol === '~' ? '\u00a0' : symbol;
+      i += 1; continue;
+    }
+    if (ch === '\r' || ch === '\n') continue;
+    top().seen = true;
+    if (fallback) { fallback--; continue; }
+    if (!top().skip) out += ch;
+  }
+  return cleanDocLines(out.split('\n'));
+}
+async function documentText(file) {
+  const ext = docExt(file.name);
+  if (ext === 'docx') return docxText(file);
+  if (ext === 'odt') return odtText(file);
+  const source = (await file.text()).replace(/^\ufeff/, '');
+  if (ext === 'html' || ext === 'htm') return htmlText(source);
+  if (ext === 'rtf') return rtfText(source);
+  if (ext === 'gdoc') {
+    let url = '';
+    try {
+      const data = JSON.parse(source);
+      url = String(data.url || (data.doc_id ? `https://docs.google.com/document/d/${data.doc_id}/edit` : ''));
+    } catch (_) { /* A damaged shortcut still becomes a note naming the file. */ }
+    return 'Google Doc shortcut — the document text is not in this .gdoc file. '
+      + 'Export it from Google Docs as .docx to import the text.'
+      + (url ? `\n\n${url}` : '');
+  }
+  return source.replace(/\r\n?/g, '\n').trim();
+}
+async function importDocuments(entries) {
+  if (!editable()) return;
+  const docs = entries.filter(entry => isDocFile(entry.file));
+  const skipped = entries.filter(entry => !isDocFile(entry.file)
+    && !entry.file.name.startsWith('.') && !entry.file.name.startsWith('~$')).length;
+  if (!docs.length) {
+    toast('No supported documents found. Arbor imports .docx, .odt, .gdoc, .md, .txt, .html and .rtf files.');
+    return;
+  }
+  const total = docs.reduce((sum, entry) => sum + entry.file.size, 0);
+  if (total > LINK_BYTES && !confirm(`These ${docs.length} documents total ${(total / 1048576).toFixed(1)} MiB. `
+      + 'Importing them may slow down this tab and may exceed local storage. Continue only if you trust the files.')) return;
+  docs.sort((a, b) => (a.path || a.file.name).localeCompare(b.path || b.file.name, undefined,
+    { numeric: true, sensitivity: 'base' }));
+  const roots = docs.map(entry => (entry.path || '').split('/').filter(Boolean));
+  const folder = roots.every(parts => parts.length > 1 && parts[0] === roots[0][0]) ? roots[0][0] : '';
+  const notes = [], failed = [];
+  let shortcuts = 0;
+  for (const entry of docs) {
+    try {
+      const text = await documentText(entry.file);
+      if (docExt(entry.file.name) === 'gdoc') shortcuts++;
+      const parts = (entry.path || '').split('/').filter(Boolean);
+      const base = entry.file.name.replace(/\.[^.]+$/, '').trim() || 'Untitled';
+      const title = (parts.length > 2 ? parts.slice(1, -1).join(' / ') + ' / ' : '') + base;
+      notes.push({ title: title.slice(0, 200), text, created: entry.file.lastModified || Date.now() });
+    } catch (e) { failed.push(entry.file.name); }
+  }
+  if (!notes.length) {
+    toast(`Could not import ${failed.length === 1 ? `“${failed[0]}”` : 'those documents'}.`);
+    return;
+  }
+  pendingEdits();
+  const imported = newSpace(folder || (notes.length === 1 ? notes[0].title : 'Imported documents'));
+  const columns = Math.max(1, Math.ceil(Math.sqrt(notes.length * 1.6)));
+  notes.forEach((note, i) => {
+    const id = uid();
+    imported.nodes[id] = { id, title: note.title, text: note.text, parents: [], children: [],
+      x: (i % columns - (columns - 1) / 2) * 190,
+      y: (Math.floor(i / columns) - (Math.ceil(notes.length / columns) - 1) / 2) * 190,
+      created: note.created };
+    if (!imported.rootId) imported.rootId = id;
+  });
+  const currentFolder = store.spaceFolders[space.id];
+  store.spaces[imported.id] = imported;
+  store.order.push(imported.id);
+  if (currentFolder) store.spaceFolders[imported.id] = currentFolder;
+  switchSpace(imported.id);
+  scheduleBackup();
+  const extra = [
+    shortcuts ? `${shortcuts} .gdoc shortcut${shortcuts === 1 ? '' : 's'} imported as link${shortcuts === 1 ? '' : 's'}` : '',
+    skipped ? `${skipped} unsupported file${skipped === 1 ? '' : 's'} skipped` : '',
+    failed.length ? `could not read ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ` and ${failed.length - 3} more` : ''}` : '',
+  ].filter(Boolean).join('; ');
+  toast(`Imported ${notes.length} note${notes.length === 1 ? '' : 's'} into “${imported.name}”, with no connections.`
+    + (extra ? ` ${extra[0].toUpperCase() + extra.slice(1)}.` : ''));
+}
+const fileInput = $('#fileInput'), docFolderInput = $('#docFolderInput'), docFilesInput = $('#docFilesInput');
 fileInput.addEventListener('change', () => {
   const file = fileInput.files[0];
   fileInput.value = '';
   if (file) openSharedFile(file);
 });
+for (const input of [docFolderInput, docFilesInput]) {
+  input.addEventListener('change', () => {
+    const entries = [...input.files].map(file => ({ file, path: file.webkitRelativePath || '' }));
+    input.value = '';
+    if (entries.length) importDocuments(entries);
+  });
+}
+async function droppedEntries(dataTransfer) {
+  const entries = [...dataTransfer.items].map(item => item.webkitGetAsEntry?.()).filter(Boolean);
+  if (!entries.length) return [...dataTransfer.files].map(file => ({ file, path: '' }));
+  const found = [];
+  const walk = async entry => {
+    if (entry.isFile) {
+      const file = await new Promise((resolve, reject) => entry.file(resolve, reject)).catch(() => null);
+      if (file) found.push({ file, path: entry.fullPath.replace(/^\//, '') });
+    } else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      while (true) {
+        const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject)).catch(() => []);
+        if (!batch.length) break;
+        for (const child of batch) await walk(child);
+      }
+    }
+  };
+  for (const entry of entries) await walk(entry);
+  return found;
+}
 
-// Drop a file anywhere on the page to open it.
+// Drop a file anywhere on the page to open it, or documents/a folder to import them.
 let dragDepth = 0;
 const draggingFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
 addEventListener('dragenter', e => { if (!draggingFiles(e)) return; e.preventDefault(); dragDepth++; document.body.classList.add('file-over'); });
 addEventListener('dragover', e => { if (draggingFiles(e)) e.preventDefault(); });
 addEventListener('dragleave', e => { if (!draggingFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('file-over'); } });
-addEventListener('drop', e => {
+addEventListener('drop', async e => {
   if (!draggingFiles(e)) return;
   e.preventDefault();
   dragDepth = 0;
   document.body.classList.remove('file-over');
   if (recovery || historyDialog.open || trashDialog.open || unlockDialog.open) return;
-  const file = e.dataTransfer.files[0];
-  if (file) openSharedFile(file);
+  const entries = await droppedEntries(e.dataTransfer);
+  if (entries.some(entry => isDocFile(entry.file))) importDocuments(entries);
+  else if (entries.length === 1) openSharedFile(entries[0].file);
+  else if (entries.length) toast('No supported documents found. Arbor imports .docx, .odt, .gdoc, .md, .txt, .html and .rtf files.');
 });
 
 $('#saveCopyBtn').onclick = () => {
