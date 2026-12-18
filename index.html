@@ -220,6 +220,16 @@
     <button class="btn solid" id="confirmProtectBackup">Download</button>
   </div>
 </dialog>
+<dialog class="card" id="driveConflictDialog" aria-labelledby="driveConflictTitle">
+  <h2 id="driveConflictTitle">Google Drive save found</h2>
+  <p id="driveConflictText"></p>
+  <p id="driveConflictDetail"></p>
+  <div class="pass-actions drive-conflict-actions">
+    <button class="btn" id="driveConflictCancel">Cancel</button>
+    <button class="btn" id="driveConflictLocal">Keep local save</button>
+    <button class="btn solid" id="driveConflictCloud">Use cloud save</button>
+  </div>
+</dialog>
 <dialog class="card" id="trashDialog" aria-labelledby="trashTitle">
   <button class="btn icon" id="trashClose" aria-label="Close Recently Deleted" autofocus>×</button>
   <h2 id="trashTitle">Recently Deleted</h2>

@@ -21,11 +21,30 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
-- **2026-12-18** — Auto tidy no longer moves unconnected notes (no
-  parents, children, or oppositions): `seedFreshLayout` gives them no
-  slot in the root row and `freshTidy` restores their positions after
-  the pass, so a new loose note stays where the user put it. Connected
-  roots still line up canonically. Tests updated to the new semantics.
+- **2026-12-18** — Google Drive sync-conflict dialog, before the owner
+  publishes the OAuth app: connecting Drive now checks the existing cloud
+  save first (`connectDriveAfterSignIn`, `prepareDriveConnect`,
+  `askDriveConflict` in `js/backup.js`; `#driveConflictDialog` in
+  `index.html`). A differing save from another device (first connect here, a
+  different account/folder, or cloud files changed/appeared since this device
+  last knew) asks **Use cloud save** / **Keep local save** / **Cancel** with
+  counts, before anything is overwritten. Use cloud replaces matching spaces
+  (prior local version forced into version history), adds cloud-only spaces
+  unfiled, keeps local-only ones and uploads them; Keep local overwrites
+  matching cloud files, leaves cloud-only files in Drive, and remembers them
+  as declined by metadata so reconnects only re-ask when they change (if a
+  later change reopens the dialog, Use cloud then adds them). Cancel changes
+  nothing. Per-file `modifiedTime`/`size`/`md5Checksum` are tracked in
+  `store.backup.drive.files` (old `{id, name}` entries migrate by one
+  download-and-compare); damaged/oversized cloud files are counted and
+  skipped, never deleting local spaces. Checks:
+  scripts parse; mocked GIS/Drive regression test covers 401 during the
+  check, Cancel, Keep local, no re-ask, changed-cloud re-ask, Use cloud
+  (replace/add/keep, history retained) and a fresh device choosing cloud.
+  The official Chrome suite runs in CI (no Chrome in the implementing
+  workspace; the Drive tests passed in a sandbox-Chromium harness). Live
+  two-device conflict flow still needs the owner's test; the OAuth app is
+  still in Testing (test users only) until the owner publishes it.
 - **2026-12-18** — Live Google Drive backup verified by the owner after
   publish (PR #67): sign-in first failed with Error 403 `access_denied`
   because the Google OAuth app is in Testing and the owner's account was not
@@ -33,7 +52,12 @@ and any remaining work. Keep the reference sections below current.
   Google Drive and backing up worked. The OAuth app is still in Testing, so
   only test users can connect until the owner publishes the app (and
   completes any brand verification Google requires); `drive.file` is the
-  only scope. Docs-only change (`NOTES.md`).
+  only scope.
+- **2026-12-18** — Auto tidy no longer moves unconnected notes (no
+  parents, children, or oppositions): `seedFreshLayout` gives them no
+  slot in the root row and `freshTidy` restores their positions after
+  the pass, so a new loose note stays where the user put it. Connected
+  roots still line up canonically. Tests updated to the new semantics.
 - **2026-12-18** — Direct Google Drive backup, at the owner's request, alongside
   the computer folder: one **Back up** button (top bar and spaces menu) opens
   a menu with **Computer folder** and **Google Drive** options plus the two
@@ -677,10 +701,21 @@ purpose (the owner asked for no arrows or curves).
     loaded only when chosen, with the `drive.file` scope only — Arbor can
     see and change just the folder and files it creates. It finds or creates
     an "Arbor" folder in My Drive (marked `appProperties.arborBackupFolder`,
-    oldest match wins, so reconnects and other browsers reuse it; existing
-    space files there are adopted by `appProperties.arborSpaceId` instead of
-    duplicated) and updates each space's file by stored Drive file ID,
-    recreating it if it was deleted in Drive. The access token is memory-only
+    oldest match wins, so reconnects and other browsers reuse it) and updates
+    each space's file by stored Drive file ID, recreating it if it was
+    deleted in Drive. Connecting first lists the folder's backup files
+    (`appProperties.arborSpaceId`) and downloads any this device cannot
+    account for: if the cloud save differs from local (first connect here, a
+    different account/folder, or files changed/appeared since this device
+    last knew), a dialog asks **Use cloud save** (replace matching spaces —
+    the replaced local version is forced into version history — add
+    cloud-only spaces unfiled, keep and upload local-only ones), **Keep
+    local save** (overwrite matching cloud files; cloud-only files stay in
+    Drive, remembered as declined by metadata so reconnects re-ask only when
+    they change), or **Cancel** (nothing changes). An unchanged cloud save
+    reconnects silently; damaged/oversized cloud files are counted in the
+    dialog and skipped. Per-space files carry no folder assignment, so
+    cloud-only spaces arrive unfiled and local folders are untouched. The access token is memory-only
     (never localStorage/IndexedDB) and lasts about an hour; there is no
     backend or refresh token, so on expiry, a 401, or in a new tab the Drive
     backup is paused until the user reconnects. Stopping it clears the token
@@ -834,7 +869,9 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
           autoTidy: {spaceId: true}, panelPos: 'right'|{x,y}|null,
           panelSizes: {dock?, width?, height?, top?, sheet?},
           backup: { folder, files: {spaceId: fileName}, last, since,
-                    drive?: { folderId, files: {spaceId: {id, name}}, last } } }
+                    drive?: { folderId, last,
+                              files: {spaceId: {id, name, modifiedTime, size, md5Checksum}},
+                              declined?: {fileId: {spaceId, modifiedTime, size, md5Checksum}} } } }
 ```
 
 - Branches form a DAG. `parents[0]` is the first parent. Each mutual tie is stored once
@@ -1035,7 +1072,10 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
   verified by the owner on 2026-12-18. The Google OAuth app is still in
   Testing, so only accounts added as test users can connect (others get
   Error 403 `access_denied`) until the owner publishes the app and completes
-  any brand verification Google requires. `drive.file` is the only scope.
+  any brand verification Google requires; the sync-conflict dialog above
+  must be live-tested on a second device/browser before publishing.
+  `drive.file` is the only scope. The conflict check lists the first 1,000
+  backup files in the Arbor folder.
   The memory-only token lasts about an hour with no refresh, so Drive backup
   pauses until reconnected, including in every new tab. `drive.file` means
   Arbor cannot see a Drive folder or files it did not create, so restoring
