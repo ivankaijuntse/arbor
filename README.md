@@ -333,6 +333,13 @@ folder in your Google Drive.
     in memory only and lasts about an hour; after that, or when you reopen
     Arbor, the top bar shows **Backup paused** until you reconnect from
     **Back up**. Stopping Drive backup leaves the files in Drive where they are.
+    If the Drive save differs from this device — for example you backed up
+    from another device first — Arbor asks before overwriting anything:
+    **Use cloud save** replaces matching spaces (the replaced version stays
+    in version history), adds spaces that are only in Drive, and keeps spaces
+    that are only on this device; **Keep local save** overwrites the matching
+    Drive files and leaves Drive-only spaces in Drive; **Cancel** changes
+    nothing. Reconnecting with an unchanged Drive save does not ask again.
   Arbor saves every space to each destination a few seconds after each change,
   and the top bar quietly shows **✓ Backed up**, like Google Docs' save status.
   If a destination needs permission again, it shows **Backup paused** there;

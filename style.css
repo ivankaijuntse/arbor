@@ -376,11 +376,13 @@ body.previewing .edit-only, body.watching .edit-only { display: none !important;
 .protect-option input { accent-color: var(--accent); }
 .pass-field { display: block; width: 100%; font-size: 16px; margin: 5px 0 12px; padding: 9px 10px; border: 1px solid var(--rule); border-radius: 8px; background: var(--field); color: var(--ink); }
 #sharePasswords, #unlockDialog { font-size: 14px; }
-#unlockDialog, #protectBackupDialog { width: min(400px, calc(100% - 28px)); padding: 22px; color: var(--ink); background: var(--paper); }
-#unlockDialog::backdrop, #protectBackupDialog::backdrop { background: var(--backdrop); }
-#unlockDialog h2, #protectBackupDialog h2 { font: 400 24px var(--serif); margin: 0 0 14px; }
+#unlockDialog, #protectBackupDialog, #driveConflictDialog { width: min(440px, calc(100% - 28px)); padding: 22px; color: var(--ink); background: var(--paper); }
+#unlockDialog::backdrop, #protectBackupDialog::backdrop, #driveConflictDialog::backdrop { background: var(--backdrop); }
+#unlockDialog h2, #protectBackupDialog h2, #driveConflictDialog h2 { font: 400 24px var(--serif); margin: 0 0 14px; }
 #shareDialog #protectStatus, #unlockStatus { color: var(--danger); font-size: 13px; margin: 0 0 10px; }
 .pass-actions { display: flex; justify-content: flex-end; gap: 8px; }
+#driveConflictDialog p { font-size: 14px; line-height: 1.55; color: var(--ink-soft); }
+.drive-conflict-actions { flex-wrap: wrap; margin-top: 16px; }
 #recovery { width: min(440px, calc(100% - 28px)); padding: 24px; background: var(--paper); color: var(--ink); }
 #recovery::backdrop { background: var(--backdrop); }
 #recovery h2 { font: 400 26px var(--serif); margin: 0; }
