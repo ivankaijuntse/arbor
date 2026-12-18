@@ -1,6 +1,6 @@
 # Arbor project instructions
 
-Codex and Claude Code share this file. Read [NOTES.md](NOTES.md) first for the code
+Codex, Claude Code and Muse (possibly several Muse accounts) share this file. Read [NOTES.md](NOTES.md) first for the code
 map, data formats, decisions and recent work. [README.md](README.md) describes the
 controls and workflows from the user's perspective.
 
@@ -16,6 +16,62 @@ code may only call functions defined in its own or an earlier file. See the
 Code map in NOTES.md for which file holds what.
 The [homepage](https://github.com/ivankaijuntse/ivankaijuntse.github.io) is a separate
 repository. Its project card has a copy of Arbor's tree. Its own favicon is independent.
+
+## Working across agents and accounts
+
+The owner works with several agents, and may use more than one Muse account.
+Each Muse account has its own memory, workspace files and service
+connections; none of that is shared between accounts. **This repository is
+the shared source of truth.** Anything another agent needs must be written
+here (this file, NOTES.md, README.md), not left in one account's memory or
+local workspace.
+
+- Cold start: read this file, then NOTES.md (Recent work first, then the
+  reference sections), then check current `main`, open pull requests and
+  recent merges before starting. Relayed reviews and lists go stale fast;
+  verify each item against current code before implementing it.
+- Coordinate through branches and pull requests. Start from current `main`,
+  keep branches focused, and check for another agent's open PR touching the
+  same files before editing them. If `main` moved under you, re-check your
+  change against the new code rather than forcing the old diff through.
+- GitHub access is per account: each Muse account must connect GitHub and
+  select this repository (and the homepage repository, if working there)
+  itself. Verify the connected account and repository access before
+  promising to push; a 403 usually means the repository was not selected
+  for that account's connection. Runtime approval cards are also per
+  account and outside the agent's control.
+- The owner communicates tersely and expects execution, not discussion:
+  short directives and lists are work orders. Do not ask for permission in
+  chat for work already authorized ("dont ask for permission anymore",
+  2026-12-16), including auto-merging clean PRs. Ask only for a genuinely
+  consequential choice or something only the owner can do (granting
+  repository access, buying a domain, approving a risky refactor they have
+  not called). Report after the work: what shipped with PR links, test
+  counts, live verification, and what was already done or deliberately
+  skipped and why. State what was checked and what remains open; do not
+  claim completion beyond the verification actually done.
+- Design taste: minimal, direct manipulation (drag to file/unfile rather
+  than menu items for it), no redundant lines in a dropdown, no ellipses
+  on toolbar/menu labels, thematic icons over generic ones. The owner will
+  cut a feature outright rather than keep polishing it; remove cleanly when
+  told, without defending it.
+- After a substantial batch of features or fixes, audit your own shipped
+  work for regressions before declaring it done; a green suite has missed
+  real bugs here before.
+- Deferred pending the owner's call — do not start unprompted:
+  password-encrypted local spaces, IndexedDB as primary storage, a
+  background Tidy worker, a separate hostname/custom domain. Touch
+  (long-press) drag for filing spaces was offered and not requested.
+- Homepage: `ivankaijuntse/ivankaijuntse.github.io` is a separate
+  repository with its own AGENTS.md/NOTES.md; read those before working
+  there. Homepage improvements (monogram favicon, intro, Arbor preview
+  screenshot, social previews, skip link/focus styles, link-check workflow,
+  custom 404, writing section) were prepared in one Muse account's
+  workspace as a patch but not pushed, because that account's GitHub
+  connection lacked access to the homepage repository. Another account
+  will not have that patch: check whether the changes have landed, and if
+  not, ask the owner whether to recreate them or grant access rather than
+  silently redoing or assuming them.
 
 ## Editing rules
 

@@ -1,6 +1,6 @@
 # Arbor: notes for whoever works on this next
 
-Read [AGENTS.md](AGENTS.md) for the shared Codex and Claude Code workflow.
+Read [AGENTS.md](AGENTS.md) for the shared multi-agent workflow (Codex, Claude Code, and possibly several Muse accounts, each with separate memory and connections; this repo is the shared source of truth).
 This file records implementation details, decisions and checks. See
 [README.md](README.md) for the user's guide.
 
@@ -9,6 +9,12 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-17** — Multi-account context pass: AGENTS.md gained a
+  "Working across agents and accounts" section (repo as shared source of
+  truth, cold-start reading order, branch/PR coordination, per-account
+  GitHub access and approval cards, owner's working style and design
+  taste, deferred items, homepage patch status) so a fresh Muse account
+  can pick the project up cold. Stale Known-limits entries corrected.
 - **2026-12-17** — Spaces menu: the three export items became one
   **Export as** item opening a second menu (Markdown/SVG/PNG), and the
   minimap was removed entirely (menu item, canvas, `drawMinimap`/
@@ -804,18 +810,11 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
 
 - The local search can leave crossings in crowded or fully connected groups.
   On large graphs it may reach the work limit before considering every pair.
-- QA/Codex review (2026-12-16) found these still-unfixed bugs; the data-
-  integrity items (tie identity, recovery, restore, undo/history/trash
-  descriptions) are fixed. Remaining:
-  - Tidy can move a pinned root (`separateRoots` ignores pins).
-  - Protected-backup password uses plaintext `prompt()`; downloading one does
-    not clear the weekly backup reminder.
-  - Presentation keys intercept Space/arrows while typing in the panel, and
-    presentation goes stale across space switches.
-  - `layoutScore`/exports are quadratic or spread-based and can
-    freeze or throw on very large spaces; `exportMarkdown` recurses.
-  - Pin icon position does not follow bubble resizing; duplicate/paste drops
-    note color.
+- Remaining from the 2026-12-16 reviews (the rest is fixed; see Recent
+  work): Auto tidy requests a whole-space pass rather than a local one, the
+  tidiness score's movement term does not guide Tidy's choices, and
+  `layoutSubtree` still recurses on extremely deep trees. `layoutScore` is
+  refused above 2,000 notes / 4,000 edges rather than freezing.
 - Deliberately deferred (owner's call pending): password-encrypted local
   spaces (interacts with multi-tab sync, history, trash, folder backups —
   data-loss risk), IndexedDB as primary storage, background Tidy worker
@@ -842,7 +841,7 @@ file imports require consent and may still exceed device memory or storage limit
 
 The [regression suite](README.md#regression-tests) runs on pull requests.
 It uses Node's test runner and Playwright Core with installed Chrome. The server
-binds to a random loopback port and serves the checked-out HTML. Each test uses
+binds to a random loopback port and serves the checked-out app files. Each test uses
 fresh browser storage. The tab handoff test opens two pages in one context.
 Use observable app or storage state for waits. Keep tests independent of the
 published site, real notes, credentials and the backup folder. Update the
