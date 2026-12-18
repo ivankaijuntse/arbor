@@ -40,6 +40,14 @@ local workspace.
   keep branches focused, and check for another agent's open PR touching the
   same files before editing them. If `main` moved under you, re-check your
   change against the new code rather than forcing the old diff through.
+  Never push a whole local tree snapshot: stale files in it silently revert
+  merged work (#52 over #51, #61 over #60). The stale-snapshot guard
+  (`tests/stale-snapshot-guard.cjs`, run by CI) fails PRs whose touched
+  files match older versions on `main` or that diverged behind `main`
+  into files `main` changed; a red guard means rebase and inspect the
+  diff, not bypass — the `[stale-snapshot-ok]` commit-message marker is
+  only for PRs whose point is an intentional restore/revert. Before
+  merging any PR, read its diff for files outside the task scope.
 - GitHub access is per account: each Muse account must connect GitHub and
   select this repository (and the homepage repository, if working there)
   itself. Verify the connected account and repository access before
