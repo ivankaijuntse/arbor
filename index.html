@@ -254,7 +254,9 @@
   <p id="recoveryError" role="alert"></p>
 </dialog>
 <input type="file" id="fileInput" accept=".arbor,.json,application/json" hidden>
-<div id="dropHint">Drop an Arbor file to open it</div>
+<input type="file" id="docFolderInput" webkitdirectory hidden>
+<input type="file" id="docFilesInput" accept=".docx,.odt,.gdoc,.md,.markdown,.txt,.text,.html,.htm,.rtf" multiple hidden>
+<div id="dropHint">Drop an Arbor file, documents, or a folder of documents</div>
 
 <div id="presentBar" class="card" hidden>
   <div id="presentTitle"></div>

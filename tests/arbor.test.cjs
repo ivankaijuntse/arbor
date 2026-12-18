@@ -1,9 +1,11 @@
 const { after, before, test } = require('node:test');
 const assert = require('node:assert/strict');
-const { existsSync, readFileSync } = require('node:fs');
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { createServer } = require('node:http');
+const { tmpdir } = require('node:os');
 const { extname, join, normalize } = require('node:path');
 const { Script } = require('node:vm');
+const { deflateRawSync } = require('node:zlib');
 const { chromium } = require('playwright-core');
 
 const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8').replace(/\r\n?/g, '\n');
@@ -1027,6 +1029,116 @@ test('imported hostile IDs and timestamps normalize safely', async t => {
   assert.equal(out.count, 2);
   assert.deepEqual(out.titles, ['Kid', 'Root']);
   assert.deepEqual(out.parents, [0, 1]);
+});
+
+test('importing a folder of documents makes an unconnected-notes space', async t => {
+  // Minimal zip writer for .docx/.odt fixtures (deflated, like real ones).
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc32 = buffer => {
+    let c = 0xffffffff;
+    for (const byte of buffer) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const zip = entries => {
+    const locals = [], centrals = [];
+    let offset = 0;
+    for (const [name, text] of Object.entries(entries)) {
+      const nameBytes = Buffer.from(name), raw = Buffer.from(text), packed = deflateRawSync(raw);
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(8, 8);
+      local.writeUInt32LE(crc32(raw), 14); local.writeUInt32LE(packed.length, 18);
+      local.writeUInt32LE(raw.length, 22); local.writeUInt16LE(nameBytes.length, 26);
+      const central = Buffer.alloc(46);
+      central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(8, 10);
+      central.writeUInt32LE(crc32(raw), 16); central.writeUInt32LE(packed.length, 20);
+      central.writeUInt32LE(raw.length, 24); central.writeUInt16LE(nameBytes.length, 28);
+      central.writeUInt32LE(offset, 42);
+      locals.push(local, nameBytes, packed);
+      centrals.push(central, nameBytes);
+      offset += local.length + nameBytes.length + packed.length;
+    }
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0);
+    end.writeUInt16LE(Object.keys(entries).length, 8);
+    end.writeUInt16LE(Object.keys(entries).length, 10);
+    end.writeUInt32LE(centrals.reduce((sum, part) => sum + part.length, 0), 12);
+    end.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, ...centrals, end]);
+  };
+  const docx = zip({ 'word/document.xml':
+    '<w:document xmlns:w="urn:w"><w:body>'
+    + '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>On virtue</w:t></w:r></w:p>'
+    + '<w:p><w:r><w:t>Virtue is a habit.</w:t></w:r></w:p>'
+    + '<w:p><w:pPr><w:numPr/></w:pPr><w:r><w:t>Practice daily</w:t></w:r></w:p>'
+    + '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Claim</w:t></w:r></w:p></w:tc>'
+    + '<w:tc><w:p><w:r><w:t>Reply</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+    + '</w:body></w:document>' });
+  const odt = zip({ 'content.xml':
+    '<office:document-content xmlns:office="urn:o" xmlns:text="urn:t"><office:body><office:text>'
+    + '<text:h>On habit</text:h><text:p>Habit shapes character.</text:p>'
+    + '<text:list><text:list-item><text:p>Repeat</text:p></text:list-item></text:list>'
+    + '</office:text></office:body></office:document-content>' });
+
+  const root = mkdtempSync(join(tmpdir(), 'arbor-import-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const folder = join(root, 'Philosophy docs');
+  mkdirSync(join(folder, 'Early'), { recursive: true });
+  writeFileSync(join(folder, 'Alpha.docx'), docx);
+  writeFileSync(join(folder, 'Beta.gdoc'), JSON.stringify({ url: 'https://docs.google.com/document/d/abc/edit' }));
+  writeFileSync(join(folder, 'Delta.odt'), odt);
+  writeFileSync(join(folder, 'Early', 'Gamma.md'), '# Gamma\n\nEarly thought.');
+  writeFileSync(join(folder, 'Page.html'), '<h1>Page title</h1><p>Page body.</p><script>ignored()</script>');
+  writeFileSync(join(folder, 'Zeta.rtf'), String.raw`{\rtf1\ansi{\fonttbl{\f0 Times;}}\f0 Zeta body.\par Second line.}`);
+  writeFileSync(join(folder, 'Skip.pdf'), '%PDF-not-supported');
+
+  const page = await example(t);
+  await menu(page, 'Import documents');
+  await page.getByRole('menuitem', { name: /Folder/ }).waitFor();
+  await page.getByRole('menuitem', { name: /Files/ }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.setInputFiles('#docFolderInput', folder);
+  await page.waitForFunction(() => Arbor.space.name === 'Philosophy docs'
+    && Object.keys(Arbor.space.nodes).length === 6);
+  const imported = await page.evaluate(() => ({
+    notes: Object.values(Arbor.space.nodes).map(n => ({
+      title: n.title, text: n.text, parents: n.parents, children: n.children, x: n.x, y: n.y,
+    })).sort((a, b) => a.title.localeCompare(b.title)),
+    oppositions: Arbor.space.oppositions,
+    toast: document.querySelector('#toast').textContent,
+  }));
+  assert.deepEqual(imported.notes.map(n => n.title),
+    ['Alpha', 'Beta', 'Delta', 'Early / Gamma', 'Page', 'Zeta']);
+  assert.ok(imported.notes.every(n => !n.parents.length && !n.children.length), 'no connections');
+  assert.deepEqual(imported.oppositions, []);
+  assert.equal(new Set(imported.notes.map(n => n.x + ',' + n.y)).size, 6, 'grid positions are distinct');
+  const byTitle = Object.fromEntries(imported.notes.map(n => [n.title, n.text]));
+  assert.match(byTitle.Alpha, /On virtue\n\nVirtue is a habit\.\n• Practice daily\nClaim \| Reply/);
+  assert.match(byTitle.Beta, /Google Doc shortcut[\s\S]*https:\/\/docs\.google\.com\/document\/d\/abc\/edit/);
+  assert.match(byTitle.Delta, /On habit\n\nHabit shapes character\.\n• Repeat/);
+  assert.match(byTitle['Early / Gamma'], /Early thought\./);
+  assert.match(byTitle.Page, /Page title\n\nPage body\./);
+  assert.doesNotMatch(byTitle.Page, /ignored/);
+  assert.match(byTitle.Zeta, /Zeta body\.\nSecond line\./);
+  assert.match(imported.toast, /Imported 6 notes into “Philosophy docs”, with no connections\./);
+  assert.match(imported.toast, /1 \.gdoc shortcut imported as link; 1 unsupported file skipped\./);
+  await page.waitForFunction(k => {
+    const s = JSON.parse(localStorage.getItem(k));
+    return s.spaces[s.currentId]?.name === 'Philosophy docs'
+      && Object.keys(s.spaces[s.currentId].nodes).length === 6;
+  }, key);
+
+  // Dropping documents imports them too; a single one names the space.
+  await page.evaluate(() => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(['Dropped body.'], 'Dropped.txt', { type: 'text/plain' }));
+    dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+  });
+  await page.waitForFunction(() => Arbor.space.name === 'Dropped'
+    && Object.values(Arbor.space.nodes)[0]?.text === 'Dropped body.');
 });
 
 test('exports as Markdown, SVG and PNG', async t => {

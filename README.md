@@ -185,6 +185,17 @@ temporary. **Save a copy** keeps the original shared state.
   or onto **Spaces** to unfile it. Click a folder to rename or delete it (its
   spaces stay, just unfiled). A new space made while you are in a filed space
   joins the same folder. Folders travel in backup files.
+- **Import documents** in the spaces menu turns a folder of documents (or
+  several chosen files) into a new space named after the folder: one note per
+  document, laid out in a grid with no connections, ready to link up yourself.
+  Dropping a folder or document files onto Arbor does the same. Supported:
+  `.docx`, `.odt`, `.gdoc`, `.md`, `.txt`, `.html` and `.rtf`. Text is read
+  locally in your browser and reduced to plain text, keeping headings, list
+  items and table rows as lines; images and other formatting are not imported.
+  A `.gdoc` file is only a shortcut to Google Docs, so it becomes a note
+  holding the link — export the document from Google Docs as `.docx` to import
+  its text. Unsupported files in the folder are skipped and reported, and
+  documents in subfolders get the subfolder name in their title.
 - **Pin, color, describe:** right-click a bubble to pin it in place (Tidy
   arranges around it) or give it a color. Right-click a line to describe why
   the notes are connected or opposed; the description shows on hover and in
