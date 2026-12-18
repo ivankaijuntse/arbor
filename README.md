@@ -22,8 +22,12 @@ Tidy places linked groups first, then spreads the remaining branches into the
 available gaps. In crowded areas it turns or extends a branch as a unit to keep
 its bubbles clear of nearby notes. **Tidy** and **Auto tidy** then look for
 small changes that reduce crossings between branches and opposition lines.
-When two changes remove the same number of crossings, Arbor prefers the one
-that moves notes less. Some crossings can remain, especially in dense groups.
+When two changes remove the same number of crossings, manual **Tidy** prefers
+the one that moves notes less. **Auto tidy** does not try to preserve current
+positions at all: it lays the space out from its structure alone (siblings in
+their stored order) and prefers shorter lines, so the result is the tidier
+layout rather than the nearer one. Roots, pinned notes and a branch you just
+dragged stay anchored. Some crossings can remain, especially in dense groups.
 
 A **root** is a note with no parent. If roots overlap, select one and press
 **Tidy** to separate that group, even if the notes have no branches.

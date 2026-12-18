@@ -408,6 +408,7 @@ const GAP = 16, MIN_EDGE = 44;
 const FAN_ARC = 150 * Math.PI / 180;    // widest fan for a non-root note
 const MAX_STEP = 50 * Math.PI / 180;    // widest angle between two siblings
 let fanSkip = null;   // while arranging groups, skip deferred branches and already placed hubs
+let tidyFresh = false;   // Auto tidy: lay out from the graph alone, ignoring current positions
 const fanChildren = id => T(id).children.filter(c => T(c).parents.length === 1 && !(fanSkip && fanSkip.has(c)));
 
 function layoutSubtree(id, isRoot) {
@@ -416,7 +417,7 @@ function layoutSubtree(id, isRoot) {
   if (!kids.length) return { pts: [{ id, x: 0, y: 0, r }], ext: r };
   // The group pass needs a stable seed independent of the previous layout.
   // Sort ordinary fans on a copy so Tidy never changes the graph's child order.
-  if (!fanSkip && kids.length > 1) {
+  if (!fanSkip && !tidyFresh && kids.length > 1) {
     const n = T(id);
     orderAround(kids, n, n.parents.length ? directionInto(n) - Math.PI : -Math.PI / 2);
   }

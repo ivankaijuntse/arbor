@@ -21,6 +21,18 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-17** — Auto tidy no longer preserves existing positions, at
+  the owner's request (`tidyFresh` in `js/store.js`, set only by
+  `autoTidy` in `js/layout.js`): siblings take stored order instead of
+  their current angular order (`layoutSubtree`, `tidyPositions`), shared
+  notes pick the nearer side of their parents instead of the side the
+  parents point to (`placeBetweenParents`), fully linked groups orient
+  canonically (`placeGroup`), and the crossing pass drops the stay-in-fan
+  restriction and tie-breaks on shorter lines instead of smaller movement
+  (`reduceCrossings`). Manual Tidy is unchanged. Roots, pins and
+  drag-fixed branches stay anchored. New test: scrambled siblings come
+  out in stored order and repeat Auto tidy is stable. Checks: scripts
+  parse; CI is the suite check (no usable Chrome in this workspace).
 - **2026-12-17** — The update-context-every-time standing rule is now
   stated explicitly in NOTES.md, CLAUDE.md and PONYTAIL.md as well as
   AGENTS.md, so whichever context file an agent reads first carries it.
@@ -429,6 +441,10 @@ purpose (the owner asked for no arrows or curves).
   of the same space before/after Tidy; it is not comparable across spaces.
 - **Auto tidy** is a switch in the bottom bar, set **per space** and off by default. While it's
   on, every change re-tidies, and the re-tidy is part of the same undo step.
+  Unlike manual Tidy, Auto tidy does not preserve current positions: the
+  layout comes from the graph alone (siblings in stored order), preferring
+  the tidier result over the smaller move. Roots, pins and drag-fixed
+  branches stay anchored.
 
 **Collapsing branches**
 - Use the parent note or bubble menu to collapse or expand. The clickable count
@@ -674,7 +690,8 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
 - When several shared groups are ready, `arrangeGroups` breaks ties by the order of
   `space.nodes`. Two groups can compete for the same hub and swap sides on every
   Tidy if their current angles decide which goes first. Ordinary siblings still use
-  their angles so dragging a branch can change its place in the fan.
+  their angles in manual Tidy so dragging a branch can change its place in
+  the fan; Auto tidy (`tidyFresh`) uses stored child order instead.
 - `separateRoots` reserves the starting root first, then clear roots in
   stored order. Only actual bubble overlaps trigger movement. Manual Tidy
   checks the selected root's connected cluster of overlaps. Auto tidy checks
@@ -694,8 +711,10 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
   branch and opposition on one pair once. It checks against the whole space
   but moves only notes in the tidy region, excluding its roots. Each candidate
   shifts a note with its independent descendants or swaps two nearby shared
-  junctions with their fans. Keep clearances and sibling order. Require fewer
-  total crossings, then prefer lower summed squared movement. Each moved note
+  junctions with their fans. Keep clearances; manual Tidy also keeps sibling
+  order (`staysInFan`), Auto tidy does not. Require fewer total crossings,
+  then prefer lower summed squared movement (manual) or shorter total line
+  length (Auto tidy). Each moved note
   is locked for the rest of the pass. The fixed comparison budget avoids
   device-dependent results. Keep the detection independent of DOM visibility,
   viewport, animation and middle-drag cutting.
