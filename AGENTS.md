@@ -3,6 +3,7 @@
 Codex, Claude Code and Muse (possibly several Muse accounts) share this file. Read [NOTES.md](NOTES.md) first for the code
 map, data formats, decisions and recent work. [README.md](README.md) describes the
 controls and workflows from the user's perspective.
+
 For coding work, follow [PONYTAIL.md](PONYTAIL.md) (lazy senior dev mode,
 default level full): the smallest complete change, deletion over addition,
 no unrequested features or dependencies. It sits under this file and
