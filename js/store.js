@@ -155,7 +155,15 @@ function syncStore() {
         if (localF.has(id)) remoteF.set(id, localF.get(id)); else remoteF.delete(id);
         dirty = true;
       }
-      remote.folders = [...remoteF.values()];
+      // A local folder reorder (or a reorder adopted from Drive) wins over
+      // the stored order; folders only the other tab knows stay appended.
+      const localSeq = store.folders.map(f => f.id), beforeSeq = (before.folders || []).map(f => f.id);
+      if (JSON.stringify(localSeq) !== JSON.stringify(beforeSeq)) {
+        const ordered = localSeq.filter(id => remoteF.has(id)).map(id => remoteF.get(id));
+        for (const f of remoteF.values()) if (!localSeq.includes(f.id)) ordered.push(f);
+        if (JSON.stringify(ordered) !== JSON.stringify(remote.folders)) dirty = true;
+        remote.folders = ordered;
+      } else remote.folders = [...remoteF.values()];
     }
     for (const key of ['currentId', 'theme', 'helpHidden', 'panelPos', 'backup']) {
       merge(before, store, remote, key);
@@ -163,7 +171,15 @@ function syncStore() {
     for (const key of new Set([...Object.keys(before.panelSizes), ...Object.keys(store.panelSizes)])) {
       merge(before.panelSizes, store.panelSizes, remote.panelSizes, key);
     }
-    remote.order = [...new Set([...remote.order, ...store.order])].filter(id => remote.spaces[id]);
+    // Same for space order: apply this tab's reorder since the baseline
+    // (including one adopted from Drive), keep other tabs' new spaces after.
+    if (JSON.stringify(store.order) !== JSON.stringify(before.order)) {
+      const ordered = [...new Set([...store.order, ...remote.order])].filter(id => remote.spaces[id]);
+      if (JSON.stringify(ordered) !== JSON.stringify(remote.order)) dirty = true;
+      remote.order = ordered;
+    } else {
+      remote.order = [...new Set([...remote.order, ...store.order])].filter(id => remote.spaces[id]);
+    }
     if (!remote.spaces[remote.currentId]) remote.currentId = remote.order[0];
     if (dirty) {
       persistStore(JSON.stringify(remote));
@@ -195,6 +211,7 @@ function syncStore() {
         driveToken = null;
         driveTokenExpiry = 0;
         clearTimeout(driveExpiryTimer);
+        if (typeof drivePollTimer !== 'undefined') { clearInterval(drivePollTimer); drivePollTimer = null; }
         driveState = 'off';
         driveFailed = false; drivePending = false;
         driveWritten.clear();
@@ -202,6 +219,7 @@ function syncStore() {
         driveToken = null;
         driveTokenExpiry = 0;
         clearTimeout(driveExpiryTimer);
+        if (typeof drivePollTimer !== 'undefined') { clearInterval(drivePollTimer); drivePollTimer = null; }
         driveState = 'paused';
         driveFailed = false; drivePending = false;
         driveWritten.clear();

@@ -37,6 +37,7 @@ function openSpacesMenu() {
       store.spaces[s.id] = s; store.order.push(s.id);
       if (currentFolder) store.spaceFolders[s.id] = currentFolder;
       switchSpace(s.id);
+      scheduleBackup();
       nameEl.focus(); nameEl.select();
     } },
     ...(readOnly() ? [] : [{ text: '＋ New folder', run: newFolder }]),
@@ -96,6 +97,7 @@ async function deleteSpace() {
   space = store.spaces[store.currentId];
   loadSpaceView();
   saveNow();
+  scheduleBackup();
 }
 function loadSpaceView() {
   if (typeof presenting !== 'undefined' && presenting) stopPresent();

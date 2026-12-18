@@ -161,6 +161,7 @@ function newFolder() {
   store.folders.push({ id: uid(), name });
   pendingEdits();
   saveNow();
+  scheduleBackup();
   toast(`Folder “${name}” created. Drag spaces onto it to file them.`);
   openSpacesMenu();
 }
@@ -172,6 +173,7 @@ function fileSpaceIn(id, folderId) {
   else delete store.spaceFolders[id];
   pendingEdits();
   saveNow();
+  scheduleBackup();
   openSpacesMenu();
 }
 function toggleFolder(folder) {
@@ -195,6 +197,7 @@ function folderMenu(folder, x, y) {
       folder.name = name;
       pendingEdits();
       saveNow();
+      scheduleBackup();
       openSpacesMenu();
     } },
     { text: 'Delete folder', danger: true, run: () => {
@@ -207,6 +210,7 @@ function folderMenu(folder, x, y) {
       }
       pendingEdits();
       saveNow();
+      scheduleBackup();
       openSpacesMenu();
     } },
   ], x, y);
