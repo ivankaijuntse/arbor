@@ -756,10 +756,13 @@ const autoTidyOn = () => !readOnly() && !!store.autoTidy[space.id];
     only on the graph, never on where notes happened to sit: toggling
     Auto tidy off and on, or dragging a branch, cannot change the shape
     it settles into. */
+const unconnected = n => !n.parents.length && !n.children.length && !opposedTo(n.id).length;
 function seedFreshLayout() {
   const main = mainRootId();
   const anchor = main ? N(main) : { x: 0, y: 0 };
-  const roots = Object.values(space.nodes).filter(n => !n.parents.length)
+  // Unconnected notes are not Auto tidy's to move: they keep the place
+  // the user put them and take no slot in the root row.
+  const roots = Object.values(space.nodes).filter(n => !n.parents.length && !unconnected(n))
     .sort((a, b) => (b.id === main) - (a.id === main));
   const ext = new Map(roots.map(n => [n.id, Math.max(radius(n.id), layoutSubtree(n.id, true).ext)]));
   let x = anchor.x;
@@ -801,6 +804,7 @@ function seedFreshLayout() {
     Auto tidy as much as when it is switched on. */
 function freshTidy() {
   tidyFresh = true;
+  const loose = Object.values(space.nodes).filter(unconnected).map(n => [n.id, n.x, n.y]);
   try {
     seedFreshLayout();
     let best = null, bestPenalty = Infinity;
@@ -815,6 +819,7 @@ function freshTidy() {
       else break;
     }
     if (best) for (const [id, [x, y]] of best) { N(id).x = x; N(id).y = y; }
+    for (const [id, x, y] of loose) { N(id).x = x; N(id).y = y; }
   } finally { tidyFresh = false; }
 }
 function autoTidy() {
