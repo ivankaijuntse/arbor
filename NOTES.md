@@ -9,6 +9,12 @@ This file records implementation details, decisions and checks. See
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-17** — Added `PONYTAIL.md`, a single-file adaptation of
+  DietrichGebert/ponytail (MIT) for Muse and other chatbots: lazy senior
+  dev rules, lite/full/ultra levels, plain-language review/audit/debt/gain
+  commands, and Arbor specifics (never cut compatibility, tests, context
+  updates, delivery). AGENTS.md points to it; default level full for
+  coding work in this repo.
 - **2026-12-17** — Multi-account context pass: AGENTS.md gained a
   "Working across agents and accounts" section (repo as shared source of
   truth, cold-start reading order, branch/PR coordination, per-account
