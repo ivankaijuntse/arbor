@@ -187,7 +187,11 @@ temporary. **Save a copy** keeps the original shared state.
   joins the same folder. Folders travel in backup files.
 - **Import documents** in the spaces menu turns a folder of documents (or
   several chosen files) into a new space named after the folder: one note per
-  document, laid out in a grid with no connections, ready to link up yourself.
+  document, laid out in a grid. Arbor analyzes the text locally and, when it
+  finds likely connections (a note mentioning another's title, or notes
+  sharing distinctive keywords), asks whether to connect them; cancel imports
+  them unconnected. No text leaves your browser, and opposition ties are
+  never guessed.
   Dropping a folder or document files onto Arbor does the same. Supported:
   `.docx`, `.odt`, `.gdoc`, `.md`, `.txt`, `.html` and `.rtf`. Text is read
   locally in your browser and reduced to plain text, keeping headings, list
