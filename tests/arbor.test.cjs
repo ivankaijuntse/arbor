@@ -44,7 +44,7 @@ after(async () => {
 
 test('app files parse, load in order and match the content security policy', () => {
   assert.equal(html.toLowerCase().split('<style').length, 1, 'No inline style block');
-  assert.match(html, /script-src 'self'; style-src 'self' 'unsafe-inline'/);
+  assert.match(html, /script-src 'self' https:\/\/accounts\.google\.com\/gsi\/client; style-src 'self' 'unsafe-inline'; img-src data:; frame-src https:\/\/accounts\.google\.com\/gsi\/; connect-src https:\/\/accounts\.google\.com\/gsi\/ https:\/\/www\.googleapis\.com;/);
   assert.ok(html.includes('<link rel="stylesheet" href="style.css">'));
   const srcs = [...html.matchAll(/<script\s+src="([^"]+)"/gi)].map(m => m[1]);
   assert.equal(html.toLowerCase().split('<script').length - 1, srcs.length, 'No inline scripts');
@@ -94,6 +94,11 @@ async function readDownloaded(page, buffer) {
 
 async function menu(page, name) {
   await page.click('#spacesBtn');
+  await page.getByRole('menuitem', { name }).click();
+}
+
+async function backupMenu(page, name) {
+  await menu(page, 'Back up');
   await page.getByRole('menuitem', { name }).click();
 }
 
@@ -824,6 +829,7 @@ test('backup state sits quietly in the top bar instead of toasts', async t => {
   assert.equal(await page.locator('#savedPill').count(), 0);
   assert.equal(await page.locator('#toast.show').count(), 0);   // no prompt on open
   await status.click();
+  await page.getByRole('menuitem', { name: /Computer folder/ }).click();
   await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
   assert.match(await status.getAttribute('title'), /Backing up to “Backups”/);
   assert.equal(await page.evaluate(() => Object.keys(window.__files).length), 1);
@@ -844,8 +850,180 @@ test('backup state sits quietly in the top bar instead of toasts', async t => {
   assert.equal(await stale.locator('#toast.show').count(), 0);
   const download = stale.waitForEvent('download');
   await stale.click('#backupStatus');
+  await stale.getByRole('menuitem', { name: 'Download all spaces' }).click();
   await download;
-  await stale.waitForFunction(() => document.querySelector('#backupStatus').hidden);
+  await stale.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Back up');
+});
+
+test('one Back up entry offers computer folder and Google Drive, running both', async t => {
+  const context = await profile(t);
+  // Serve backup.js with a test client ID in place of the real one.
+  const backupSource = readFileSync(join(rootDir, 'js/backup.js'), 'utf8')
+    .replace(/const GOOGLE_DRIVE_CLIENT_ID = '[^']*';/, "const GOOGLE_DRIVE_CLIENT_ID = 'test-client-id';");
+  assert.ok(backupSource.includes('test-client-id'));
+  await context.route('**/js/backup.js', route =>
+    route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: backupSource }));
+  await context.route('https://accounts.google.com/gsi/client', route =>
+    route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: `
+      window.google = { accounts: { oauth2: { initTokenClient: config => {
+        window.__driveAuth.config = { client_id: config.client_id, scope: config.scope };
+        return { requestAccessToken: options => {
+          window.__driveAuth.calls.push(options);
+          if (window.__driveAuth.error) config.error_callback(window.__driveAuth.error);
+          else config.callback({ access_token: 'test-token', expires_in: 3600, scope: config.scope });
+        } };
+      } } } };` }));
+  await context.addInitScript(() => {
+    window.__driveAuth = { calls: [], config: null, error: null };
+    window.__drive = { files: {}, calls: [], seq: 0, fail401: false };
+    const reply = (status, data) => new Response(JSON.stringify(data),
+      { status, headers: { 'Content-Type': 'application/json' } });
+    const realFetch = window.fetch.bind(window);
+    window.fetch = async (url, options = {}) => {
+      if (!String(url).startsWith('https://www.googleapis.com/')) return realFetch(url, options);
+      const drive = window.__drive, method = options.method || 'GET';
+      const bodyText = options.body ? await new Blob([options.body]).text() : '';
+      drive.calls.push({ method, url: String(url), auth: options.headers?.Authorization });
+      if (options.headers?.Authorization !== 'Bearer test-token') return reply(401, { error: { message: 'bad token' } });
+      const parsed = new URL(url);
+      if (method === 'GET' && parsed.pathname === '/drive/v3/files') {
+        const q = parsed.searchParams.get('q') || '';
+        const files = Object.values(drive.files).filter(f => !f.trashed &&
+          (q.includes('application/vnd.google-apps.folder')
+            ? f.mimeType === 'application/vnd.google-apps.folder' && f.appProperties?.arborBackupFolder === '1'
+            : f.parents?.includes(q.match(/'([^']+)' in parents/)?.[1]) && f.appProperties?.arborBackupFile === '1'));
+        return reply(200, { files });
+      }
+      if (method === 'POST' && parsed.pathname === '/drive/v3/files') {
+        const meta = JSON.parse(bodyText), id = 'drive-folder-' + (++drive.seq);
+        drive.files[id] = { id, ...meta, createdTime: '2026-12-18T00:00:0' + drive.seq + 'Z' };
+        return reply(200, { id, name: meta.name });
+      }
+      if (parsed.pathname.startsWith('/upload/drive/v3/files')) {
+        if (drive.fail401 && method === 'PATCH') { drive.fail401 = false; return reply(401, { error: { message: 'expired' } }); }
+        const meta = JSON.parse(bodyText.split('\r\n\r\n')[1].split('\r\n--')[0]);
+        const existingId = parsed.pathname.split('/').pop();
+        if (method === 'PATCH' && !drive.files[existingId]) return reply(404, { error: { message: 'gone' } });
+        const id = method === 'PATCH' ? existingId : 'drive-file-' + (++drive.seq);
+        drive.files[id] = { ...drive.files[id], id, name: meta.name, body: bodyText,
+          parents: meta.parents || drive.files[id]?.parents,
+          appProperties: meta.appProperties || drive.files[id]?.appProperties, trashed: false };
+        return reply(200, { id, name: meta.name });
+      }
+      return reply(404, { error: { message: 'unknown endpoint' } });
+    };
+    window.__files = {};
+    window.__folderWrites = 0;
+    const dir = {
+      name: 'Backups',
+      queryPermission: async () => 'granted',
+      requestPermission: async () => 'granted',
+      getFileHandle: async name => ({ createWritable: async () => ({
+        write: async data => { window.__folderWrites++; window.__files[name] = data; }, close: async () => {},
+      }), move: async to => { window.__files[to] = window.__files[name]; delete window.__files[name]; } }),
+      removeEntry: async () => {},
+    };
+    window.showDirectoryPicker = async () => dir;
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, k) {
+      return put.call(this, k === 'backupDir' ? 'fake-handle' : value, k);
+    };
+  });
+  const page = await context.newPage();
+  await page.goto(url);
+  await editable(page);
+  await page.click('#loadExample');
+  const label = () => page.locator('#backupStatus .backup-label').textContent();
+  await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Back up');
+
+  // The spaces menu has a single Back up entry; both destinations and the
+  // downloads live in its submenu.
+  await page.click('#spacesBtn');
+  assert.equal(await page.getByRole('menuitem', { name: /^Back up/ }).count(), 1);
+  assert.equal(await page.getByRole('menuitem', { name: 'Download all spaces' }).count(), 0);
+  await page.getByRole('menuitem', { name: /^Back up/ }).click();
+  for (const name of [/Computer folder/, 'Google Drive', 'Download all spaces', 'Download protected backup'])
+    assert.equal(await page.getByRole('menuitem', { name }).count(), 1, String(name));
+
+  // A cancelled sign-in changes nothing.
+  await page.evaluate(() => { window.__driveAuth.error = { type: 'popup_closed' }; });
+  await page.getByRole('menuitem', { name: 'Google Drive' }).click();
+  await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('cancelled'));
+  assert.equal(await page.evaluate(k => JSON.parse(localStorage.getItem(k)).backup.drive, key), undefined);
+  await page.evaluate(() => { window.__driveAuth.error = null; });
+
+  // Computer folder first, then Google Drive alongside it.
+  await page.click('#backupStatus');
+  await page.getByRole('menuitem', { name: /Computer folder/ }).click();
+  await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+  await backupMenu(page, 'Google Drive');
+  await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Backed up' &&
+    document.querySelector('#backupStatus').title.includes('Google Drive'));
+  assert.match(await page.locator('#backupStatus').getAttribute('title'), /“Backups” and Google Drive/);
+  const drive = await page.evaluate(k => ({
+    auth: window.__driveAuth, files: Object.values(window.__drive.files).map(({ body, ...f }) => f),
+    calls: window.__drive.calls, saved: JSON.parse(localStorage.getItem(k)).backup,
+  }), key);
+  assert.equal(drive.auth.config.client_id, 'test-client-id');
+  assert.equal(drive.auth.config.scope, 'https://www.googleapis.com/auth/drive.file');
+  const folder = drive.files.find(f => f.mimeType === 'application/vnd.google-apps.folder');
+  assert.equal(folder.name, 'Arbor');
+  assert.equal(folder.appProperties.arborBackupFolder, '1');
+  const spaceFile = drive.files.find(f => f.appProperties?.arborBackupFile === '1');
+  assert.deepEqual(spaceFile.parents, [folder.id]);
+  assert.match(spaceFile.name, /\.arbor$/);
+  assert.equal(drive.saved.drive.folderId, folder.id);
+  assert.deepEqual(Object.values(drive.saved.drive.files), [{ id: spaceFile.id, name: spaceFile.name }]);
+  assert.ok(drive.calls.every(c => c.auth === 'Bearer test-token'));
+
+  // An edit updates the same Drive file.
+  await page.click(root);
+  await page.fill('#noteText', 'Drive update');
+  await page.waitForFunction(id => window.__drive.calls.some(c =>
+    c.method === 'PATCH' && c.url.includes('/upload/drive/v3/files/' + id)), spaceFile.id);
+
+  // A 401 pauses Drive backup and offers reconnect; reconnecting resumes
+  // updating the same file.
+  await page.evaluate(() => { window.__drive.fail401 = true; });
+  await page.fill('#noteText', 'Drive update after expiry');
+  await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Backup paused');
+  assert.match(await page.locator('#backupStatus').getAttribute('title'), /Google Drive backup is paused/);
+  const patches = await page.evaluate(() => window.__drive.calls.filter(c => c.method === 'PATCH').length);
+  await backupMenu(page, 'Reconnect Google Drive');
+  await page.waitForFunction(n => window.__drive.calls.filter(c => c.method === 'PATCH').length > n, patches);
+  await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+
+  // Stopping Drive leaves the computer backup working.
+  await backupMenu(page, 'Stop Google Drive backup');
+  await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('stay there'));
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).backup.drive === undefined, key);
+  const before = await page.evaluate(() => ({
+    writes: window.__folderWrites, patches: window.__drive.calls.filter(c => c.method === 'PATCH').length,
+  }));
+  await page.fill('#noteText', 'Folder only');
+  await page.waitForFunction(n => window.__folderWrites > n, before.writes);
+  assert.equal(await page.evaluate(() => window.__drive.calls.filter(c => c.method === 'PATCH').length), before.patches);
+  assert.equal(await label(), 'Backed up');
+  assert.doesNotMatch(await page.locator('#backupStatus').getAttribute('title'), /Google Drive/);
+});
+
+test('Google Drive backup without a client ID says it is not set up', async t => {
+  const context = await profile(t);
+  // Serve backup.js with the client ID blanked out.
+  const backupSource = readFileSync(join(rootDir, 'js/backup.js'), 'utf8')
+    .replace(/const GOOGLE_DRIVE_CLIENT_ID = '[^']*';/, "const GOOGLE_DRIVE_CLIENT_ID = '';");
+  assert.ok(backupSource.includes("const GOOGLE_DRIVE_CLIENT_ID = '';"));
+  await context.route('**/js/backup.js', route =>
+    route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: backupSource }));
+  const page = await context.newPage();
+  await page.goto(url);
+  await editable(page);
+  await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Back up');
+  await page.click('#backupStatus');
+  await page.getByRole('menuitem', { name: 'Google Drive' }).click();
+  await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('isn’t set up yet'));
+  assert.equal(await page.evaluate(() => document.querySelector('script[src*="accounts.google.com"]')), null);
+  assert.equal(await page.evaluate(k => JSON.parse(localStorage.getItem(k)).backup.drive, key), undefined);
 });
 
 test('folders organize spaces in the menu, persist, and ride along in backups', async t => {
@@ -908,7 +1086,7 @@ test('folders organize spaces in the menu, persist, and ride along in backups', 
 
   // Backups carry folders (version 5) and restoring does not duplicate them.
   const download = page.waitForEvent('download');
-  await menu(page, 'Download all spaces');
+  await backupMenu(page, 'Download all spaces');
   const backup = await readDownloaded(page, readFileSync(await (await download).path()));
   assert.equal(backup.version, 5);
   assert.deepEqual(backup.folders.map(f => f.name), ['Philosophy', 'Ethics']);
@@ -1312,7 +1490,7 @@ test('deep trees pack and normalize without recursion; backup restore asks first
 test('protected backup downloads encrypted and restores after unlock', async t => {
   const page = await example(t);
   const download = page.waitForEvent('download');
-  await menu(page, 'Download protected backup');
+  await backupMenu(page, 'Download protected backup');
   await page.waitForSelector('#protectBackupDialog[open]');
   assert.equal(await page.getAttribute('#backupPassword', 'type'), 'password');
   await page.fill('#backupPassword', 'correct horse battery');
@@ -1367,7 +1545,7 @@ test('files save as compact binary, keep full fidelity, and old JSON files still
   // Backup downloads are binary too.
   const backupDownload = page.waitForEvent('download');
   await page.click('#shareClose');
-  await menu(page, 'Download all spaces');
+  await backupMenu(page, 'Download all spaces');
   const backupBuffer = readFileSync(await (await backupDownload).path());
   assert.equal(String.fromCharCode(backupBuffer[5]), 'B');
   assert.equal((await readDownloaded(page, backupBuffer)).spaces[0].id, before.space.id);
@@ -2065,7 +2243,7 @@ test('nested collapses survive uncompressed links and restoring a backup', async
   assert.ok(packed[0]);
   assert.deepEqual(packed[1], packed[2]);
   const download = page.waitForEvent('download');
-  await menu(page, 'Download all spaces');
+  await backupMenu(page, 'Download all spaces');
   const backup = readFileSync(await (await download).path());
   assert.equal((await readDownloaded(page, backup)).version, 4);
   const recipient = await profile(t);

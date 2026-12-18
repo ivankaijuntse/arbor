@@ -108,9 +108,12 @@ under `tests/` and out of the app. The GitHub Actions check is advisory. Inspect
 the results for the latest PR commit and investigate failures before merging.
 
 There are no inline scripts or style blocks; the Content Security Policy near
-the top of `index.html` allows only same-origin scripts and styles. Follow
-**Script policy** in [NOTES.md](NOTES.md), preserve the restrictive policy,
-and check the browser console on load.
+the top of `index.html` allows same-origin scripts and styles, plus the
+Google Identity Services script, frame and connections and the Google Drive
+API connection that direct Google Drive backup needs. That script loads only
+when the user chooses Google Drive backup; Arbor otherwise uploads nothing.
+Follow **Script policy** in [NOTES.md](NOTES.md), preserve the restrictive
+policy, and check the browser console on load.
 
 From the repository root, parse every app script with Node without running it.
 

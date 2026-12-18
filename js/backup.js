@@ -4,21 +4,35 @@
 'use strict';
 
 /* ---------- Automatic backup ----------
-   Where the browser allows it (Chrome and Edge on a computer), you pick a
-   folder once and Arbor writes every space there a few seconds after each
-   change, as "<name> (<id>).arbor": the same format as a shared
-   file, so "Open a file" brings one back. The folder handle is kept in
+   One Back up button offers two independent destinations. Where the
+   browser allows it (Chrome and Edge on a computer), you pick a folder
+   once and Arbor writes every space there a few seconds after each
+   change, as "<name> (<id>).arbor": the same format as a shared file,
+   so "Open a file" brings one back. The folder handle is kept in
    IndexedDB (localStorage can't hold it); after a restart the browser
-   may ask again before Arbor can write there. Every browser also gets
-   "Download all spaces": one "Arbor backup <date>.arbor" holding all
-   spaces, which "Open a file" restores. Without automatic backup, a
-   reminder appears after a week without one.
-   store.backup = { folder, files: { spaceId: fileName }, last, since } */
+   may ask again before Arbor can write there.
+   Google Drive backup signs in with Google Identity Services (loaded
+   only when chosen) and writes the same files to an "Arbor" folder in
+   My Drive. The access token lives in memory only and lasts about an
+   hour; there is no backend and no refresh token, so reconnecting is a
+   user gesture. Every browser also gets "Download all spaces": one
+   "Arbor backup <date>.arbor" holding all spaces, which "Open a file"
+   restores. With neither automatic destination set up, a reminder
+   appears after a week without a backup.
+   store.backup = { folder, files: { spaceId: fileName }, last, since,
+                    drive?: { folderId, files: { spaceId: { id, name } }, last } } */
 const BACKUP_FORMAT = 'arbor-backup';
 const canPickFolder = typeof showDirectoryPicker === 'function' && isSecureContext;
+// The owner's Google Cloud OAuth web client ID. It is a public identifier,
+// safe to commit; never put a client secret in this file.
+const GOOGLE_DRIVE_CLIENT_ID = '493822775630-i4hk9d7es6je0kq1v8k5c8sqosenpmaq.apps.googleusercontent.com';
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 var backupDir = null, backupState = 'off', backupTimer = null, backupBusy = false, backupFailed = false, backupPending = false;   // var: save() may run before this point
+var driveState = 'off', driveToken = null, driveTokenExpiry = 0, driveFailed = false, drivePending = false, driveExpiryTimer = null;   // var: syncStore may run before this point
 var backupReminder = false;   // weekly download reminder, shown in the top bar
 const backupWritten = new Map();   // spaceId -> file contents written this visit
+const driveWritten = new Map();   // same, for Google Drive
+let gisPromise = null;
 
 function arborDb(mode, fn) {
   return new Promise((resolve, reject) => {
@@ -387,6 +401,7 @@ async function showRecovery() {
   clearTimeout(saveTimer);
   clearTimeout(backupTimer);
   backupState = 'off';
+  if (driveState === 'on') driveState = 'paused';
   leaveSpace();
   const dialog = $('#recovery');
   if (!dialog.open) dialog.showModal();
@@ -499,9 +514,22 @@ function backupFileName(s) {
   for (const ch of String(s.id)) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
   return `${base} (${h.toString(16).padStart(8, '0')})${SpaceCodec.FILE_EXT}`;
 }
+function driveConfigured() { return !!store.backup.drive?.folderId; }
+function driveTokenValid() { return !!driveToken && Date.now() < driveTokenExpiry - 30000; }
+function pauseDrive() {
+  driveToken = null;
+  driveTokenExpiry = 0;
+  clearTimeout(driveExpiryTimer);
+  if (driveConfigured()) driveState = 'paused';
+  updateBackupStatus();
+}
 function scheduleBackup() {
-  if (recovery || backupState !== 'on') return;
-  backupPending = true;
+  if (recovery) return;
+  if (driveState === 'on' && !driveTokenValid()) pauseDrive();
+  const folderOn = backupState === 'on', driveOn = driveState === 'on';
+  if (!folderOn && !driveOn) return;
+  if (folderOn) backupPending = true;
+  if (driveOn) drivePending = true;
   updateBackupStatus();
   clearTimeout(backupTimer);
   backupTimer = setTimeout(runBackup, 3000);
@@ -516,45 +544,59 @@ function updateBackupStatus() {
     el.classList.toggle('warn', warn);
     el.hidden = preview || !!recovery;
   };
-  if (backupState === 'on' && backupPending && !backupFailed) {
-    show('☁', 'Backing up', `Saving changes to “${store.backup.folder}”…`);
-  } else if (backupState === 'on' && backupFailed) {
-    show('!', 'Backup failed', `The last backup to “${store.backup.folder}” failed. Click to choose the folder again or check it.`, true);
-  } else if (backupState === 'on') {
-    show('✓', 'Backed up', `Backing up to “${store.backup.folder}”: each space is saved there a few seconds after you change it. Click to change folder.`);
-  } else if (backupState === 'paused') {
-    show('!', 'Backup paused', `Backups to “${store.backup.folder}” are paused until you allow the folder again. Click to resume.`, true);
-  } else if (backupState === 'error') {
-    show('!', 'Backup failed', `The backup folder “${store.backup.folder}” is gone. Click to choose another.`, true);
-  } else if (canPickFolder) {
-    show('☁', 'Back up', 'Your notes live only in this browser. Click to choose a folder and Arbor will back them up there automatically.');
+  const folderOn = backupState === 'on', driveOn = driveState === 'on';
+  const destinations = [folderOn && `“${store.backup.folder}”`, driveOn && 'Google Drive'].filter(Boolean).join(' and ');
+  const failed = [backupState === 'error' ? `the computer folder “${store.backup.folder}” is gone`
+      : folderOn && backupFailed && `the last backup to “${store.backup.folder}” failed`,
+    driveOn && driveFailed && 'the last backup to Google Drive failed'].filter(Boolean);
+  const paused = [backupState === 'paused' && `backups to “${store.backup.folder}” are paused until you allow the folder again`,
+    driveState === 'paused' && 'Google Drive backup is paused until you reconnect'].filter(Boolean);
+  if (failed.length) {
+    show('!', 'Backup failed', `Backup failed: ${failed.join('; ')}. Click for backup options.`, true);
+  } else if (paused.length) {
+    show('!', 'Backup paused', `Backup paused: ${paused.join('; ')}.` +
+      (destinations ? ` Still backing up to ${destinations}.` : '') + ' Click for backup options.', true);
+  } else if ((folderOn && backupPending) || (driveOn && drivePending)) {
+    show('☁', 'Backing up', `Saving changes to ${destinations}…`);
+  } else if (folderOn || driveOn) {
+    show('✓', 'Backed up', `Backing up to ${destinations}: each space is saved there a few seconds after you change it. Click for backup options.`);
   } else if (backupReminder) {
-    show('☁', 'Download backup', 'Your notes live only in this browser and haven’t been backed up for a week. Click to download a backup.', true);
+    show('☁', 'Download backup', 'Your notes live only in this browser and haven’t been backed up for a week. Click for backup options.', true);
   } else {
-    el.hidden = true;
+    show('☁', 'Back up', 'Your notes live only in this browser. Click to back them up automatically to a computer folder or Google Drive.');
   }
 }
 $('#backupStatus').onclick = () => {
-  if (backupState === 'paused') resumeBackup();
-  else if (canPickFolder) chooseBackupFolder();
-  else downloadAllSpaces();
+  const r = $('#backupStatus').getBoundingClientRect();
+  openBackupMenu(r.left, r.bottom + 6);
 };
 function pauseBackup() {
   backupState = 'paused';
   updateBackupStatus();
 }
 async function runBackup() {
-  // Tabs can edit different spaces, but all write to the same backup folder.
+  // Tabs can edit different spaces, but all write to the same destinations.
   if (navigator.locks) return navigator.locks.request(STORE_KEY + '.backup', writeBackup);
   return writeBackup();
 }
 async function writeBackup() {
-  if (recovery || backupState !== 'on' || !backupDir) return;
-  if (backupBusy) { scheduleBackup(); return; }
+  if (recovery || backupBusy) { if (!recovery && backupBusy) scheduleBackup(); return; }
+  if (driveState === 'on' && !driveTokenValid()) pauseDrive();
+  if (backupState !== 'on' && driveState !== 'on') return;
   backupBusy = true;
   try {
-    await saveNow();
-    if (backupState !== 'on' || !backupDir) return;
+    await saveNow();   // adopt destination changes made in another tab first
+    if (recovery) return;
+    if (backupState === 'on' && backupDir) await writeFolderBackup();
+    if (driveState === 'on' && driveTokenValid()) await writeDriveBackup();
+    else if (driveState === 'on') pauseDrive();
+  } finally {
+    backupBusy = false;
+    updateBackupStatus();
+  }
+}
+async function writeFolderBackup() {
+  try {
     if (await backupDir.queryPermission({ mode: 'readwrite' }) !== 'granted') { pauseBackup(); return; }
     const files = store.backup.files || (store.backup.files = {});
     let wrote = false;
@@ -587,10 +629,8 @@ async function writeBackup() {
     await saveNow(); updateBackupStatus();
   } catch (e) {
     if (e.name === 'NotAllowedError' || e.name === 'SecurityError') pauseBackup();
-    else if (e.name === 'NotFoundError') { backupState = 'error'; backupFailed = true; updateBackupStatus(); toast(`The backup folder “${store.backup.folder}” is gone. Choose another in the spaces menu.`); }
-    else { backupFailed = true; backupPending = false; updateBackupStatus(); toast('Backup failed: ' + e.message); }
-  } finally {
-    backupBusy = false;
+    else if (e.name === 'NotFoundError') { backupState = 'error'; backupFailed = true; backupPending = false; updateBackupStatus(); toast(`The backup folder “${store.backup.folder}” is gone. Choose another from Back up.`); }
+    else { backupFailed = true; backupPending = false; updateBackupStatus(); toast('Computer backup failed: ' + e.message); }
   }
 }
 async function chooseBackupFolder() {
@@ -602,6 +642,7 @@ async function chooseBackupFolder() {
   backupFailed = false; backupPending = true;
   backupWritten.clear();
   store.backup = { ...store.backup, folder: dir.name, files: {} };
+  backupReminder = false;
   saveNow();
   dbSet('backupDir', dir).catch(() => toast('This browser could not remember the folder; you may need to choose it again next time.'));
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
@@ -614,6 +655,7 @@ async function resumeBackup() {
     if (await backupDir.requestPermission({ mode: 'readwrite' }) !== 'granted') { toast('Backups stay paused.'); return; }
   } catch (e) { toast('Could not reach the backup folder: ' + e.message); return; }
   backupState = 'on';
+  backupPending = true;
   await runBackup();
   updateBackupStatus();
 }
@@ -622,12 +664,201 @@ function stopBackup() {
   backupDir = null;
   backupState = 'off';
   backupFailed = false; backupPending = false;
-  clearTimeout(backupTimer);
+  if (driveState !== 'on') clearTimeout(backupTimer);
   store.backup = { ...store.backup, folder: null, files: {}, since: Date.now() };
   saveNow();
   updateBackupStatus();
   dbDelete('backupDir').catch(() => {});
-  toast(`Automatic backup is off. The files already in “${folder}” stay there.`);
+  toast(`Computer backup is off. The files already in “${folder}” stay there.`);
+}
+
+/* ---------- Google Drive backup ----------
+   drive.file scope only: Arbor can see and change just the folder and
+   files it creates, never the rest of the user's Drive. */
+function loadGoogleIdentity() {
+  if (window.google?.accounts?.oauth2) return Promise.resolve();
+  if (!gisPromise) {
+    gisPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.onload = () => window.google?.accounts?.oauth2 ? resolve() : reject(new Error('Google sign-in did not load.'));
+      script.onerror = () => reject(new Error('Google sign-in could not be loaded. Check your connection and try again.'));
+      document.head.append(script);
+    }).catch(e => { gisPromise = null; throw e; });
+  }
+  return gisPromise;
+}
+async function connectDrive() {
+  if (recovery) return;
+  if (!GOOGLE_DRIVE_CLIENT_ID) {
+    toast('Google Drive backup isn’t set up yet: the site owner still has to add a Google OAuth client ID.');
+    return;
+  }
+  let client;
+  try {
+    await loadGoogleIdentity();
+    client = google.accounts.oauth2.initTokenClient({
+      client_id: GOOGLE_DRIVE_CLIENT_ID,
+      scope: DRIVE_SCOPE,
+      callback: async response => {
+        if (response.error || !response.access_token ||
+            (google.accounts.oauth2.hasGrantedAllScopes &&
+             !google.accounts.oauth2.hasGrantedAllScopes(response, DRIVE_SCOPE))) {
+          toast('Google Drive sign-in failed. Backups are unchanged.');
+          return;
+        }
+        driveToken = response.access_token;
+        driveTokenExpiry = Date.now() + (response.expires_in || 3600) * 1000;
+        clearTimeout(driveExpiryTimer);
+        driveExpiryTimer = setTimeout(pauseDrive, Math.max(0, driveTokenExpiry - Date.now() - 30000));
+        driveState = 'on';
+        driveFailed = false; drivePending = true;
+        backupReminder = false;
+        updateBackupStatus();
+        try {
+          await ensureDriveFolder();
+          await saveNow();
+          await runBackup();
+        } catch (e) {
+          if (e.status === 401) { pauseDrive(); toast('Google Drive backup paused. Reconnect from Back up.'); }
+          else { driveFailed = true; drivePending = false; updateBackupStatus(); toast('Google Drive backup failed: ' + e.message); }
+        }
+      },
+      error_callback: error => {
+        toast(error?.type === 'popup_closed' || error?.type === 'popup_failed_to_open'
+          ? 'Google Drive sign-in was cancelled. Backups are unchanged.'
+          : 'Google Drive sign-in failed. Backups are unchanged.');
+      },
+    });
+    client.requestAccessToken({ prompt: driveConfigured() ? '' : 'consent' });
+  } catch (e) {
+    toast(e.message || 'Google Drive sign-in failed. Backups are unchanged.');
+  }
+}
+function stopDriveBackup() {
+  driveToken = null;
+  driveTokenExpiry = 0;
+  clearTimeout(driveExpiryTimer);
+  driveState = 'off';
+  driveFailed = false; drivePending = false;
+  driveWritten.clear();
+  if (backupState !== 'on') clearTimeout(backupTimer);
+  store.backup = { ...store.backup, since: Date.now() };
+  delete store.backup.drive;
+  saveNow();
+  updateBackupStatus();
+  toast('Google Drive backup is off. The files already in the Arbor folder in Google Drive stay there.');
+}
+async function driveFetch(path, options = {}) {
+  const response = await fetch('https://www.googleapis.com' + path, {
+    ...options,
+    headers: { Authorization: 'Bearer ' + driveToken, ...(options.headers || {}) },
+  });
+  const text = await response.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch (e) { /* reported below */ }
+  if (!response.ok) {
+    const error = new Error(data?.error?.message || 'Google Drive returned ' + response.status + '.');
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+async function ensureDriveFolder() {
+  const query = "mimeType = 'application/vnd.google-apps.folder' and trashed = false " +
+    "and appProperties has { key = 'arborBackupFolder' and value = '1' }";
+  const found = await driveFetch('/drive/v3/files?' + new URLSearchParams({
+    q: query, fields: 'files(id,name,createdTime)', orderBy: 'createdTime', pageSize: '100', spaces: 'drive',
+  }));
+  const folders = found.files || [];
+  const previous = store.backup.drive;
+  // Reuse the remembered folder when it is still there; otherwise the
+  // oldest Arbor folder, so reconnects and other browsers converge.
+  let folderId = folders.some(f => f.id === previous?.folderId) ? previous.folderId : folders[0]?.id;
+  if (!folderId) {
+    const created = await driveFetch('/drive/v3/files?fields=id,name', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Arbor', mimeType: 'application/vnd.google-apps.folder',
+        appProperties: { arborBackupFolder: '1' } }),
+    });
+    folderId = created.id;
+  }
+  const sameFolder = previous?.folderId === folderId;
+  store.backup = { ...store.backup, drive: {
+    folderId, files: sameFolder && record(previous.files) ? previous.files : {},
+    last: previous?.last || null,
+  } };
+  if (!sameFolder) driveWritten.clear();
+  await adoptDriveFiles();
+}
+async function adoptDriveFiles() {
+  // Another browser may already have backed these spaces up; adopt its
+  // files instead of creating duplicates in the same folder.
+  const files = store.backup.drive.files;
+  if (store.order.every(id => files[id]?.id)) return;
+  const query = `'${store.backup.drive.folderId}' in parents and trashed = false ` +
+    "and appProperties has { key = 'arborBackupFile' and value = '1' }";
+  // shortcut: first 1,000 files only; paginate if a folder ever holds more.
+  const found = await driveFetch('/drive/v3/files?' + new URLSearchParams({
+    q: query, fields: 'files(id,name,createdTime,appProperties)', orderBy: 'createdTime', pageSize: '1000', spaces: 'drive',
+  }));
+  for (const file of found.files || []) {
+    const spaceId = file.appProperties?.arborSpaceId;
+    if (spaceId && store.spaces[spaceId] && !files[spaceId]?.id) files[spaceId] = { id: file.id, name: file.name };
+  }
+}
+async function uploadDriveFile(spaceId, name, bytes, fileId) {
+  // shortcut: multipart upload, which Google recommends under 5 MB; switch
+  // to resumable uploads if a space file grows past that.
+  const boundary = 'arbor-' + Math.random().toString(36).slice(2);
+  const metadata = fileId ? { name, trashed: false }
+    : { name, parents: [store.backup.drive.folderId], mimeType: 'application/octet-stream',
+        appProperties: { arborBackupFile: '1', arborSpaceId: spaceId } };
+  const body = new Blob([
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
+    `--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`,
+    bytes,
+    `\r\n--${boundary}--`,
+  ]);
+  return driveFetch('/upload/drive/v3/files' + (fileId ? '/' + encodeURIComponent(fileId) : '') +
+    '?uploadType=multipart&fields=id,name', {
+    method: fileId ? 'PATCH' : 'POST',
+    headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
+    body,
+  });
+}
+async function writeDriveBackup() {
+  try {
+    if (!driveConfigured()) await ensureDriveFolder();
+    const files = store.backup.drive.files || (store.backup.drive.files = {});
+    let wrote = false;
+    for (const id of store.order) {
+      if (recovery || driveState !== 'on') return;
+      const s = store.spaces[id], json = JSON.stringify(SpaceCodec.encode(s), null, 1), name = backupFileName(s);
+      if (driveWritten.get(id) === json && files[id]?.id && files[id].name === name) continue;
+      const bytes = await SpaceCodec.fileBytes(s);
+      let uploaded;
+      try {
+        uploaded = await uploadDriveFile(id, name, bytes, files[id]?.id);
+      } catch (e) {
+        if (e.status !== 404 || !files[id]?.id) throw e;
+        uploaded = await uploadDriveFile(id, name, bytes, null);   // deleted in Drive: recreate
+      }
+      if (driveState !== 'on') return;   // stopped while uploading
+      files[id] = { id: uploaded.id, name: uploaded.name || name };
+      driveWritten.set(id, json);
+      wrote = true;
+    }
+    for (const id of Object.keys(files)) if (!store.spaces[id]) delete files[id];   // deleted spaces keep their last file
+    driveFailed = false; drivePending = false;
+    if (wrote && store.backup.drive) store.backup.drive.last = store.backup.last = Date.now();
+    await saveNow(); updateBackupStatus();
+  } catch (e) {
+    if (e.status === 401) { pauseDrive(); toast('Google Drive backup paused. Reconnect from Back up.'); }
+    else { driveFailed = true; drivePending = false; updateBackupStatus(); toast('Google Drive backup failed: ' + e.message); }
+  }
 }
 // Export directly from memory, including edits the browser could not save.
 function backupObject() {
@@ -764,16 +995,36 @@ function restoreBackup(obj) {
   if (!added) toast(same ? 'Everything in this backup is already here.' : 'This backup has no spaces in it.');
   else toast(`Restored ${added === 1 ? 'a space' : added + ' spaces'} from the backup; find ${added === 1 ? 'it' : 'them'} in the spaces menu.` + (same ? ` ${same} already matched.` : '') + (invalid.length ? ` ${invalid.length} damaged ${invalid.length === 1 ? 'space was' : 'spaces were'} skipped.` : ''));
 }
+function openBackupMenu(x, y) {
+  const items = [{ label: 'Back up' }];
+  if (!canPickFolder) items.push({ text: 'Computer folder', hint: 'Chrome or Edge', disabled: true, run: () => {} });
+  else if (backupState === 'on') items.push(
+    { text: `Computer folder “${store.backup.folder}”`, hint: backupFailed ? 'failed' : 'change', run: chooseBackupFolder },
+    { text: 'Stop computer backup', run: stopBackup });
+  else if (backupState === 'paused') items.push(
+    { text: 'Resume computer backup', hint: store.backup.folder, run: resumeBackup },
+    { text: 'Stop computer backup', run: stopBackup });
+  else if (backupState === 'error') items.push(
+    { text: 'Computer folder', hint: 'folder gone', run: chooseBackupFolder },
+    { text: 'Stop computer backup', run: stopBackup });
+  else items.push({ text: 'Computer folder', hint: 'choose', run: chooseBackupFolder });
+  if (driveState === 'on') items.push(
+    { text: 'Google Drive', hint: driveFailed ? 'failed' : 'connected', run: connectDrive },
+    { text: 'Stop Google Drive backup', run: stopDriveBackup });
+  else if (driveState === 'paused') items.push(
+    { text: 'Reconnect Google Drive', hint: 'paused', run: connectDrive },
+    { text: 'Stop Google Drive backup', run: stopDriveBackup });
+  else items.push({ text: 'Google Drive', hint: 'connect', run: connectDrive });
+  items.push('-',
+    { text: 'Download all spaces', run: downloadAllSpaces },
+    { text: 'Download protected backup', run: downloadProtectedBackup });
+  showMenu(items, x, y);
+}
 function backupMenuItems() {
-  const items = [];
-  if (canPickFolder) {
-    if (backupState === 'on') items.push({ text: `Backing up to “${store.backup.folder}”`, hint: 'change', run: chooseBackupFolder }, { text: 'Stop backing up', run: stopBackup });
-    else if (backupState === 'paused') items.push({ text: `Resume backup to “${store.backup.folder}”`, run: resumeBackup }, { text: 'Stop backing up', run: stopBackup });
-    else items.push({ text: 'Back up automatically', run: chooseBackupFolder });
-  }
-  items.push({ text: 'Download all spaces', run: downloadAllSpaces });
-  items.push({ text: 'Download protected backup', run: downloadProtectedBackup });
-  return items;
+  return [{ text: 'Back up', hint: '›', run: () => {
+    const r = $('#topbar').getBoundingClientRect();
+    openBackupMenu(r.left, r.bottom + 6);
+  } }];
 }
 async function initBackup() {
   if (!store.backup.since) { store.backup.since = Date.now(); saveNow(); }
@@ -782,16 +1033,18 @@ async function initBackup() {
     if (backupDir) {
       let p = 'denied';
       try { p = await backupDir.queryPermission({ mode: 'readwrite' }); } catch (e) { /* treated as paused */ }
-      if (p === 'granted') { backupState = 'on'; runBackup(); }
+      if (p === 'granted') { backupState = 'on'; backupPending = true; }
       else backupState = 'paused';
-      updateBackupStatus();
-      return;
+    } else {
+      store.backup.folder = null;   // the browser forgot the folder
     }
-    store.backup.folder = null;   // the browser forgot the folder
   }
-  // No backup yet: the top bar quietly offers it, where folders are possible.
-  // Elsewhere, remind once a week to download a backup, if there is something to lose.
-  if (!canPickFolder) {
+  // The Drive token is memory-only, so a configured Drive backup always
+  // starts paused in a new tab until the user reconnects.
+  if (driveConfigured()) driveState = 'paused';
+  // With neither destination set up, remind once a week to download a
+  // backup, if there is something to lose.
+  if (!store.backup.folder && !driveConfigured()) {
     const quiet = Date.now() - Math.max(store.backup.last || 0, store.backup.since || 0);
     const notes = store.order.reduce((k, id) => k + Object.keys(store.spaces[id].nodes).length, 0);
     if (quiet > 7 * 864e5 && notes > 0) {
@@ -801,4 +1054,5 @@ async function initBackup() {
     }
   }
   updateBackupStatus();
+  if (backupState === 'on') runBackup();
 }

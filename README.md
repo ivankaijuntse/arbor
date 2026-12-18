@@ -7,7 +7,8 @@ stem from several. The canvas shows only titles; click a bubble to read and writ
 
 **Open it:** https://ivankaijuntse.github.io/arbor/
 
-It runs entirely in your browser. There's no account or sign-up, and nothing is uploaded.
+It runs entirely in your browser. There's no account or sign-up, and nothing is
+uploaded unless you turn on Google Drive backup.
 
 ## Getting started
 
@@ -315,23 +316,36 @@ versions of Arbor before working across tabs.
 
 Notes are saved in your browser's local storage on this device. Anyone using your
 browser profile can read them. Use a private backup folder. Backup files are readable
-by anyone with access to them, including through a synced folder.
+by anyone with access to them, including through a synced folder or the Arbor
+folder in your Google Drive.
 
 - Clearing your browser's site data deletes them.
 - They don't sync between devices or browsers.
-- **Automatic backup** (Chrome or Edge on a computer): click **Back up** in the top bar
-  (or **Back up automatically** in the spaces menu) and pick a folder. A folder inside
-  OneDrive or Google Drive also syncs it to the cloud. Arbor then saves every space there
-  a few seconds after each change, and the top bar quietly shows **✓ Backed up**, like
-  Google Docs' save status. If the folder needs permission again, it shows
-  **Backup paused** there; click it to resume.
-- **Any browser:** **Download all spaces** in the spaces menu saves one backup file. If you
-  haven't backed up for a week, **Download backup** appears in the top bar.
-- **Download protected backup** in the spaces menu encrypts the all-space
+- **Automatic backup:** click **Back up** in the top bar (or **Back up** in the
+  spaces menu) and choose a destination. Both can run at once.
+  - **Computer folder** (Chrome or Edge on a computer): pick a folder. A folder
+    inside OneDrive or Google Drive also syncs it to the cloud.
+  - **Google Drive:** sign in to Google and Arbor saves every space to an
+    **Arbor** folder in My Drive, no desktop app needed. Arbor asks only for
+    the `drive.file` permission, so it can see and change just the folder and
+    files it creates, never the rest of your Drive. The sign-in token is kept
+    in memory only and lasts about an hour; after that, or when you reopen
+    Arbor, the top bar shows **Backup paused** until you reconnect from
+    **Back up**. Stopping Drive backup leaves the files in Drive where they are.
+  Arbor saves every space to each destination a few seconds after each change,
+  and the top bar quietly shows **✓ Backed up**, like Google Docs' save status.
+  If a destination needs permission again, it shows **Backup paused** there;
+  click it for the options.
+- **Any browser:** **Download all spaces** under **Back up** saves one backup
+  file. If no automatic backup is set up and you haven't backed up for a week,
+  **Download backup** appears in the top bar.
+- **Download protected backup** under **Back up** encrypts the all-space
   backup with a password (same encryption as protected shares). Opening it
   asks for the password, then for restore confirmation.
 - **Restoring:** open a backup file and confirm the restore with **Open a file**, or drop it onto Arbor. Spaces that
-  aren't already there are added back.
+  aren't already there are added back. To restore from Google Drive, download
+  the space's `.arbor` file from the Arbor folder in Drive and open it the
+  same way.
 
 ## Running it locally
 
@@ -363,8 +377,8 @@ The first command installs Playwright Core for testing only. The suite starts
 a temporary local server and uses isolated browser storage with disposable
 notes. It checks editing, search, focus, branch collapse, layout, viewport rendering,
 adaptive motion, panel resizing, saving, recovery,
-tab handoff, ordinary and password-protected shares, version history and Recently
-Deleted. Running Arbor itself still needs only a browser.
+tab handoff, ordinary and password-protected shares, version history, Recently
+Deleted and both backup destinations (Google Drive is mocked, never real). Running Arbor itself still needs only a browser.
 
 ## Files
 
