@@ -2,13 +2,17 @@
 
 Read [AGENTS.md](AGENTS.md) for the shared multi-agent workflow (Codex, Claude Code, and possibly several Muse accounts, each with separate memory and connections; this repo is the shared source of truth).
 This file records implementation details, decisions and checks. See
-[README.md](README.md) for the user's guide.
+[README.md](README.md) for the user's guide. For coding work, follow
+[PONYTAIL.md](PONYTAIL.md) (lazy senior dev mode, default level full).
 
 ## Recent work
 
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-17** — NOTES.md and CLAUDE.md now also point to
+  `PONYTAIL.md` directly (AGENTS.md already did), so every entry point an
+  agent might read first leads to the lazy senior dev rules.
 - **2026-12-17** — Self-check of the ponytail/context/export work: PR
   diffs contain only the intended files, live site serves, minimap
   mentions remain only in historical entries. Fixed: PONYTAIL.md now
