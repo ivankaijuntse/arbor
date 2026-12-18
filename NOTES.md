@@ -21,6 +21,15 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-18** — Example space no longer changes when Auto tidy is
+  turned on, at the owner's report: `loadExample` (`js/spaces.js`) laid
+  the example out with manual `tidyPositions(root)`, while the Auto tidy
+  switch runs canonical `freshTidy()`, so toggling rearranged a graph
+  that had not changed. The example button only shows in an empty space
+  (`#empty` hides once a note exists), so the example now loads with
+  `freshTidy()` itself and toggling Auto tidy on is a fixed point.
+  Regression test snapshots all 13 example positions, turns Auto tidy
+  on, and asserts none move.
 - **2026-12-18** — Stale-snapshot guard CI
   (`tests/stale-snapshot-guard.cjs`, first step of the regression suite),
   at the owner's request after stale-snapshot PRs reverted merged work
@@ -588,7 +597,8 @@ purpose (the owner asked for no arrows or curves).
   beats not moving notes in regular Auto tidy too: a dragged branch
   returns to its canonical slot, and toggling off/on or scrambling first
   settles into the identical shape. Only the starting root and pins stay
-  anchored.
+  anchored, and unconnected notes (no parents, children, or oppositions)
+  keep the place the user put them.
 
 **Collapsing branches**
 - Use the parent note or bubble menu to collapse or expand. The clickable count
@@ -783,7 +793,9 @@ purpose (the owner asked for no arrows or curves).
   holds a separate copy in `images/arbor.svg`. When changing the tree, check the card
   for consistency. The homepage favicon is its own monogram, independent of Arbor.
 - **Example space:** an epistemology tree ("Safety condition" stems from both Reliabilism and
-  Virtue epistemology, which oppose each other).
+  Virtue epistemology, which oppose each other). It loads with `freshTidy()`
+  (the button only shows in an empty space), so turning Auto tidy on
+  afterwards does not move its notes.
 - **Autocorrect:** Arbor relies on the **device's own autocorrect** (`autocorrect="on"`,
   `autocapitalize="sentences"`, `spellcheck`).
   - An in-app autocorrect was built, then removed at the owner's request; see Decisions.
