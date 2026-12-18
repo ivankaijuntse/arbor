@@ -215,8 +215,8 @@ and copy the entire space. You can’t revoke a snapshot after sending it.
 
 ### Protect a link or file
 
-1. Select **Protect with a password**. Enter and confirm a unique passphrase
-   of at least 12 characters. A longer phrase of random words is a good choice.
+1. Select **Protect with a password**. Enter and confirm a unique passphrase.
+   A longer phrase of random words is a good choice.
 2. Choose **Create protected share**, then **Copy link** or **Download file**.
    The file is named `Protected.arbor` to keep the space name private.
 3. Send the password separately, ideally through a different channel. The
