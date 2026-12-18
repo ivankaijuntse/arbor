@@ -1956,14 +1956,11 @@ test('password validation and missing Web Crypto never fall back to plain sharin
   assert.ok(ordinary.startsWith(url + '#s='));
   await page.check('#protectShare');
   await page.fill('#sharePassword', 'short');
-  await page.click('#encryptBtn');
-  assert.match(await page.textContent('#protectStatus'), /12 characters/);
-  await page.fill('#sharePassword', passphrase);
   await page.fill('#confirmPassword', 'other');
   await page.click('#encryptBtn');
   assert.match(await page.textContent('#protectStatus'), /match/);
   await page.evaluate(() => Object.defineProperty(crypto, 'subtle', { value: undefined }));
-  await page.fill('#confirmPassword', passphrase);
+  await page.fill('#confirmPassword', 'short');
   await page.click('#encryptBtn');
   await page.getByText('Could not encrypt', { exact: false }).waitFor();
   assert.equal(await page.inputValue('#shareLink'), '');

@@ -646,7 +646,7 @@ function downloadProtectedBackup() {
 $('#cancelProtectBackup').onclick = () => $('#protectBackupDialog').close();
 $('#confirmProtectBackup').onclick = async () => {
   const password = $('#backupPassword').value;
-  if (password.trim().length < 12) { $('#protectBackupStatus').textContent = 'Use at least 12 characters.'; return; }
+  if (!password.trim()) { $('#protectBackupStatus').textContent = 'Enter a password.'; return; }
   if ($('#backupPassword2').value !== password) { $('#protectBackupStatus').textContent = 'Passwords do not match.'; return; }
   $('#protectBackupDialog').close();
   $('#backupPassword').value = $('#backupPassword2').value = '';
