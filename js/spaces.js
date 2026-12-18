@@ -512,9 +512,9 @@ $('#autoTidyBtn').onclick = () => {
     delete store.autoTidy[space.id];
     toast('Auto tidy is off. Notes stay where you put them.');
   } else {
+    checkpoint();
     store.autoTidy[space.id] = true;
     discardFreshIfBlank();
-    checkpoint();
     tidyFresh = true;
     try { runTidy(); } finally { tidyFresh = false; }
     commit();

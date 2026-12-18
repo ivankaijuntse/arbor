@@ -21,9 +21,17 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-17** — Audit fixes for recent PRs: a branch dragged with
+  Auto tidy on now stays where dropped (`fixedAfterDrag` anchors the
+  dragged set itself, as README already claimed; fresh layout was
+  snapping it back to its canonical slot); switching Auto tidy on
+  checkpoints before discarding a blank fresh note, so one undo reverts
+  the whole toggle; the crossing pass's fresh cost is now the change in
+  line length, comparable across candidate groups. Regression test for
+  the dragged-branch anchor added.
 - **2026-12-17** — Auto tidy no longer preserves existing positions, at
-  the owner's request (`tidyFresh` in `js/store.js`, set only by
-  `autoTidy` in `js/layout.js`): siblings take stored order instead of
+  the owner's request (`tidyFresh` in `js/store.js`, set by `autoTidy` in
+  `js/layout.js` and by the Auto tidy switch in `js/spaces.js`): siblings take stored order instead of
   their current angular order (`layoutSubtree`, `tidyPositions`), shared
   notes pick the nearer side of their parents instead of the side the
   parents point to (`placeBetweenParents`), fully linked groups orient
