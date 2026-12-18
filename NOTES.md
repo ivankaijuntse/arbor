@@ -21,6 +21,46 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-18** — Google Drive two-device sync, at the owner's request
+  before publishing the OAuth app: an `Arbor sync.json` manifest in the
+  Arbor Drive folder (`appProperties.arborSyncManifest=1`, JSON
+  `{format:'arbor-drive-sync',version:1,updatedAt,deviceId,active,
+  folders,spaceFolders,tombstones,backupOnly}`) is now the authority for
+  active vs backup-only spaces, space order, folders/assignments and
+  deletions; space files are tagged `appProperties.arborRole`
+  `active|backup` (metadata PATCH on role change). `driveSync` in
+  `js/backup.js` is the one path for connect, a 30-second poll while
+  connected, focus/visibility, reconnect and before-upload checks: a
+  remote change differing from this device pauses uploads and asks
+  **Adopt cloud change** / **Reverse it (keep local)** / **Cancel** with
+  differing/new-active/deleted/backup-only/local-only/folder-order/
+  damaged/local-also-changed counts. Adopt replaces matching spaces
+  (history first), adds new active spaces with folders/order, moves
+  tombstoned spaces to Recently Deleted (`archiveSpaceCopy`), keeps
+  local-only and backup-only local spaces (the latter excluded from
+  sync); reverse uploads local spaces/folders/order, turns cloud-only
+  active spaces backup-only and tombstones locally deleted ones.
+  Backup-only files are never imported or overwritten automatically;
+  deleting a space tags its file backup and tombstones it instead of
+  deleting the Drive file, restoring re-activates it, and permanently
+  deleting from Recently Deleted leaves the backup file. Cancel clears
+  the token, pauses and snoozes that remote fingerprint until reconnect.
+  A damaged manifest aborts paused with nothing overwritten; damaged
+  spaces are counted and skipped. Pre-manifest saves migrate: a
+  configured/matching device silently builds the manifest from local
+  active/folders/order plus declined/deleted backup-only files, a
+  differing one uses the dialog first. Folder create/rename/delete/
+  file/unfile, new space and delete space now schedule backup (collapsed
+  folders stay local-only); `syncStore` applies a tab's space/folder
+  reorder since its baseline so adopted/local order persists across
+  tabs. Checks: scripts parse; the six mocked Drive regression tests
+  (both destinations, conflict/migration, folders/order adopt +
+  folder-only poll + cancel snooze, tombstone adopt/restore/reverse/
+  delete-tag, migration + damaged manifest, empty client ID) pass in a
+  sandbox-Chromium file harness. The official Chrome suite still needs
+  CI (no Chrome in the implementing workspace), and live two-device
+  sync still needs the owner's test; the OAuth app is still in Testing
+  (test users only) until the owner publishes it.
 - **2026-12-18** — Google Drive sync-conflict dialog, before the owner
   publishes the OAuth app: connecting Drive now checks the existing cloud
   save first (`connectDriveAfterSignIn`, `prepareDriveConnect`,
@@ -737,31 +777,69 @@ purpose (the owner asked for no arrows or curves).
     loaded only when chosen, with the `drive.file` scope only — Arbor can
     see and change just the folder and files it creates. It finds or creates
     an "Arbor" folder in My Drive (marked `appProperties.arborBackupFolder`,
-    oldest match wins, so reconnects and other browsers reuse it) and updates
-    each space's file by stored Drive file ID, recreating it if it was
-    deleted in Drive. Connecting first lists the folder's backup files
-    (`appProperties.arborSpaceId`) and downloads any this device cannot
-    account for: if the cloud save differs from local (first connect here, a
-    different account/folder, or files changed/appeared since this device
-    last knew), a dialog asks **Use cloud save** (replace matching spaces —
-    the replaced local version is forced into version history — add
-    cloud-only spaces unfiled, keep and upload local-only ones), **Keep
-    local save** (overwrite matching cloud files; cloud-only files stay in
-    Drive, remembered as declined by metadata so reconnects re-ask only when
-    they change), or **Cancel** (nothing changes). An unchanged cloud save
-    reconnects silently; damaged/oversized cloud files are counted in the
-    dialog and skipped. Per-space files carry no folder assignment, so
-    cloud-only spaces arrive unfiled and local folders are untouched. The access token is memory-only
-    (never localStorage/IndexedDB) and lasts about an hour; there is no
-    backend or refresh token, so on expiry, a 401, or in a new tab the Drive
-    backup is paused until the user reconnects. Stopping it clears the token
-    and config; files already in Drive stay. Restoring from Drive means
-    downloading the `.arbor` file and opening it as usual.
+    oldest match wins, so reconnects and other browsers reuse it) holding
+    each space's `.arbor` file (updated by stored Drive file ID, recreated
+    if deleted in Drive) plus the sync manifest `Arbor sync.json`
+    (`appProperties.arborSyncManifest=1`). The manifest
+    `{format:'arbor-drive-sync',version:1,updatedAt,deviceId,active,
+    folders,spaceFolders,tombstones,backupOnly}` is the authority for
+    which spaces are active vs backup-only, their order, folders and
+    assignments, and deletions; space files carry
+    `appProperties.arborRole=active|backup` (plus the older
+    `arborBackupFile`/`arborSpaceId`), updated by metadata PATCH when a
+    role changes. Collapsed folders are local-only and never sync.
+    While connected, `driveSync` checks Drive every 30 seconds, on
+    focus/visibility, on reconnect and before uploading (never in a
+    preview, while watching another tab edit, during recovery, or while
+    hidden; the check runs under the backup Web Lock, `ifAvailable` for
+    polls, and only the token tab prompts). It fetches the manifest and
+    file metadata, compares them with the last known manifest/metas in
+    `store.backup.drive`, and downloads only active files it cannot
+    account for, validating manifest and spaces before mutating. A remote
+    change that differs from this device (content, new active space,
+    tombstone deletion, folder/assignment/order, role change) pauses
+    uploads and asks **Adopt cloud change** (replace matching spaces —
+    prior local version forced into version history — add new active
+    spaces with their folders/order, move tombstoned spaces to Recently
+    Deleted, keep local-only spaces and upload them, keep backup-only
+    local spaces but exclude them from sync), **Reverse it (keep local)**
+    (upload local spaces/folders/order/assignments over Drive;
+    cloud-only active spaces become backup-only, locally deleted spaces
+    become tombstones), or **Cancel** (nothing changes, token cleared,
+    sync paused, that remote fingerprint snoozed until reconnect).
+    Counts in the dialog cover differing, new active, deleted,
+    backup-only, local-only, folder/order changes, damaged files and
+    whether this device also changed. Unchanged reconnects/polls are
+    silent; local-only changes upload debounced, space files and role
+    tags first and the manifest last as the commit point. Backup-only
+    files are never imported or overwritten automatically and are counted
+    separately. Deleting a space tags its Drive file backup and adds a
+    tombstone (the file stays); restoring from Recently Deleted or a
+    backup file re-activates it reusing that file; deleting forever from
+    Recently Deleted leaves the backup file. A damaged manifest aborts
+    cleanly paused with nothing overwritten; damaged/oversized spaces are
+    counted and skipped, never deleting local spaces; a 401 pauses.
+    Pre-manifest saves migrate: a configured device whose cloud matches
+    silently builds the manifest from local active/folders/order plus
+    declined/deleted files as backup-only; a differing pre-manifest save
+    uses the dialog, then writes the manifest per the choice. Older Arbor
+    versions ignore the manifest and role tags and can still overwrite
+    space files; the next check here treats that as a remote change and
+    asks. The access token is memory-only (never localStorage/IndexedDB)
+    and lasts about an hour; there is no backend or refresh token, so on
+    expiry, a 401, or in a new tab Drive sync is paused until the user
+    reconnects. Stopping it clears the token, poll and config; files
+    already in Drive stay. Restoring a backup-only space from Drive means
+    downloading its `.arbor` file and opening it as usual.
   - Either way Arbor writes every space 3 seconds after a change, as
     `<name> (<hash>).arbor`, in the normal space-file format, skipping
     unchanged spaces. (Folder files written by older versions as
     `.arbor.json` are replaced on the next backup.) Renaming a space renames
-    its file; deleted spaces keep their last file. Both destinations write
+    its file; deleted spaces keep their last file (in Drive, tagged
+    backup-only with a manifest tombstone). Folder create/rename/delete,
+    filing/unfiling, new space and delete space also schedule a backup so
+    Drive folders/order/deletions sync; collapsing a folder does not.
+    Both destinations write
     under the same Web Lock; a Drive config change in another tab pauses or
     clears this tab's token instead of overwriting the files map.
 - **Download all spaces** works in every browser. It saves one binary file,
@@ -881,7 +959,7 @@ import/keyboard),
 | Moving and resizing the note panel | `placePanel`, `togglePanelDock`, `startPanelDrag`, `resizedPanel`, `savePanel` |
 | View helpers | `visibleWidth`, `zoomAt`, `fit`, `nodeAt` |
 | Canvas gestures | `dragIds`, pointer handling, linking, pan and box selection |
-| Automatic backup | `openBackupMenu`, `chooseBackupFolder`, `connectDrive`, `ensureDriveFolder`, `writeDriveBackup`, `runBackup`, `downloadAllSpaces`, `restoreBackup`, `initBackup`, `updateBackupStatus` |
+| Automatic backup / Drive sync | `openBackupMenu`, `chooseBackupFolder`, `connectDrive`, `driveSync`, `prepareDriveSync`, `desiredDriveState`, `uploadDriveState`, `pollDrive`, `runBackup`, `downloadAllSpaces`, `restoreBackup`, `initBackup`, `updateBackupStatus` in `js/backup.js` |
 | Recovery | `decodeStore`, `rememberStore`, `localCopy`, `showRecovery`, `replaceDamaged` |
 | Version history | `recordVersion`, `openHistory`, `historyDialog`, `historyPreview` |
 | Recently Deleted | `archiveDeletion`, `deletedGraph`, `restoreNotes`, `openTrash`, `restoreTrashItem`, `pruneTrash` |
@@ -907,9 +985,17 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
           autoTidy: {spaceId: true}, panelPos: 'right'|{x,y}|null,
           panelSizes: {dock?, width?, height?, top?, sheet?},
           backup: { folder, files: {spaceId: fileName}, last, since,
-                    drive?: { folderId, last,
-                              files: {spaceId: {id, name, modifiedTime, size, md5Checksum}},
-                              declined?: {fileId: {spaceId, modifiedTime, size, md5Checksum}} } } }
+                    drive?: { folderId, last, deviceId, manifestId, manifestMeta,
+                              manifest (last known sync manifest),
+                              tombstones: {spaceId: deletedAt}, backupOnly: [spaceId],
+                              snoozed?: remote fingerprint string,
+                              files: {spaceId: {id, name, modifiedTime, size, md5Checksum, role, hash}},
+                              declined?: {fileId: {spaceId, id, modifiedTime, size, md5Checksum, role}} } } }
+drive manifest (Arbor sync.json in Drive) =
+  { format: 'arbor-drive-sync', version: 1, updatedAt, deviceId,
+    active: [spaceId in order], folders: [{id, name}],
+    spaceFolders: {spaceId: folderId}, tombstones: {spaceId: deletedAt},
+    backupOnly: [spaceId] }
 ```
 
 - Branches form a DAG. `parents[0]` is the first parent. Each mutual tie is stored once
@@ -1105,24 +1191,28 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
 
 ## Known limits / possible next steps
 
-- Google Drive backup has the owner's OAuth client ID in
+- Google Drive backup/sync has the owner's OAuth client ID in
   `GOOGLE_DRIVE_CLIENT_ID` (`js/backup.js`); live sign-in and backup were
   verified by the owner on 2026-12-18. The Google OAuth app is still in
   Testing, so only accounts added as test users can connect (others get
   Error 403 `access_denied`) until the owner publishes the app and completes
-  any brand verification Google requires; the sync-conflict dialog above
-  must be live-tested on a second device/browser before publishing.
-  `drive.file` is the only scope. The conflict check lists the first 1,000
-  backup files in the Arbor folder.
-  The memory-only token lasts about an hour with no refresh, so Drive backup
-  pauses until reconnected, including in every new tab. `drive.file` means
-  Arbor cannot see a Drive folder or files it did not create, so restoring
-  is download-then-open, and moving the Arbor folder's files elsewhere
-  orphans them from Arbor's view. Duplicate Arbor folders (e.g. created
-  before appProperties marking) resolve to the oldest. Uploads are multipart,
-  which Google recommends under 5 MB per file; a space file larger than that
-  may be rejected (the computer folder and downloads still work) until
-  resumable uploads are added.
+  any brand verification Google requires; two-device sync (manifest,
+  30-second poll, adopt/reverse dialog, tombstones) must be live-tested
+  on a second device/browser before publishing. `drive.file` is the only
+  scope. The sync check lists the first 1,000 Arbor files in the folder.
+  The memory-only token lasts about an hour with no refresh, so Drive sync
+  pauses until reconnected, including in every new tab, and only checks
+  for remote changes while connected. `drive.file` means Arbor cannot see
+  a Drive folder or files it did not create, so restoring a backup-only
+  space is download-then-open, and moving the Arbor folder's files
+  elsewhere orphans them from Arbor's view. Duplicate Arbor folders (e.g.
+  created before appProperties marking) resolve to the oldest; duplicate
+  space files resolve to the newest, the rest tagged backup-only. Older
+  Arbor versions ignore the manifest/role tags and can overwrite space
+  files (the next sync check asks adopt/reverse). Uploads are multipart,
+  which Google recommends under 5 MB per file; a space file larger than
+  that may be rejected (the computer folder and downloads still work)
+  until resumable uploads are added.
 
 - Document import is plain text only: images, comments, footnotes, headers/
   footers and rich formatting are dropped, and legacy `.doc` and `.pdf` are

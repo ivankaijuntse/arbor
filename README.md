@@ -321,25 +321,36 @@ by anyone with access to them, including through a synced folder or the Arbor
 folder in your Google Drive.
 
 - Clearing your browser's site data deletes them.
-- They don't sync between devices or browsers.
+- They don't sync between devices or browsers unless you turn on Google
+  Drive backup below, which also syncs spaces, folders and deletions
+  between devices signed in to the same Google account.
 - **Automatic backup:** click **Back up** in the top bar (or **Back up** in the
   spaces menu) and choose a destination. Both can run at once.
   - **Computer folder** (Chrome or Edge on a computer): pick a folder. A folder
     inside OneDrive or Google Drive also syncs it to the cloud.
   - **Google Drive:** sign in to Google and Arbor saves every space to an
-    **Arbor** folder in My Drive, no desktop app needed. Arbor asks only for
-    the `drive.file` permission, so it can see and change just the folder and
-    files it creates, never the rest of your Drive. The sign-in token is kept
-    in memory only and lasts about an hour; after that, or when you reopen
-    Arbor, the top bar shows **Backup paused** until you reconnect from
-    **Back up**. Stopping Drive backup leaves the files in Drive where they are.
-    If the Drive save differs from this device — for example you backed up
-    from another device first — Arbor asks before overwriting anything:
-    **Use cloud save** replaces matching spaces (the replaced version stays
-    in version history), adds spaces that are only in Drive, and keeps spaces
-    that are only on this device; **Keep local save** overwrites the matching
-    Drive files and leaves Drive-only spaces in Drive; **Cancel** changes
-    nothing. Reconnecting with an unchanged Drive save does not ask again.
+    **Arbor** folder in My Drive, no desktop app needed, and keeps your
+    devices in sync. Arbor asks only for the `drive.file` permission, so
+    it can see and change just the folder and files it creates, never the
+    rest of your Drive. The sign-in token is kept in memory only and lasts
+    about an hour; after that, or when you reopen Arbor, the top bar shows
+    **Backup paused** until you reconnect from **Back up**. Stopping Drive
+    backup leaves the files in Drive where they are. While connected,
+    Arbor checks Drive every 30 seconds (and when you return to the tab)
+    for changes from another device — edited, new or deleted spaces,
+    folders, filing and space order. If Drive differs from this device,
+    Arbor asks before overwriting anything: **Adopt cloud change**
+    replaces matching spaces (the replaced version stays in version
+    history), adds new spaces with their folders, moves spaces deleted
+    on the other device to Recently Deleted, and keeps spaces that are
+    only on this device; **Reverse it (keep local)** uploads this device
+    over Drive and leaves Drive-only spaces in Drive as backup-only
+    copies; **Cancel** changes nothing and pauses sync until you
+    reconnect. Backup-only copies are never brought back or overwritten
+    automatically — download the space's `.arbor` file from Drive and open
+    it if you want one back. Deleting a space keeps its Drive file as a
+    backup-only copy; restoring it from Recently Deleted makes it active
+    again. Reconnecting with an unchanged Drive save does not ask again.
   Arbor saves every space to each destination a few seconds after each change,
   and the top bar quietly shows **✓ Backed up**, like Google Docs' save status.
   If a destination needs permission again, it shows **Backup paused** there;

@@ -20,13 +20,23 @@
    restores. With neither automatic destination set up, a reminder
    appears after a week without a backup.
    store.backup = { folder, files: { spaceId: fileName }, last, since,
-                    drive?: { folderId, last,
-                              files: { spaceId: { id, name, modifiedTime, size, md5Checksum } },
-                              declined?: { fileId: { spaceId, modifiedTime, size, md5Checksum } } } }
-   Connecting Drive first checks the cloud save: a differing save from
-   another device asks Use cloud save / Keep local save / Cancel before
-   anything is overwritten. Declined cloud files are remembered by
-   metadata so the question only returns when they change. */
+                    drive?: { folderId, last, deviceId, manifestId, manifestMeta,
+                              manifest (last known), tombstones: { spaceId: deletedAt },
+                              backupOnly: [spaceId], snoozed (remote fingerprint),
+                              files: { spaceId: { id, name, modifiedTime, size, md5Checksum, role, hash } },
+                              declined?: { fileId: { spaceId, modifiedTime, size, md5Checksum, role } } } }
+   Google Drive is also two-device sync: an "Arbor sync.json" manifest in
+   the Arbor folder is the authority for which spaces are active (vs
+   backup-only), their order, folders and assignments, and deletions
+   (tombstones). Space files are tagged appProperties.arborRole
+   active|backup. While connected Arbor checks Drive every 30 seconds
+   (plus on focus/visibility, reconnect and before uploading); a remote
+   change that differs from this device pauses uploads and asks Adopt
+   cloud change / Reverse it (keep local) / Cancel before anything is
+   overwritten. Backup-only files are never imported or overwritten
+   automatically. Older Arbor versions ignore the manifest and role
+   tags, so they can still overwrite space files; the next sync check
+   here treats that as a remote change and asks. */
 const BACKUP_FORMAT = 'arbor-backup';
 const canPickFolder = typeof showDirectoryPicker === 'function' && isSecureContext;
 // The owner's Google Cloud OAuth web client ID. It is a public identifier,
@@ -34,7 +44,7 @@ const canPickFolder = typeof showDirectoryPicker === 'function' && isSecureConte
 const GOOGLE_DRIVE_CLIENT_ID = '493822775630-i4hk9d7es6je0kq1v8k5c8sqosenpmaq.apps.googleusercontent.com';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 var backupDir = null, backupState = 'off', backupTimer = null, backupBusy = false, backupFailed = false, backupPending = false;   // var: save() may run before this point
-var driveState = 'off', driveToken = null, driveTokenExpiry = 0, driveFailed = false, drivePending = false, driveExpiryTimer = null;   // var: syncStore may run before this point
+var driveState = 'off', driveToken = null, driveTokenExpiry = 0, driveFailed = false, drivePending = false, driveExpiryTimer = null, drivePollTimer = null;   // var: syncStore may run before this point
 var backupReminder = false;   // weekly download reminder, shown in the top bar
 const backupWritten = new Map();   // spaceId -> file contents written this visit
 const driveWritten = new Map();   // same, for Google Drive
@@ -126,6 +136,27 @@ async function archiveDeletion(ids) {
     archiving = false;
   }
 }
+/* Archive a whole space that is not necessarily the open one (a Drive
+   tombstone adopted from another device). Same trash shape as
+   archiveDeletion(null), keyed by the deletion time so re-adopting the
+   same tombstone does not duplicate the entry. */
+async function archiveSpaceCopy(s, deletedAt) {
+  const time = deletedAt || Date.now(), key = time + ':' + uid();
+  const existing = await arborDb('readonly', db =>
+    db.getAll(IDBKeyRange.bound(trashMeta, trashMeta + '\uffff'))).catch(() => []);
+  if (existing.some(info => info && !info.ids && info.id === s.id && info.time === time)) return true;
+  const info = { key, time, id: s.id, ids: null, name: s.name, title: s.name };
+  const savedView = store.views[s.id];
+  const data = { space: SpaceCodec.encode(s).space,
+                 view: savedView && isFinite(savedView.x) && isFinite(savedView.y) && isFinite(savedView.k)
+                   ? { ...savedView } : { x: innerWidth / 2, y: innerHeight / 2, k: 1 },
+                 history: await dbGet(historyKey(s.id)) };
+  await arborDb('readwrite', db => {
+    db.put(info, trashMeta + key);
+    db.put(data, trashData + key);
+  });
+  return true;
+}
 function restoreNotes(data) {
   checkpoint();
   const restored = new Set();
@@ -195,6 +226,7 @@ async function restoreTrashItem(info) {
       if (data.history) await dbSet(historyKey(recovered.id), data.history);
     }
     pendingEdits();
+    reactivateDriveSpace(store.currentId);   // restoring re-activates Drive sync for it
   }
   trashDialog.close();
   if (!await saveNow()) return;
@@ -407,7 +439,7 @@ async function showRecovery() {
   clearTimeout(saveTimer);
   clearTimeout(backupTimer);
   backupState = 'off';
-  if (driveState === 'on') driveState = 'paused';
+  pauseDrive();
   leaveSpace();
   const dialog = $('#recovery');
   if (!dialog.open) dialog.showModal();
@@ -526,6 +558,8 @@ function pauseDrive() {
   driveToken = null;
   driveTokenExpiry = 0;
   clearTimeout(driveExpiryTimer);
+  clearInterval(drivePollTimer);
+  drivePollTimer = null;
   if (driveConfigured()) driveState = 'paused';
   updateBackupStatus();
 }
@@ -552,7 +586,7 @@ function updateBackupStatus() {
   };
   const folderOn = backupState === 'on', driveOn = driveState === 'on';
   if (driveState === 'connecting') {
-    show('☁', 'Connecting', 'Checking the Google Drive save before backing up.');
+    show('☁', 'Connecting', 'Checking Google Drive for changes before backing up.');
     return;
   }
   const destinations = [folderOn && `“${store.backup.folder}”`, driveOn && 'Google Drive'].filter(Boolean).join(' and ');
@@ -569,7 +603,7 @@ function updateBackupStatus() {
   } else if ((folderOn && backupPending) || (driveOn && drivePending)) {
     show('☁', 'Backing up', `Saving changes to ${destinations}…`);
   } else if (folderOn || driveOn) {
-    show('✓', 'Backed up', `Backing up to ${destinations}: each space is saved there a few seconds after you change it. Click for backup options.`);
+    show('✓', 'Backed up', `Backing up to ${destinations}: each space is saved there a few seconds after you change it.` + (driveOn ? ' Google Drive is also checked for changes from other devices.' : '') + ' Click for backup options.');
   } else if (backupReminder) {
     show('☁', 'Download backup', 'Your notes live only in this browser and haven’t been backed up for a week. Click for backup options.', true);
   } else {
@@ -598,7 +632,7 @@ async function writeBackup() {
     await saveNow();   // adopt destination changes made in another tab first
     if (recovery) return;
     if (backupState === 'on' && backupDir) await writeFolderBackup();
-    if (driveState === 'on' && driveTokenValid()) await writeDriveBackup();
+    if (driveState === 'on' && driveTokenValid()) await driveSync('upload', true);
     else if (driveState === 'on') pauseDrive();
   } finally {
     backupBusy = false;
@@ -729,7 +763,7 @@ async function connectDrive() {
         backupReminder = false;
         updateBackupStatus();
         try {
-          await connectDriveAfterSignIn();
+          await driveSync('connect');
         } catch (e) {
           drivePending = false;
           if (e.status === 401) {
@@ -738,9 +772,11 @@ async function connectDrive() {
             updateBackupStatus();
             toast('Google Drive backup paused. Reconnect from Back up.');
           } else {
-            if (driveState === 'connecting') driveState = 'paused';
+            if (driveState === 'connecting') driveState = driveConfigured() ? 'paused' : 'off';
             driveFailed = true; updateBackupStatus();
-            toast('Google Drive backup failed: ' + e.message);
+            toast(e.damagedManifest
+              ? 'Google Drive sync is paused: the Arbor sync manifest in Drive is damaged. Nothing was overwritten.'
+              : 'Google Drive backup failed: ' + e.message);
           }
         }
       },
@@ -759,6 +795,8 @@ function stopDriveBackup() {
   driveToken = null;
   driveTokenExpiry = 0;
   clearTimeout(driveExpiryTimer);
+  clearInterval(drivePollTimer);
+  drivePollTimer = null;
   driveState = 'off';
   driveFailed = false; drivePending = false;
   driveWritten.clear();
@@ -789,6 +827,7 @@ function driveMeta(file) {
   if (file.modifiedTime) meta.modifiedTime = file.modifiedTime;
   if (file.size !== undefined && file.size !== null) meta.size = String(file.size);
   if (file.md5Checksum) meta.md5Checksum = file.md5Checksum;
+  if (file.appProperties?.arborRole) meta.role = file.appProperties.arborRole;
   return meta;
 }
 function driveMetaSame(a, b) {
@@ -832,9 +871,130 @@ async function downloadDriveSpace(file) {
     throw e;
   }
 }
+/* ---------- Google Drive two-device sync ----------
+   The manifest ("Arbor sync.json", appProperties.arborSyncManifest=1) is
+   the authority for active vs backup-only spaces, space order, folders,
+   assignments and deletion tombstones. Space files carry
+   appProperties.arborRole=active|backup alongside the older
+   arborBackupFile/arborSpaceId tags. Backup-only files are never
+   imported or overwritten automatically. While connected, Arbor checks
+   Drive every 30 seconds, on focus/visibility, on reconnect and before
+   uploading; a remote change that differs from this device asks Adopt
+   cloud change / Reverse it (keep local) / Cancel. Local-only changes
+   upload debounced, space files and role tags first, manifest last as
+   the commit point. Collapsed folders are local-only and never sync. */
+const DRIVE_MANIFEST_NAME = 'Arbor sync.json';
+const DRIVE_POLL_MS = 30000;
+let driveSyncBusy = false, driveDialogOpen = false;
+
+function startDrivePoll() {
+  if (drivePollTimer || driveState !== 'on' || !driveTokenValid()) return;
+  drivePollTimer = setInterval(pollDrive, DRIVE_POLL_MS);
+}
+function pollDrive() {
+  if (driveState !== 'on') return;
+  if (!driveTokenValid()) { pauseDrive(); return; }
+  if (document.hidden || preview || watching || recovery || driveDialogOpen || driveSyncBusy) return;
+  driveSync('poll');
+}
+addEventListener('focus', pollDrive);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pollDrive(); });
+
+/* Restoring a space (Recently Deleted, a backup file) re-activates it:
+   drop the local backup-only/tombstone record so the next sync uploads
+   it as active, reusing its declined Drive file instead of duplicating. */
+function reactivateDriveSpace(id) {
+  const drive = store.backup.drive;
+  if (!drive || !id) return;
+  if (Array.isArray(drive.backupOnly)) drive.backupOnly = drive.backupOnly.filter(x => x !== id);
+  if (record(drive.tombstones)) delete drive.tombstones[id];
+}
+
+function driveHash(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, '0') + '-' + text.length;
+}
+const driveSpaceHash = s => driveHash(spaceContentKey(s));
+
+function validateDriveManifest(m) {
+  if (!record(m) || m.format !== 'arbor-drive-sync' || m.version !== 1) return null;
+  if (!Array.isArray(m.active) || !Array.isArray(m.folders) || !Array.isArray(m.backupOnly) ||
+      !record(m.spaceFolders) || !record(m.tombstones)) return null;
+  const idList = list => list.every(id => typeof id === 'string' && id) &&
+    new Set(list).size === list.length;
+  if (!idList(m.active) || !idList(m.backupOnly)) return null;
+  if (m.active.some(id => m.backupOnly.includes(id))) return null;
+  const folders = [], folderIds = new Set();
+  for (const f of m.folders) {
+    if (!record(f) || typeof f.id !== 'string' || !f.id || typeof f.name !== 'string' ||
+        folderIds.has(f.id)) return null;
+    folderIds.add(f.id);
+    folders.push({ id: f.id, name: f.name });
+  }
+  const spaceFolders = {};
+  for (const [id, folderId] of Object.entries(m.spaceFolders)) {
+    if (!m.active.includes(id) || !folderIds.has(folderId)) return null;
+    spaceFolders[id] = folderId;
+  }
+  const tombstones = {};
+  for (const [id, at] of Object.entries(m.tombstones)) {
+    if (!id || m.active.includes(id) || !Number.isFinite(at) || at <= 0) return null;
+    tombstones[id] = at;
+  }
+  if (!Number.isFinite(m.updatedAt) || typeof m.deviceId !== 'string') return null;
+  return { format: 'arbor-drive-sync', version: 1, updatedAt: m.updatedAt, deviceId: m.deviceId,
+           active: [...m.active], folders, spaceFolders, tombstones, backupOnly: [...m.backupOnly] };
+}
+function manifestSemantic(m) {
+  if (!m) return null;
+  return { active: [...m.active], folders: m.folders.map(f => ({ id: f.id, name: f.name })),
+           spaceFolders: { ...m.spaceFolders }, tombstones: { ...m.tombstones },
+           backupOnly: [...m.backupOnly].sort() };
+}
+const manifestSameSemantic = (a, b) =>
+  canonValue(manifestSemantic(a)) === canonValue(manifestSemantic(b));
+function buildDriveManifest({ active, folders, spaceFolders, tombstones, backupOnly, deviceId }) {
+  const folderIds = new Set(folders.map(f => f.id)), assignments = {};
+  for (const id of active) if (folderIds.has(spaceFolders?.[id])) assignments[id] = spaceFolders[id];
+  const cleanTombstones = {};
+  for (const [id, at] of Object.entries(tombstones || {})) {
+    if (!active.includes(id) && Number.isFinite(at)) cleanTombstones[id] = at;
+  }
+  return { format: 'arbor-drive-sync', version: 1, updatedAt: Date.now(), deviceId,
+           active: [...active], folders: folders.map(f => ({ id: f.id, name: f.name })),
+           spaceFolders: assignments, tombstones: cleanTombstones,
+           backupOnly: [...new Set(backupOnly)].filter(id => !active.includes(id)) };
+}
+
+async function downloadDriveManifest(file) {
+  const response = await fetch('https://www.googleapis.com/drive/v3/files/' +
+    encodeURIComponent(file.id) + '?alt=media', {
+    headers: { Authorization: 'Bearer ' + driveToken },
+  });
+  if (!response.ok) {
+    const error = new Error('Google Drive returned ' + response.status + '.');
+    error.status = response.status;
+    throw error;
+  }
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  let manifest = null;
+  try {
+    if (bytes.length <= 5 * 1024 * 1024) {
+      manifest = validateDriveManifest(JSON.parse(new TextDecoder().decode(bytes)));
+    }
+  } catch (e) { manifest = null; }
+  if (!manifest) {
+    const error = new Error('The Arbor sync manifest in Google Drive is damaged.');
+    error.damagedManifest = true;
+    throw error;
+  }
+  return manifest;
+}
 async function listDriveFiles(folderId) {
-  const query = `'${folderId}' in parents and trashed = false ` +
-    "and appProperties has { key = 'arborBackupFile' and value = '1' }";
+  const query = `'${folderId}' in parents and trashed = false and ` +
+    "(appProperties has { key = 'arborBackupFile' and value = '1' } or " +
+    "appProperties has { key = 'arborSyncManifest' and value = '1' })";
   // shortcut: first 1,000 files only; paginate if a folder ever holds more.
   const found = await driveFetch('/drive/v3/files?' + new URLSearchParams({
     q: query, orderBy: 'createdTime', pageSize: '1000', spaces: 'drive',
@@ -842,34 +1002,123 @@ async function listDriveFiles(folderId) {
   }));
   return found.files || [];
 }
-/* Inspect the cloud save without changing anything. Downloads only files
-   this device cannot already account for (unknown, changed, or known by ID
-   from before metadata tracking), and validates them before any choice. */
-async function prepareDriveConnect(folderId, cloudFiles, previous) {
+
+/* Inspect the cloud save without changing anything. Downloads only active
+   files this device cannot already account for, and validates them (and
+   the manifest, before this is called) before any choice is offered.
+   Backup-only files are never downloaded. */
+async function prepareDriveSync(folderId, cloudFiles, manifestFile, manifest, previous, mode) {
   const sameFolder = previous?.folderId === folderId;
-  const known = new Map(), declined = sameFolder && record(previous.declined) ? previous.declined : {};
-  if (sameFolder && record(previous.files)) {
-    for (const [spaceId, entry] of Object.entries(previous.files)) {
-      if (entry?.id) known.set(entry.id, { spaceId, ...entry });
+  const prev = sameFolder ? previous : null;
+  const lastManifest = prev?.manifest ? validateDriveManifest(prev.manifest) : null;
+  const prevBackupOnly = new Set(Array.isArray(prev?.backupOnly) ? prev.backupOnly : []);
+  const prevTombstones = record(prev?.tombstones) ? prev.tombstones : {};
+  const known = new Map();
+  if (prev) {
+    if (record(prev.files)) {
+      for (const [spaceId, entry] of Object.entries(prev.files)) {
+        if (entry?.id) known.set(entry.id, { spaceId, ...entry });
+      }
+    }
+    if (record(prev.declined)) {
+      for (const [fileId, entry] of Object.entries(prev.declined)) {
+        if (entry) known.set(fileId, { id: fileId, ...entry });
+      }
     }
   }
-  const groups = new Map(), invalid = [], declinedFiles = [], duplicates = [];
+  const groups = new Map(), noIdFiles = [];
   for (const file of cloudFiles) {
     const spaceId = file.appProperties?.arborSpaceId;
-    if (!spaceId || typeof spaceId !== 'string') { invalid.push({ file, spaceId: null }); continue; }
+    if (!spaceId || typeof spaceId !== 'string') { noIdFiles.push(file); continue; }
     if (!groups.has(spaceId)) groups.set(spaceId, []);
     groups.get(spaceId).push(file);
   }
-  const entries = [];
-  for (const [spaceId, files] of groups) {
+  for (const files of groups.values()) {
     files.sort((a, b) => String(b.modifiedTime || '').localeCompare(String(a.modifiedTime || '')));
-    const file = files[0];
-    duplicates.push(...files.slice(1).map(f => ({ file: f, spaceId })));
-    const local = store.spaces[spaceId];
-    const wasDeclined = declined[file.id] && driveMetaSame(declined[file.id], file) && !local;
+  }
+  const primary = id => groups.get(id)?.[0] || null;
+  const duplicatesOf = id => (groups.get(id) || []).slice(1).map(file => ({ file, spaceId: id }));
+
+  // Classify active vs backup-only. The manifest is the authority; a file
+  // it does not mention (an older Arbor ignoring the manifest uploaded it)
+  // counts as active unless tagged backup. Without a manifest (migration),
+  // declined and backup-tagged files are backup-only, the rest active.
+  let activeIds, backupOnlyIds, tombstones;
+  if (manifest) {
+    activeIds = [...manifest.active];
+    backupOnlyIds = new Set(manifest.backupOnly);
+    tombstones = { ...manifest.tombstones };
+    for (const id of groups.keys()) {
+      if (activeIds.includes(id) || backupOnlyIds.has(id)) continue;
+      if (primary(id).appProperties?.arborRole === 'backup') backupOnlyIds.add(id);
+      else activeIds.push(id);
+    }
+  } else {
+    activeIds = [];
+    backupOnlyIds = new Set();
+    for (const id of groups.keys()) {
+      const file = primary(id);
+      const declinedKnown = prev?.declined?.[file.id] &&
+        driveMetaSame({ id: file.id, ...prev.declined[file.id] }, file) && !store.spaces[id];
+      if (file.appProperties?.arborRole === 'backup' || declinedKnown) backupOnlyIds.add(id);
+      else activeIds.push(id);
+    }
+    if (record(prev?.declined)) {
+      for (const entry of Object.values(prev.declined)) {
+        if (entry?.spaceId && !store.spaces[entry.spaceId] && !activeIds.includes(entry.spaceId)) {
+          backupOnlyIds.add(entry.spaceId);
+        }
+      }
+    }
+    if (record(prev?.files)) {
+      for (const id of Object.keys(prev.files)) {
+        if (!store.spaces[id] && !activeIds.includes(id)) backupOnlyIds.add(id);   // deleted here
+      }
+    }
+    tombstones = { ...prevTombstones };
+  }
+
+  let remoteChanged;
+  if (!prev) remoteChanged = true;
+  else if (!!manifest !== !!lastManifest) remoteChanged = true;
+  else {
+    remoteChanged = !!manifest && !manifestSameSemantic(manifest, lastManifest);
+    const seen = new Set();
+    for (const file of cloudFiles) {
+      seen.add(file.id);
+      const entry = known.get(file.id);
+      if (!entry || !driveMetaSame(entry, file) ||
+          (entry.role || '') !== (file.appProperties?.arborRole || '')) remoteChanged = true;
+    }
+    for (const fileId of known.keys()) if (!seen.has(fileId)) remoteChanged = true;
+    if (manifestFile && prev.manifestId && manifestFile.id !== prev.manifestId) remoteChanged = true;
+  }
+
+  const entries = [], invalid = [], duplicates = [];
+  for (const id of activeIds) {
+    duplicates.push(...duplicatesOf(id));
+    const file = primary(id), local = store.spaces[id];
+    if (!file) {
+      const entry = { spaceId: id, file: null, missing: true, invalid: true, cloudOnly: !local };
+      entries.push(entry);
+      invalid.push(entry);
+      continue;
+    }
     const knownEntry = known.get(file.id);
-    if (sameFolder && local && knownEntry?.spaceId === spaceId && driveMetaSame(knownEntry, file)) {
-      entries.push({ file, spaceId, known: true, differing: false, cloudOnly: false });
+    const knownSame = !!prev && knownEntry?.spaceId === id && driveMetaSame(knownEntry, file);
+    const hashKnown = !!(knownEntry?.hash && local && knownEntry.hash === driveSpaceHash(local));
+    if (!remoteChanged && mode !== 'connect') {
+      entries.push({ file, spaceId: id, known: knownSame, cloudOnly: !local,
+                     differing: !!(local && knownEntry?.hash && !hashKnown) });
+      continue;
+    }
+    if (local && knownSame && hashKnown) {
+      entries.push({ file, spaceId: id, known: true, differing: false, cloudOnly: false });
+      continue;
+    }
+    if (!local && knownSame && prevTombstones[id]) {
+      entries.push({ file, spaceId: id, known: true, differing: false, cloudOnly: true,
+                     deletedLocally: true });
       continue;
     }
     let cloud;
@@ -877,74 +1126,179 @@ async function prepareDriveConnect(folderId, cloudFiles, previous) {
       cloud = await downloadDriveSpace(file);
     } catch (e) {
       if (!e.invalid) throw e;
-      // A declined damaged file stays declined; a new one is reported.
-      if (wasDeclined) declinedFiles.push({ file, spaceId });
-      else invalid.push({ file, spaceId });
+      const entry = { file, spaceId: id, invalid: true, cloudOnly: !local, known: knownSame };
+      entries.push(entry);
+      invalid.push(entry);
       continue;
     }
-    const differing = !local ||
-      spaceContentKey(local) !== spaceContentKey(cloud, cloud.settings);
-    entries.push({ file, spaceId, space: cloud, differing, cloudOnly: !local,
-                   declined: !!wasDeclined });
+    const differing = !local || spaceContentKey(local) !== spaceContentKey(cloud, cloud.settings);
+    entries.push({ file, spaceId: id, space: cloud, differing, cloudOnly: !local,
+                   known: knownSame,
+                   remoteDiffering: differing &&
+                     !(knownEntry?.hash && knownEntry.hash === driveSpaceHash(cloud)) });
   }
-  const valid = entries;
-  const counts = {
-    cloud: valid.length,
-    differing: valid.filter(e => e.differing && !e.cloudOnly).length,
-    cloudOnly: valid.filter(e => e.cloudOnly).length,
-    localOnly: store.order.filter(id => !groups.has(id)).length,
-    invalid: invalid.length,
-  };
-  return { folderId, previous, sameFolder, entries, invalid, declinedFiles, duplicates, counts,
-           // Declined cloud-only spaces alone never re-ask; if another change
-           // opens the dialog, they are counted and Use cloud adds them.
-           needsDialog: entries.some(e => !e.declined && (e.differing || e.cloudOnly)) ||
-             counts.invalid > 0 };
-}
-function buildDriveConfig(prep, choice) {
-  const files = {}, declined = {};
-  const decline = ({ file, spaceId }) => {
-    declined[file.id] = { spaceId, ...driveMeta(file) };
-    delete declined[file.id].name;
-  };
-  prep.declinedFiles.forEach(decline);
-  prep.duplicates.forEach(decline);
-  for (const item of prep.invalid) {
-    if (item.spaceId && store.spaces[item.spaceId]) files[item.spaceId] = driveMeta(item.file);
-    else decline(item);
+  const backupEntries = [];
+  for (const id of backupOnlyIds) {
+    duplicates.push(...duplicatesOf(id));
+    backupEntries.push({ spaceId: id, file: primary(id) });
   }
-  for (const entry of prep.entries) {
-    if (entry.cloudOnly && (choice === 'local' || (choice === 'adopt' && entry.declined))) decline(entry);
-    else files[entry.spaceId] = driveMeta(entry.file);
+  for (const file of noIdFiles) {
+    const entry = { file, spaceId: null, invalid: true, known: known.has(file.id) &&
+      driveMetaSame(known.get(file.id), file) };
+    invalid.push(entry);
   }
-  if (prep.sameFolder && record(prep.previous.files)) {
-    // A local space whose file vanished from Drive keeps its entry, so the
-    // next upload recreates it (404 path in writeDriveBackup).
-    for (const id of store.order) {
-      if (!files[id] && prep.previous.files[id]?.id &&
-          !prep.entries.some(e => e.spaceId === id) &&
-          !prep.invalid.some(i => i.spaceId === id)) files[id] = prep.previous.files[id];
+
+  const excludedIds = store.order.filter(id => backupOnlyIds.has(id) && prevBackupOnly.has(id));
+  const roleIds = store.order.filter(id => backupOnlyIds.has(id) && !excludedIds.includes(id));
+  const deletedIds = manifest ? Object.keys(tombstones).filter(id => store.spaces[id] &&
+    !(prevTombstones[id] === tombstones[id] && prevBackupOnly.has(id))) : [];
+  const localOnlyIds = store.order.filter(id =>
+    !activeIds.includes(id) && !backupOnlyIds.has(id) && !deletedIds.includes(id));
+  const removedIds = lastManifest ? lastManifest.active.filter(id => store.spaces[id] &&
+    !activeIds.includes(id) && !backupOnlyIds.has(id) && !tombstones[id]) : [];
+
+  // What adopting would make of folders, assignments and order: the
+  // manifest's, plus local folders still holding local-only or
+  // backup-only spaces kept on this device.
+  const entryById = new Map(entries.map(e => [e.spaceId, e]));
+  const activePresent = activeIds.filter(id => store.spaces[id] || entryById.get(id)?.space);
+  const remainingLocal = store.order.filter(id => !deletedIds.includes(id));
+  const projectedOrder = [...activePresent,
+    ...remainingLocal.filter(id => !activePresent.includes(id))];
+  let projectedFolders, projectedAssignments;
+  if (manifest) {
+    projectedFolders = manifest.folders.map(f => ({ ...f }));
+    const keepFolderIds = new Set([...localOnlyIds, ...excludedIds, ...roleIds]
+      .map(id => store.spaceFolders[id]).filter(Boolean));
+    for (const f of store.folders) {
+      if (keepFolderIds.has(f.id) && !projectedFolders.some(x => x.id === f.id)) {
+        projectedFolders.push({ ...f });
+      }
+    }
+    const folderIds = new Set(projectedFolders.map(f => f.id));
+    projectedAssignments = {};
+    for (const id of projectedOrder) {
+      if (activeIds.includes(id) && folderIds.has(manifest.spaceFolders[id])) {
+        projectedAssignments[id] = manifest.spaceFolders[id];
+      } else if ((localOnlyIds.includes(id) || excludedIds.includes(id) || roleIds.includes(id)) &&
+                 folderIds.has(store.spaceFolders[id])) {
+        projectedAssignments[id] = store.spaceFolders[id];
+      }
+    }
+  } else {
+    projectedFolders = store.folders.map(f => ({ ...f }));
+    projectedAssignments = { ...store.spaceFolders };
+  }
+  let folderChanges = 0;
+  if (manifest) {
+    const localById = new Map(store.folders.map(f => [f.id, f]));
+    const projById = new Map(projectedFolders.map(f => [f.id, f]));
+    for (const f of projectedFolders) if (localById.get(f.id)?.name !== f.name) folderChanges++;
+    for (const f of store.folders) if (!projById.has(f.id)) folderChanges++;
+    if (localById.size === projById.size &&
+        store.folders.some((f, i) => projectedFolders[i]?.id !== f.id)) folderChanges++;
+    for (const id of projectedOrder) {
+      if ((projectedAssignments[id] || null) !== (store.spaceFolders[id] || null)) folderChanges++;
+    }
+    const commonLocal = store.order.filter(id => activeIds.includes(id));
+    const commonCloud = activeIds.filter(id => store.spaces[id]);
+    if (canonValue(commonLocal) !== canonValue(commonCloud)) folderChanges++;
+  }
+  const remoteFolderChange = !!manifest && (!lastManifest ||
+    canonValue([manifest.folders, manifest.spaceFolders]) !==
+      canonValue([lastManifest.folders, lastManifest.spaceFolders]) ||
+    canonValue(manifest.active.filter(id => store.spaces[id])) !==
+      canonValue(lastManifest.active.filter(id => store.spaces[id])));
+
+  let localAlsoChanged = 0;
+  if (lastManifest) {
+    const desiredActive = store.order.filter(id => !excludedIds.includes(id));
+    for (const id of desiredActive) if (!lastManifest.active.includes(id)) localAlsoChanged++;
+    for (const id of lastManifest.active) {
+      if (!store.spaces[id] && !backupOnlyIds.has(id)) localAlsoChanged++;   // deleted here
+    }
+    const localStructure = [store.folders, Object.fromEntries(desiredActive
+      .filter(id => store.spaceFolders[id]).map(id => [id, store.spaceFolders[id]])),
+      desiredActive.filter(id => lastManifest.active.includes(id))];
+    const lastStructure = [lastManifest.folders, lastManifest.spaceFolders,
+      lastManifest.active.filter(id => store.spaces[id])];
+    if (canonValue(localStructure) !== canonValue(lastStructure)) localAlsoChanged++;
+    if (record(prev?.files)) {
+      for (const id of desiredActive) {
+        const hash = prev.files[id]?.hash;
+        if (hash && store.spaces[id] && hash !== driveSpaceHash(store.spaces[id])) localAlsoChanged++;
+      }
     }
   }
-  const config = { folderId: prep.folderId, files, last: prep.sameFolder ? prep.previous.last || null : null };
-  if (Object.keys(declined).length) config.declined = declined;
-  return config;
+
+  const counts = {
+    cloud: activeIds.length,
+    differing: entries.filter(e => e.remoteDiffering && !e.cloudOnly).length,
+    differingAny: entries.filter(e => e.differing && !e.cloudOnly).length,
+    newActive: entries.filter(e => e.cloudOnly && e.space && !e.deletedLocally &&
+      (!lastManifest || !lastManifest.active.includes(e.spaceId))).length,
+    deleted: deletedIds.length,
+    backupOnly: backupOnlyIds.size + duplicates.length,
+    localOnly: localOnlyIds.length,
+    folderChanges,
+    invalid: invalid.length,
+    role: roleIds.length,
+    removed: removedIds.length,
+    localAlsoChanged,
+  };
+  const invalidNew = invalid.filter(e => !e.known &&
+    !(e.missing && lastManifest?.active.includes(e.spaceId))).length;
+  const roleRemote = roleIds.filter(id => !lastManifest?.backupOnly.includes(id)).length;
+  const remoteDiff = counts.differing > 0 || counts.newActive > 0 || counts.deleted > 0 ||
+    roleRemote > 0 || counts.removed > 0 || invalidNew > 0 ||
+    (remoteFolderChange && folderChanges > 0);
+  const adoptDiffers = counts.differingAny > 0 || counts.newActive > 0 || counts.deleted > 0 ||
+    counts.role > 0 || counts.removed > 0 || folderChanges > 0 ||
+    entries.some(e => e.cloudOnly && e.space && !e.deletedLocally);
+  const diffExists = remoteDiff || (remoteChanged && localAlsoChanged > 0 && adoptDiffers);
+  const fingerprint = driveHash(canonValue([
+    manifestFile ? driveMeta(manifestFile) : null,
+    manifest ? manifestSemantic(manifest) : null,
+    cloudFiles.map(f => [f.id, f.appProperties?.arborSpaceId || '',
+      f.appProperties?.arborRole || '', f.modifiedTime || '', String(f.size ?? ''),
+      f.md5Checksum || '']).sort(),
+  ]));
+  const snoozedBlock = remoteChanged && diffExists && !!prev?.snoozed &&
+    prev.snoozed === fingerprint && mode !== 'connect';
+  return { folderId, previous, sameFolder, prev, lastManifest, manifestFile, manifest,
+           activeIds, backupOnlyIds, tombstones, entries, backupEntries, invalid, duplicates,
+           excludedIds, roleIds, deletedIds, localOnlyIds, removedIds,
+           projected: { order: projectedOrder, folders: projectedFolders,
+                        assignments: projectedAssignments, activePresent },
+           counts, remoteChanged, fingerprint, snoozedBlock,
+           deviceId: prev?.deviceId || uid(),
+           needsDialog: !snoozedBlock && diffExists &&
+             (mode === 'connect' ? (remoteChanged || !sameFolder || !manifest) : remoteChanged) };
 }
+
 const driveConflictDialog = $('#driveConflictDialog');
 let driveConflictResolve = null;
 function askDriveConflict(prep) {
   const c = prep.counts, plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
   $('#driveConflictText').textContent =
-    `Google Drive already has a save with ${plural(c.cloud, 'space', 'spaces')}. ` +
-    `${plural(c.differing, 'space matches', 'spaces match')} this device but differ, ` +
-    `${plural(c.cloudOnly, 'space is', 'spaces are')} only in Google Drive, and ` +
-    `${plural(c.localOnly, 'space is', 'spaces are')} only on this device.` +
-    (c.invalid ? ` ${plural(c.invalid, 'cloud file is', '`cloud file is', 'cloud files are')} damaged or too large and will be skipped.` : '');
+    `Google Drive has a change from another device. ` +
+    `${plural(c.differingAny, 'space differs', 'spaces differ')} from this device, ` +
+    `${plural(c.newActive, 'new active space is', 'new active spaces are')} only in Google Drive, ` +
+    `${plural(c.deleted, 'space was', 'spaces were')} deleted there, ` +
+    `${plural(c.backupOnly, 'backup-only space stays', 'backup-only spaces stay')} in Google Drive, ` +
+    `${plural(c.localOnly, 'space is', 'spaces are')} only on this device, and there ` +
+    `${c.folderChanges === 1 ? 'is 1 folder or order change' : `are ${c.folderChanges} folder or order changes`}.` +
+    (c.role ? ` ${plural(c.role, 'space here became', 'spaces here became')} backup-only there.` : '') +
+    (c.removed ? ` ${plural(c.removed, 'space was', 'spaces were')} removed from the cloud save.` : '') +
+    (c.invalid ? ` ${plural(c.invalid, 'cloud file is', 'cloud files are')} damaged or too large and will be skipped.` : '') +
+    (c.localAlsoChanged ? ' This device also has changes since the last sync.' : '');
   $('#driveConflictDetail').textContent =
-    'Use cloud save replaces the differing spaces on this device and adds the ' +
-    'cloud-only spaces; spaces only on this device stay and are then backed up. ' +
-    'Keep local save uploads this device over the matching Google Drive files; ' +
-    'cloud-only spaces stay in Google Drive. Nothing changes until you choose.';
+    'Adopt cloud change replaces the differing spaces on this device (the replaced ' +
+    'versions stay in version history), adds new active spaces with their folders, ' +
+    'moves deleted spaces to Recently Deleted, and keeps spaces only on this device. ' +
+    'Reverse it (keep local) uploads this device over the matching Google Drive files ' +
+    'and folders; spaces only in Google Drive become backup-only there. ' +
+    'Backup-only spaces are never imported or overwritten. Nothing changes until you choose.';
   return new Promise(resolve => {
     driveConflictResolve = resolve;
     driveConflictDialog.showModal();
@@ -958,124 +1312,116 @@ function settleDriveConflict(choice) {
   if (resolve) resolve(choice);
 }
 $('#driveConflictCancel').onclick = () => settleDriveConflict('cancel');
-$('#driveConflictLocal').onclick = () => settleDriveConflict('local');
-$('#driveConflictCloud').onclick = () => settleDriveConflict('cloud');
+$('#driveConflictLocal').onclick = () => settleDriveConflict('reverse');
+$('#driveConflictCloud').onclick = () => settleDriveConflict('adopt');
 driveConflictDialog.addEventListener('close', () => settleDriveConflict('cancel'));
-async function connectDriveAfterSignIn() {
-  await saveNow();   // adopt another tab's spaces/config before deciding
-  if (preview || watching || recovery) throw new Error('Close the preview or take over editing first.');
-  const previous = store.backup.drive ? JSON.parse(JSON.stringify(store.backup.drive)) : null;
-  const backupPrint = JSON.stringify(store.backup.drive || null);
-  const spacesPrint = JSON.stringify([store.order, store.spaces]);
-  const unchanged = async (spacesToo) => {
-    await saveNow();
-    return driveState === 'connecting' && driveTokenValid() &&
-      JSON.stringify(store.backup.drive || null) === backupPrint &&
-      (!spacesToo || JSON.stringify([store.order, store.spaces]) === spacesPrint);
-  };
-  const abortChanged = () => {
-    drivePending = false;
-    if (driveState === 'connecting') driveState = driveConfigured() ? 'paused' : 'off';
-    updateBackupStatus();
-    toast('Backup settings changed in another tab. Reconnect Google Drive to try again.');
-  };
-  const query = "mimeType = 'application/vnd.google-apps.folder' and trashed = false " +
-    "and appProperties has { key = 'arborBackupFolder' and value = '1' }";
-  const found = await driveFetch('/drive/v3/files?' + new URLSearchParams({
-    q: query, fields: 'files(id,name,createdTime)', orderBy: 'createdTime', pageSize: '100', spaces: 'drive',
-  }));
-  const folders = found.files || [];
-  let folderId = folders.some(f => f.id === previous?.folderId) ? previous.folderId : folders[0]?.id;
-  if (!folderId) {
-    const created = await driveFetch('/drive/v3/files?fields=id,name', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: 'Arbor', mimeType: 'application/vnd.google-apps.folder',
-        appProperties: { arborBackupFolder: '1' } }),
-    });
-    folderId = created.id;
-    if (!await unchanged(false)) return abortChanged();
-    store.backup = { ...store.backup, drive: { folderId, files: {}, last: null } };
-    driveWritten.clear();
-    driveState = 'on';
-    await saveNow();
-    await runBackup();
-    return;
-  }
-  const prep = await prepareDriveConnect(folderId, await listDriveFiles(folderId), previous);
-  if (!prep.needsDialog) {
-    if (!await unchanged(false)) return abortChanged();
-    store.backup = { ...store.backup, drive: buildDriveConfig(prep, 'adopt') };
-    for (const e of prep.entries) {
-      if (e.space && !e.differing) driveWritten.set(e.spaceId, JSON.stringify(SpaceCodec.encode(store.spaces[e.spaceId]), null, 1));
+
+/* The manifest this device wants in Drive after a choice. Adopt takes the
+   cloud classification and folders, then adds local-only spaces. Reverse
+   and ordinary uploads take this device's active spaces and folders;
+   cloud-only active spaces become backup-only (a space deleted here
+   becomes a tombstone instead), and backup-only files stay untouched. */
+function desiredDriveState(prep, choice) {
+  const prevBackupOnly = new Set(Array.isArray(prep.prev?.backupOnly) ? prep.prev.backupOnly : []);
+  const prevTombstones = record(prep.prev?.tombstones) ? prep.prev.tombstones : {};
+  let active, backupOnly, tombstones, folders, assignments;
+  if (choice === 'adopt') {
+    // A damaged file the manifest never claimed as active becomes
+    // backup-only; a damaged manifest-active space stays active there.
+    const invalidOrphans = prep.invalid.map(e => e.spaceId)
+      .filter(id => id && !prep.manifest?.active.includes(id));
+    active = [...prep.activeIds, ...prep.localOnlyIds.filter(id => !prep.activeIds.includes(id))]
+      .filter(id => !invalidOrphans.includes(id));
+    backupOnly = new Set([...prep.backupOnlyIds, ...invalidOrphans]);
+    tombstones = { ...prep.tombstones };
+    folders = prep.projected.folders;
+    assignments = prep.projected.assignments;
+  } else {
+    const reactivated = new Set(choice === 'reverse' ? [...prep.deletedIds, ...prep.roleIds] : []);
+    active = store.order.filter(id => !prep.excludedIds.includes(id) || reactivated.has(id));
+    backupOnly = new Set([...prep.backupOnlyIds, ...prevBackupOnly].filter(id => !active.includes(id)));
+    tombstones = { ...prevTombstones };
+    for (const [id, at] of Object.entries(prep.tombstones)) {
+      if (!store.spaces[id]) tombstones[id] = at;
     }
-    driveState = 'on';
-    await saveNow();
-    await runBackup();
-    return;
-  }
-  const choice = await askDriveConflict(prep);
-  if (choice === 'cancel') {
-    driveToken = null; driveTokenExpiry = 0; clearTimeout(driveExpiryTimer);
-    drivePending = false;
-    await saveNow();
-    driveState = driveConfigured() ? 'paused' : 'off';
-    updateBackupStatus();
-    toast(driveConfigured()
-      ? 'Google Drive backup stays paused. Nothing was changed.'
-      : 'Google Drive backup is not connected. Nothing was changed.');
-    return;
-  }
-  if (!await unchanged(true)) return abortChanged();
-  if (choice === 'cloud') {
-    // Keep the replaced local versions in version history before applying.
-    for (const e of prep.entries) {
-      const prior = store.spaces[e.spaceId];
-      if (e.space && prior && e.differing) {
-        await recordVersion({ ...prior, settings: shareSettings(prior) }, e.space, true);
+    if (choice === 'reverse') {
+      for (const e of prep.entries) {
+        if (!e.cloudOnly || active.includes(e.spaceId)) continue;
+        if (prevTombstones[e.spaceId] || prep.lastManifest?.active.includes(e.spaceId)) {
+          tombstones[e.spaceId] = prevTombstones[e.spaceId] || Date.now();
+          backupOnly.add(e.spaceId);
+        } else backupOnly.add(e.spaceId);
       }
     }
-    if (!await unchanged(true)) return abortChanged();
-    const currentReplaced = prep.entries.some(e => e.space && e.differing && e.spaceId === store.currentId);
-    pendingEdits();
-    for (const e of prep.entries) {
-      if (!e.space) continue;
-      const settings = e.space.settings;
-      delete e.space.settings;
-      store.spaces[e.spaceId] = e.space;
-      if (!store.order.includes(e.spaceId)) store.order.push(e.spaceId);
-      if (e.cloudOnly) delete store.spaceFolders[e.spaceId];
-      importSettings(e.spaceId, settings);
-      driveWritten.set(e.spaceId, JSON.stringify(SpaceCodec.encode(e.space), null, 1));
+    for (const id of prep.lastManifest?.active || []) {
+      if (!store.spaces[id] && !active.includes(id)) {
+        if (!tombstones[id]) tombstones[id] = Date.now();
+        backupOnly.add(id);
+      }
     }
-    store.backup = { ...store.backup, drive: buildDriveConfig(prep, 'cloud') };
-    driveState = 'on';
-    if (currentReplaced) {
-      space = store.spaces[store.currentId];
-      loadSpaceView();
+    for (const e of prep.invalid) {
+      if (e.spaceId && !active.includes(e.spaceId)) backupOnly.add(e.spaceId);
     }
-    await saveNow();
-    await runBackup();
-    toast(`Using the Google Drive save: ${prep.counts.differing} replaced, ` +
-      `${prep.counts.cloudOnly} added, ${prep.counts.localOnly} kept from this device.` +
-      (prep.counts.invalid ? ` ${prep.counts.invalid} damaged or oversized cloud file${prep.counts.invalid === 1 ? ' was' : 's were'} skipped.` : ''));
-    return;
+    for (const id of active) delete tombstones[id];
+    folders = store.folders;
+    assignments = store.spaceFolders;
   }
-  // Keep local save.
-  store.backup = { ...store.backup, drive: buildDriveConfig(prep, 'local') };
-  for (const e of prep.entries) if (e.differing) driveWritten.delete(e.spaceId);
-  driveState = 'on';
-  await saveNow();
-  await runBackup();
-  toast('Keeping this device’s save. Google Drive files for matching spaces will be overwritten.');
+  const manifest = buildDriveManifest({ active, folders, spaceFolders: assignments,
+    tombstones, backupOnly: [...backupOnly], deviceId: prep.deviceId });
+  return { active, backupOnly: [...manifest.backupOnly], tombstones: { ...manifest.tombstones }, manifest };
 }
-async function uploadDriveFile(spaceId, name, bytes, fileId) {
+
+function buildDriveConfig(prep, desired) {
+  const files = {}, declined = {};
+  const decline = (file, spaceId) => {
+    if (!file) return;
+    declined[file.id] = { spaceId, ...driveMeta(file) };
+    delete declined[file.id].name;
+  };
+  prep.duplicates.forEach(d => decline(d.file, d.spaceId));
+  for (const item of prep.invalid) if (!item.spaceId) decline(item.file, null);
+  for (const e of prep.entries) {
+    if (!e.file) continue;
+    if (store.spaces[e.spaceId] && !e.invalid) {
+      files[e.spaceId] = { ...driveMeta(e.file),
+        hash: e.space ? driveSpaceHash(e.space) : prep.prev?.files?.[e.spaceId]?.hash };
+      if (!files[e.spaceId].hash) delete files[e.spaceId].hash;
+    } else decline(e.file, e.spaceId);
+  }
+  for (const e of prep.backupEntries) {
+    if (!e.file) continue;
+    if (store.spaces[e.spaceId]) {
+      files[e.spaceId] = { ...driveMeta(e.file) };
+      const hash = prep.prev?.files?.[e.spaceId]?.hash;
+      if (hash) files[e.spaceId].hash = hash;
+    } else decline(e.file, e.spaceId);
+  }
+  if (record(prep.prev?.files)) {
+    // A local space whose file vanished from Drive keeps its entry, so the
+    // next upload recreates it (404 path in uploadDriveState).
+    for (const id of store.order) {
+      if (!files[id] && prep.prev.files[id]?.id &&
+          !prep.entries.some(e => e.spaceId === id) &&
+          !prep.backupEntries.some(e => e.spaceId === id)) files[id] = prep.prev.files[id];
+    }
+  }
+  const config = { folderId: prep.folderId, files,
+    last: prep.prev?.last || null, deviceId: prep.deviceId,
+    manifestId: prep.manifestFile?.id || prep.prev?.manifestId || null,
+    manifestMeta: prep.manifestFile ? driveMeta(prep.manifestFile) : prep.prev?.manifestMeta || null,
+    manifest: prep.manifest || prep.prev?.manifest || null,
+    tombstones: { ...desired.tombstones }, backupOnly: [...desired.backupOnly] };
+  if (Object.keys(declined).length) config.declined = declined;
+  return config;
+}
+
+async function uploadDriveFile(spaceId, name, bytes, fileId, role = 'active') {
   // shortcut: multipart upload, which Google recommends under 5 MB; switch
   // to resumable uploads if a space file grows past that.
   const boundary = 'arbor-' + Math.random().toString(36).slice(2);
-  const metadata = fileId ? { name, trashed: false }
-    : { name, parents: [store.backup.drive.folderId], mimeType: 'application/octet-stream',
-        appProperties: { arborBackupFile: '1', arborSpaceId: spaceId } };
+  const metadata = { name, trashed: false,
+    ...(fileId ? {} : { parents: [store.backup.drive.folderId], mimeType: 'application/octet-stream' }),
+    appProperties: { arborBackupFile: '1', arborSpaceId: spaceId, arborRole: role } };
   const body = new Blob([
     `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
     `--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`,
@@ -1083,62 +1429,409 @@ async function uploadDriveFile(spaceId, name, bytes, fileId) {
     `\r\n--${boundary}--`,
   ]);
   return driveFetch('/upload/drive/v3/files' + (fileId ? '/' + encodeURIComponent(fileId) : '') +
-    '?uploadType=multipart&fields=id,name,modifiedTime,size,md5Checksum', {
+    '?uploadType=multipart&fields=id,name,modifiedTime,size,md5Checksum,appProperties', {
     method: fileId ? 'PATCH' : 'POST',
     headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
     body,
   });
 }
-async function writeDriveBackup() {
+async function uploadDriveManifest(manifest, fileId) {
+  const boundary = 'arbor-' + Math.random().toString(36).slice(2);
+  const metadata = { name: DRIVE_MANIFEST_NAME, trashed: false,
+    ...(fileId ? {} : { parents: [store.backup.drive.folderId], mimeType: 'application/json' }),
+    appProperties: { arborSyncManifest: '1' } };
+  const body = new Blob([
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
+    `--${boundary}\r\nContent-Type: application/json\r\n\r\n`,
+    JSON.stringify(manifest),
+    `\r\n--${boundary}--`,
+  ]);
+  return driveFetch('/upload/drive/v3/files' + (fileId ? '/' + encodeURIComponent(fileId) : '') +
+    '?uploadType=multipart&fields=id,name,modifiedTime,size,md5Checksum,appProperties', {
+    method: fileId ? 'PATCH' : 'POST',
+    headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
+    body,
+  });
+}
+async function patchDriveRole(file, spaceId, role) {
+  return driveFetch('/drive/v3/files/' + encodeURIComponent(file.id) +
+    '?fields=id,name,modifiedTime,size,md5Checksum,appProperties', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ appProperties: { ...(file.appProperties || {}),
+      arborBackupFile: '1', arborSpaceId: spaceId, arborRole: role } }),
+  });
+}
+
+/* Upload this device's desired state: changed active space files first,
+   then role-tag corrections, then the manifest last as the commit point.
+   Backup-only file contents are never uploaded or overwritten. */
+async function uploadDriveState(prep, desired) {
+  const config = buildDriveConfig(prep, desired);
+  store.backup = { ...store.backup, drive: config };
+  driveState = 'on';
+  driveFailed = false;
+  drivePending = true;
+  updateBackupStatus();
+  let wrote = false;
+  const entryById = new Map(prep.entries.map(e => [e.spaceId, e]));
+  for (const id of desired.active) {
+    const s = store.spaces[id];
+    if (!s) continue;   // damaged/missing cloud-only active space, retained in the manifest
+    if (recovery || preview || watching || driveState !== 'on' || !driveTokenValid()) {
+      drivePending = true;
+      return false;
+    }
+    const json = JSON.stringify(SpaceCodec.encode(s), null, 1), name = backupFileName(s);
+    const entry = entryById.get(id);
+    let fileId = config.files[id]?.id || null;
+    if (!fileId && config.declined) {
+      // A restored/reactivated space reuses its backup-only file.
+      const declinedId = Object.keys(config.declined)
+        .find(fid => config.declined[fid].spaceId === id);
+      if (declinedId) fileId = declinedId;
+    }
+    if (fileId && config.files[id]?.name === name &&
+        (driveWritten.get(id) === json ||
+         (entry && !entry.differing && config.files[id]?.hash === driveSpaceHash(s)))) {
+      driveWritten.set(id, json);
+      continue;
+    }
+    const bytes = await SpaceCodec.fileBytes(s);
+    let uploaded;
+    try {
+      uploaded = await uploadDriveFile(id, name, bytes, fileId, 'active');
+    } catch (e) {
+      if (e.status !== 404 || !fileId) throw e;
+      uploaded = await uploadDriveFile(id, name, bytes, null, 'active');
+    }
+    if (driveState !== 'on') return false;   // stopped while uploading
+    config.files[id] = { ...driveMeta({ ...uploaded, name: uploaded.name || name }),
+                         role: 'active', hash: driveSpaceHash(s) };
+    if (config.declined) delete config.declined[uploaded.id];
+    driveWritten.set(id, json);
+    wrote = true;
+  }
+  const tag = async (file, spaceId, role) => {
+    if (!file || file.appProperties?.arborRole === role) return;
+    let updated;
+    try {
+      updated = await patchDriveRole(file, spaceId, role);
+    } catch (e) {
+      if (e.status === 404 && role === 'backup') return;   // already gone in Drive
+      throw e;
+    }
+    const meta = { ...driveMeta({ ...updated, name: updated.name || file.name }), role };
+    if (config.files[spaceId]?.id === file.id) {
+      config.files[spaceId] = { ...config.files[spaceId], ...meta };
+    } else if (config.declined?.[file.id]) {
+      config.declined[file.id] = { ...config.declined[file.id], ...meta };
+      delete config.declined[file.id].name;
+    }
+    wrote = true;
+  };
+  for (const e of prep.backupEntries) {
+    await tag(e.file, e.spaceId, desired.active.includes(e.spaceId) ? 'active' : 'backup');
+  }
+  for (const d of prep.duplicates) await tag(d.file, d.spaceId, 'backup');
+  for (const e of prep.entries) {
+    if (desired.backupOnly.includes(e.spaceId)) await tag(e.file, e.spaceId, 'backup');
+    else if (desired.active.includes(e.spaceId)) await tag(e.file, e.spaceId, 'active');
+  }
+  if (!prep.manifest || !manifestSameSemantic(desired.manifest, prep.manifest)) {
+    let uploaded;
+    try {
+      uploaded = await uploadDriveManifest(desired.manifest, config.manifestId);
+    } catch (e) {
+      if (e.status !== 404 || !config.manifestId) throw e;
+      uploaded = await uploadDriveManifest(desired.manifest, null);
+    }
+    config.manifestId = uploaded.id;
+    config.manifestMeta = driveMeta({ ...uploaded, name: uploaded.name || DRIVE_MANIFEST_NAME });
+    wrote = true;
+  } else {
+    config.manifestId = prep.manifestFile.id;
+    config.manifestMeta = driveMeta(prep.manifestFile);
+  }
+  config.manifest = JSON.parse(JSON.stringify(desired.manifest));
+  config.backupOnly = [...desired.backupOnly];
+  config.tombstones = { ...desired.tombstones };
+  delete config.snoozed;
+  if (config.declined && !Object.keys(config.declined).length) delete config.declined;
+  driveFailed = false;
+  drivePending = false;
+  if (wrote) config.last = store.backup.last = Date.now();
+  await saveNow();
+  updateBackupStatus();
+  startDrivePoll();
+  return true;
+}
+
+const drivePrint = () => JSON.stringify([store.order, store.spaces, store.folders,
+  store.spaceFolders, store.backup.drive || null]);
+
+async function applyDriveAdopt(prep, desired) {
+  // Recovery copies first: replaced versions into history, deleted spaces
+  // into Recently Deleted, before anything local changes.
+  for (const id of prep.deletedIds) {
+    if (store.spaces[id]) await archiveSpaceCopy(store.spaces[id], prep.tombstones[id]);
+  }
+  for (const e of prep.entries) {
+    const prior = store.spaces[e.spaceId];
+    if (e.space && prior && e.differing) {
+      await recordVersion({ ...prior, settings: shareSettings(prior) }, e.space, true);
+    }
+  }
+  await saveNow();
+  if (drivePrint() !== prep.print) {
+    const error = new Error('changed');
+    error.driveChanged = true;
+    throw error;
+  }
+  pendingEdits();
+  const currentId = store.currentId;
+  const currentReplaced = prep.entries.some(e => e.space && e.differing && e.spaceId === currentId);
+  for (const e of prep.entries) {
+    if (!e.space) continue;
+    const settings = e.space.settings;
+    delete e.space.settings;
+    store.spaces[e.spaceId] = e.space;
+    importSettings(e.spaceId, settings);
+    driveWritten.set(e.spaceId, JSON.stringify(SpaceCodec.encode(e.space), null, 1));
+  }
+  for (const id of prep.deletedIds) {
+    delete store.spaces[id];
+    delete store.views[id];
+    delete store.autoTidy[id];
+    delete store.spaceThemes[id];
+    delete store.spaceFolders[id];
+    driveWritten.delete(id);
+  }
+  store.order = prep.projected.order.filter(id => store.spaces[id]);
+  if (!store.order.length) {
+    const s = newSpace('First inquiry');
+    store.spaces[s.id] = s;
+    store.order.push(s.id);
+    desired.active.push(s.id);
+    desired.manifest = buildDriveManifest({ active: desired.active,
+      folders: desired.manifest.folders, spaceFolders: desired.manifest.spaceFolders,
+      tombstones: desired.tombstones, backupOnly: desired.backupOnly, deviceId: prep.deviceId });
+  }
+  store.folders = prep.projected.folders;
+  store.spaceFolders = { ...prep.projected.assignments };
+  if (store.collapsedFolders) {
+    for (const id of Object.keys(store.collapsedFolders)) {
+      if (!store.folders.some(f => f.id === id)) delete store.collapsedFolders[id];
+    }
+  }
+  if (!store.spaces[store.currentId]) store.currentId = store.order[0];
+  store.backup = { ...store.backup, drive: buildDriveConfig(prep, desired) };
+  driveState = 'on';
+  await saveNow();
+  if (currentReplaced && store.currentId === currentId) {
+    // Refresh in place: loadSpaceView would drop and re-request the editor
+    // lock for the same space and leave this tab watching.
+    space = store.spaces[store.currentId];
+    closePanel(true);
+    picked.clear();
+    updatePickBar();
+    undoStack = []; redoStack = [];
+    nameEl.value = space.name;
+    document.title = (space.name || 'Untitled') + ' — Arbor';
+    applyTheme();
+    syncDom();
+    syncPositions();
+    updateAutoTidySwitch();
+  } else if (store.currentId !== currentId) {
+    space = store.spaces[store.currentId];
+    loadSpaceView();
+    // loadSpaceView briefly watches while the editor lock is acquired;
+    // wait for it so the upload below is not mistaken for a watching tab.
+    for (let i = 0; i < 40 && watching; i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    if (watching) { scheduleBackup(); return; }
+  }
+  await uploadDriveState(prep, desired);
+}
+
+async function applyDrivePrep(prep, choice) {
+  const desired = desiredDriveState(prep, choice);
+  if (choice === 'adopt') {
+    await applyDriveAdopt(prep, desired);
+    toast(`Adopted the Google Drive change: ${prep.counts.differingAny} replaced, ` +
+      `${prep.counts.newActive} added, ${prep.counts.deleted} moved to Recently Deleted, ` +
+      `${prep.counts.localOnly} kept from this device.` +
+      (prep.counts.invalid ? ` ${prep.counts.invalid} damaged or oversized cloud file${prep.counts.invalid === 1 ? ' was' : 's were'} skipped.` : ''));
+  } else {
+    await uploadDriveState(prep, desired);
+    if (choice === 'reverse') {
+      toast('Keeping this device’s save. Google Drive was updated to match it.');
+    }
+  }
+}
+
+function withDriveBackupLock(fn, ifAvailable = false) {
+  if (!navigator.locks) return fn(true);
+  return navigator.locks.request(STORE_KEY + '.backup',
+    ifAvailable ? { ifAvailable: true } : {}, lock => fn(!!lock));
+}
+
+async function cancelDriveSync(prep, mode) {
+  if (prep.sameFolder && store.backup.drive) {
+    store.backup = { ...store.backup,
+      drive: { ...store.backup.drive, snoozed: prep.fingerprint } };
+    await saveNow();
+  }
+  drivePending = false;
+  pauseDrive();
+  if (!driveConfigured()) driveState = 'off';
+  updateBackupStatus();
+  toast(driveConfigured()
+    ? 'Google Drive sync stays paused. Nothing was changed.'
+    : 'Google Drive backup is not connected. Nothing was changed.');
+}
+
+/* One sync path for connect, the 30-second poll, focus/visibility and
+   before-upload checks. Only the tab holding the token prompts; the
+   check itself runs under the backup Web Lock (ifAvailable for polls,
+   so another tab's backup is never queued behind a poll). */
+async function driveSync(mode, lockHeld = false) {
+  if (driveSyncBusy || driveDialogOpen) { drivePending = true; return; }
+  if (recovery || preview || watching) return;
+  if (mode !== 'connect') {
+    if (driveState !== 'on') return;
+    if (!driveTokenValid()) { pauseDrive(); return; }
+    if (document.hidden) { drivePending = true; return; }
+  } else if (driveState !== 'connecting') return;
+  driveSyncBusy = true;
   try {
-    // Connecting goes through the conflict check; never adopt a folder here.
-    if (!driveConfigured()) { pauseDrive(); return; }
-    const files = store.backup.drive.files || (store.backup.drive.files = {});
-    let wrote = false;
-    for (const id of store.order) {
-      if (recovery || driveState !== 'on') return;
-      const s = store.spaces[id], json = JSON.stringify(SpaceCodec.encode(s), null, 1), name = backupFileName(s);
-      if (driveWritten.get(id) === json && files[id]?.id && files[id].name === name) continue;
-      if (!files[id]?.id && store.backup.drive.declined) {
-        // A space restored/imported after its cloud file was declined reuses
-        // that file instead of creating a duplicate.
-        const declinedId = Object.keys(store.backup.drive.declined)
-          .find(fid => store.backup.drive.declined[fid].spaceId === id);
-        if (declinedId) {
-          files[id] = { id: declinedId, name: store.backup.drive.declined[declinedId].name || name };
-          delete store.backup.drive.declined[declinedId];
+    await saveNow();
+    pendingEdits();
+    if (recovery || preview || watching || !driveTokenValid()) return;
+    const print = drivePrint();
+    let prep = null, applied = false, lockUnavailable = false;
+    const fetchPrep = async () => {
+      let folderId = store.backup.drive?.folderId || null;
+      if (mode === 'connect') {
+        const previous = store.backup.drive || null;
+        const query = "mimeType = 'application/vnd.google-apps.folder' and trashed = false " +
+          "and appProperties has { key = 'arborBackupFolder' and value = '1' }";
+        const found = await driveFetch('/drive/v3/files?' + new URLSearchParams({
+          q: query, fields: 'files(id,name,createdTime)', orderBy: 'createdTime',
+          pageSize: '100', spaces: 'drive',
+        }));
+        const folders = found.files || [];
+        folderId = folders.some(f => f.id === previous?.folderId) ? previous.folderId : folders[0]?.id;
+        if (!folderId) {
+          const created = await driveFetch('/drive/v3/files?fields=id,name', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'Arbor', mimeType: 'application/vnd.google-apps.folder',
+              appProperties: { arborBackupFolder: '1' } }),
+          });
+          folderId = created.id;
+          driveWritten.clear();
         }
       }
-      const bytes = await SpaceCodec.fileBytes(s);
-      let uploaded;
-      try {
-        uploaded = await uploadDriveFile(id, name, bytes, files[id]?.id);
-      } catch (e) {
-        if (e.status !== 404 || !files[id]?.id) throw e;
-        uploaded = await uploadDriveFile(id, name, bytes, null);   // deleted in Drive: recreate
+      if (!folderId) { pauseDrive(); return null; }
+      const files = await listDriveFiles(folderId);
+      const manifestFiles = files.filter(f => f.appProperties?.arborSyncManifest === '1')
+        .sort((a, b) => String(b.modifiedTime || '').localeCompare(String(a.modifiedTime || '')) ||
+          String(b.createdTime || '').localeCompare(String(a.createdTime || '')));
+      const manifestFile = manifestFiles[0] || null;
+      // A damaged manifest aborts here, before any space is downloaded or
+      // anything is overwritten.
+      const manifest = manifestFile ? await downloadDriveManifest(manifestFile) : null;
+      const previous = store.backup.drive
+        ? JSON.parse(JSON.stringify(store.backup.drive)) : null;
+      if (mode === 'connect' && previous) delete previous.snoozed;   // explicit reconnect re-asks
+      const result = await prepareDriveSync(folderId,
+        files.filter(f => f.appProperties?.arborBackupFile === '1'),
+        manifestFile, manifest, previous, mode);
+      result.print = print;
+      return result;
+    };
+    const checkAndApply = async () => {
+      prep = await fetchPrep();
+      if (!prep || prep.needsDialog || prep.snoozedBlock) return;
+      await saveNow();
+      if (drivePrint() !== print) {
+        const error = new Error('changed');
+        error.driveChanged = true;
+        throw error;
       }
-      if (driveState !== 'on') return;   // stopped while uploading
-      files[id] = driveMeta({ ...uploaded, name: uploaded.name || name });
-      driveWritten.set(id, json);
-      wrote = true;
+      await applyDrivePrep(prep, mode === 'connect' ? 'silent' : 'upload');
+      applied = true;
+    };
+    if (lockHeld) await checkAndApply();
+    else {
+      await withDriveBackupLock(async lock => {
+        if (!lock) { lockUnavailable = true; return; }
+        await checkAndApply();
+      }, mode === 'poll' || mode === 'focus');
     }
-    for (const id of Object.keys(files)) {
-      if (store.spaces[id]) continue;
-      // Deleted spaces keep their last file; remember it as declined so a
-      // reconnect does not ask about it unless it changes or returns locally.
-      if (files[id]?.id) {
-        const declined = store.backup.drive.declined || (store.backup.drive.declined = {});
-        declined[files[id].id] = { spaceId: id, ...files[id] };
-        delete declined[files[id].id].name;
-      }
-      delete files[id];
+    if (lockUnavailable || applied || !prep) return;
+    if (prep.snoozedBlock) { drivePending = false; updateBackupStatus(); return; }
+    // Ask outside the backup lock; re-check that nothing changed meanwhile.
+    await saveNow();
+    if (drivePrint() !== print || preview || watching || recovery || !driveTokenValid()) {
+      driveState = 'on';
+      scheduleBackup();
+      return;
     }
-    driveFailed = false; drivePending = false;
-    if (wrote && store.backup.drive) store.backup.drive.last = store.backup.last = Date.now();
-    await saveNow(); updateBackupStatus();
+    pendingEdits();
+    driveDialogOpen = true;
+    let choice;
+    try {
+      choice = await askDriveConflict(prep);
+    } finally {
+      driveDialogOpen = false;
+    }
+    if (choice === 'cancel') { await cancelDriveSync(prep, mode); return; }
+    await saveNow();
+    if (drivePrint() !== print || preview || watching || recovery || !driveTokenValid()) {
+      toast('Spaces changed while choosing. Checking Google Drive again.');
+      driveState = 'on';
+      scheduleBackup();
+      return;
+    }
+    if (lockHeld) await applyDrivePrep(prep, choice);
+    else await withDriveBackupLock(() => applyDrivePrep(prep, choice));
   } catch (e) {
-    if (e.status === 401) { pauseDrive(); toast('Google Drive backup paused. Reconnect from Back up.'); }
-    else { driveFailed = true; drivePending = false; updateBackupStatus(); toast('Google Drive backup failed: ' + e.message); }
+    if (e.driveChanged) {
+      // Another tab (or typing here) changed spaces during the check:
+      // re-check shortly instead of applying a stale decision.
+      if (driveState === 'connecting') driveState = 'on';
+      scheduleBackup();
+      return;
+    }
+    drivePending = false;
+    if (e.status === 401) {
+      pauseDrive();
+      driveState = 'paused';
+      updateBackupStatus();
+      if (mode === 'connect') throw e;
+      toast('Google Drive backup paused. Reconnect from Back up.');
+    } else if (e.damagedManifest) {
+      driveFailed = true;
+      pauseDrive();
+      driveFailed = true;
+      driveState = 'paused';
+      updateBackupStatus();
+      if (mode === 'connect') throw e;
+      toast('Google Drive sync is paused: the Arbor sync manifest in Drive is damaged. Nothing was overwritten.');
+    } else {
+      driveFailed = true;
+      if (driveState === 'connecting') driveState = driveConfigured() ? 'paused' : 'off';
+      updateBackupStatus();
+      if (mode === 'connect') throw e;
+      if (mode === 'upload') toast('Google Drive backup failed: ' + e.message);
+      // Poll/focus failures only show in the status; no toast spam.
+    }
+  } finally {
+    driveSyncBusy = false;
+    updateBackupStatus();
   }
 }
 // Export directly from memory, including edits the browser could not save.
@@ -1268,6 +1961,7 @@ function restoreBackup(obj) {
     store.spaces[s.id] = s;
     store.order.push(s.id);
     fileSpace(s.id, rawId);
+    reactivateDriveSpace(s.id);
     added++;
   }
   if (added) pendingEdits();
