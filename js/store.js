@@ -292,20 +292,6 @@ function dragIds(id, shift) {
   return moving;
 }
 
-function fixedAfterDrag(moving) {
-  // The dragged branch itself stays where it was dropped (Auto tidy's
-  // fresh layout would otherwise snap it back to its canonical slot);
-  // shared descendants outside it are anchored too.
-  const fixed = new Set(moving);
-  for (const id of moving) for (const child of N(id).children) {
-    if (!moving.has(child) && N(child).parents.length > 1) fixed.add(child);
-  }
-  for (const id of fixed) for (const child of N(id).children) {
-    if (!moving.has(child)) fixed.add(child);
-  }
-  return fixed;
-}
-
 /* =====================================================================
    Bubble measuring
    ===================================================================== */

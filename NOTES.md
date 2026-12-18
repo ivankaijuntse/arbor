@@ -21,6 +21,29 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-18** — Auto tidy prefers perfectly tidy over not moving
+  existing notes, at the owner's request, in regular mode as well as on
+  toggle-on: toggling could change a space's shape because the pre-toggle
+  positions still seeded choices (root places, drag anchors, group
+  relaxation, fan headings). `freshTidy`/`seedFreshLayout` in
+  `js/layout.js` now seed canonically from the graph (starting root
+  anchored, other roots in a stored-order row, notes ring-seeded
+  breadth-first, pins kept), tidy, and repeat while `layoutScore`
+  improves, keeping the best pass; `fixedAfterDrag` and the drag anchor
+  are deleted (`js/store.js`, `js/canvas.js`, toggle-on in `js/spaces.js`
+  calls `freshTidy`). Tests updated to the new semantics: dragged
+  branches return to their canonical slot, scrambling then toggling
+  settles identically, isolated roots line up in stored order, shared
+  branches still uncross and clear with only the starting root fixed.
+- **2026-12-18** — Folders in the spaces menu are collapsible, at the
+  owner's request: clicking a folder header toggles it (`toggleFolder` in
+  `js/search.js`, header in `js/spaces.js`), hiding its spaces behind a
+  chevron and count; state persists in `store.collapsedFolders` (validated
+  in `decodeStore`, merged across tabs like `spaceFolders`, not in backups).
+  Rename/delete moved to right-click on the header (`onContext` in
+  `showMenu`, `js/canvas.js`), and the folder menu also offers
+  collapse/expand. Folder test extended: collapse hides spaces, survives
+  reload, expands again, delete via right-click. Checks: full suite local.
 - **2026-12-18** — Auto-connect audit fixes: title mentions also match
   the basename after the last ` / ` (subfolder imports title notes
   `Sub / Name`, but other notes mention just `Name`; without this the
@@ -483,10 +506,15 @@ purpose (the owner asked for no arrows or curves).
   of the same space before/after Tidy; it is not comparable across spaces.
 - **Auto tidy** is a switch in the bottom bar, set **per space** and off by default. While it's
   on, every change re-tidies, and the re-tidy is part of the same undo step.
-  Unlike manual Tidy, Auto tidy does not preserve current positions: the
-  layout comes from the graph alone (siblings in stored order), preferring
-  the tidier result over the smaller move. Roots, pins and drag-fixed
-  branches stay anchored.
+  Unlike manual Tidy, Auto tidy does not preserve current positions:
+  `freshTidy` seeds canonically from the graph alone (`seedFreshLayout`:
+  starting root anchored, other roots lined up beside it in stored order,
+  other notes ring-seeded breadth-first, pins kept), tidies, and repeats
+  while the layout score improves, keeping the best pass. Perfectly tidy
+  beats not moving notes in regular Auto tidy too: a dragged branch
+  returns to its canonical slot, and toggling off/on or scrambling first
+  settles into the identical shape. Only the starting root and pins stay
+  anchored.
 
 **Collapsing branches**
 - Use the parent note or bubble menu to collapse or expand. The clickable count
@@ -705,7 +733,7 @@ import/keyboard),
 | Search | `findNotes`, `moreResults`, `highlightMatch`, `openMatch` |
 | Moving and resizing the note panel | `placePanel`, `togglePanelDock`, `startPanelDrag`, `resizedPanel`, `savePanel` |
 | View helpers | `visibleWidth`, `zoomAt`, `fit`, `nodeAt` |
-| Canvas gestures | `dragIds`, `fixedAfterDrag`, pointer handling, linking, pan and box selection |
+| Canvas gestures | `dragIds`, pointer handling, linking, pan and box selection |
 | Automatic backup | `chooseBackupFolder`, `runBackup`, `downloadAllSpaces`, `restoreBackup`, `initBackup`, `updateBackupStatus` |
 | Recovery | `decodeStore`, `rememberStore`, `localCopy`, `showRecovery`, `replaceDamaged` |
 | Version history | `recordVersion`, `openHistory`, `historyDialog`, `historyPreview` |
@@ -752,7 +780,7 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
   checks the selected root's connected cluster of overlaps. Auto tidy checks
   the whole space, including after paste or duplication. Manual Tidy reserves
   other trees' branches as obstacles. Temporary children from opposition follow ordinary branch
-  layout. Fixed shared branches from a drag are excluded from root placement.
+  layout.
   `clearRoot` finds the nearest spot with GAP clearance from reserved roots
   using radial projections and circle intersections, with stable tie breaks.
 - Auto tidy visits all roots together so shared descendants are placed once.
@@ -840,10 +868,10 @@ store = { spaces: {id: space}, order: [id], folders: [{id, name}],
 **Gotchas**
 - `dragIds` counts arriving parents once per real branch. Use the growing
   set to handle paths of different depths and move each note once. Keep
-  `subtreeIds` unchanged for Focus and reachability. On release, only the
-  drag’s Auto tidy pass uses `fixedAfterDrag`. It treats blocked shared notes
-  and their stationary descendants as obstacles in the temporary layout
-  graph. This restriction never changes stored links or persists into Tidy.
+  `subtreeIds` unchanged for Focus and reachability. On release with Auto
+  tidy on, `freshTidy` re-seeds from the graph, so where a branch was
+  dropped does not anchor the result (the starting root's dropped place
+  does, as the layout anchor).
 - `panelSizes` contains optional pixel preferences for docked width, floating
   width, height and right-aligned top position, and phone sheet height. Merge
   each field separately. The default is an empty object. Only save a completed
