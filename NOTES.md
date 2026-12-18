@@ -21,6 +21,9 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-18** — Restored collapsible folders (PR #60), silently
+  reverted by PR #61's stale-snapshot push; cherry-picked onto current
+  main, keeping the auto-connect audit fixes and the Auto tidy rework.
 - **2026-12-18** — Auto tidy prefers perfectly tidy over not moving
   existing notes, at the owner's request, in regular mode as well as on
   toggle-on: toggling could change a space's shape because the pre-toggle
@@ -554,7 +557,10 @@ purpose (the owner asked for no arrows or curves).
   indented; no extra per-folder lines. `＋ New folder` creates an empty folder.
   Drag a space onto a folder header (or a space in it) to file it, and onto
   the **Spaces** label or an unfiled space to unfile it. Clicking a folder
-  header renames or deletes it (spaces become unfiled, never deleted).
+  header collapses/expands it (`store.collapsedFolders`, local UI state,
+  chevron + hidden count on the header, `aria-expanded`); right-clicking it
+  opens rename/delete (spaces become unfiled, never deleted), which also
+  offers collapse/expand.
   Duplicate folder names are refused case-insensitively. A new space inherits
   the current space's folder. Dragging hides in previews/read-only.
 - **Import documents** (spaces menu, Folder or Files; or drop a folder /
@@ -754,7 +760,8 @@ space = { id, name, created, updated, rootId, oppositions: [[id, id], ...],
           nodes: { [id]: { id, title, text, parents: [id...], children: [id...], x, y, created,
                            collapsed?: true, pinned?: true, color?: 1..6 } } }
 store = { spaces: {id: space}, order: [id], folders: [{id, name}],
-          spaceFolders: {spaceId: folderId}, currentId, views: {spaceId: {x,y,k}},
+          spaceFolders: {spaceId: folderId}, collapsedFolders: {folderId: true},
+          currentId, views: {spaceId: {x,y,k}},
           helpHidden, theme: 'dark'|'light'|null, spaceThemes: {spaceId: 'dark'|'light'},
           autoTidy: {spaceId: true}, panelPos: 'right'|{x,y}|null,
           panelSizes: {dock?, width?, height?, top?, sheet?},
