@@ -1217,6 +1217,21 @@ test('import auto-connect matches subfolder titles by basename', async t => {
   assert.deepEqual(graph['Habit'], ['Ethics / Virtue ethics']);
 });
 
+test('import auto-connect survives a long mention chain in a very large import', async t => {
+  // Over 3,000 notes takes the union-find path; its find must not recurse,
+  // or a chain this long overflows the stack.
+  const page = await example(t);
+  const links = await page.evaluate(() => suggestImportLinks(
+    Array.from({ length: 20001 }, (_, i) => ({
+      title: 'Note' + i,
+      // The extra last note mentions only Note0, forcing a find across
+      // the whole chain after it is built.
+      text: i === 20000 ? 'Back to Note0.'
+        : i ? 'See Note' + (i - 1) + ' for the previous step.' : 'The first step.',
+    }))));
+  assert.equal(links.length, 20000);
+});
+
 test('exports as Markdown, SVG and PNG', async t => {
   const page = await example(t);
   let download = page.waitForEvent('download');

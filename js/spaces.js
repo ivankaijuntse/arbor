@@ -721,7 +721,12 @@ function suggestImportLinks(notes) {
   // long mention chain stays linear instead of quadratic.
   const maxParents = notes.length > 3000 ? 1 : 2;
   const component = notes.map((_, i) => i);
-  const find = x => component[x] === x ? x : (component[x] = find(component[x]));
+  // Iterative find with path halving: a recursive find overflows the
+  // stack on a long mention chain, which is the case this path exists for.
+  const find = x => {
+    while (component[x] !== x) { component[x] = component[component[x]]; x = component[x]; }
+    return x;
+  };
   for (const { parent, child } of candidates) {
     if (parentsOf[child].length >= maxParents || parentsOf[child].includes(parent)) continue;
     if (maxParents === 1) {
