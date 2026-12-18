@@ -1153,6 +1153,32 @@ test('importing a folder of documents makes an unconnected-notes space', async t
     && Object.values(Arbor.space.nodes)[0]?.text === 'Dropped body.');
 });
 
+test('importing documents offers connections from their text', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'arbor-connect-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'Virtue ethics.md'),
+    'Virtue ethics says character and habit matter. Aristotle argues flourishing '
+    + 'comes from practicing virtues like courage and temperance daily.');
+  writeFileSync(join(root, 'Habit.md'),
+    'Habit shapes character through repetition. Virtue ethics treats habit as '
+    + 'the mechanism of moral education.');
+  writeFileSync(join(root, 'Cooking rice.md'),
+    'Rinse rice, add water, simmer covered, rest before serving with salt.');
+  const page = await example(t);
+  page.on('dialog', dialog => dialog.accept());
+  await page.setInputFiles('#docFilesInput',
+    [join(root, 'Virtue ethics.md'), join(root, 'Habit.md'), join(root, 'Cooking rice.md')]);
+  await page.waitForFunction(() => Object.keys(Arbor.space.nodes).length === 3
+    && Object.values(Arbor.space.nodes).some(n => n.parents.length));
+  const graph = await page.evaluate(() => Object.fromEntries(
+    Object.values(Arbor.space.nodes).map(n => [n.title,
+      n.parents.map(id => Arbor.space.nodes[id].title)])));
+  assert.deepEqual(graph['Habit'], ['Virtue ethics']);
+  assert.deepEqual(graph['Virtue ethics'], []);
+  assert.deepEqual(graph['Cooking rice'], []);
+  assert.match(await page.textContent('#toast'), /with 1 connection from their text/);
+});
+
 test('exports as Markdown, SVG and PNG', async t => {
   const page = await example(t);
   let download = page.waitForEvent('download');

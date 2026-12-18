@@ -601,6 +601,70 @@ async function documentText(file) {
   }
   return source.replace(/\r\n?/g, '\n').trim();
 }
+/* Suggest connections between imported notes from their text alone, locally:
+   a note mentioning another's title stems from it, and notes sharing rare
+   keywords (TF-IDF cosine) link broader -> narrower. No oppositions are
+   guessed. Returns [parentIndex, childIndex] pairs, acyclic, at most two
+   parents per note. The caller asks before applying any of them. */
+const IMPORT_STOP = new Set(('the and for with that this from are was were has have had not but all can '
+  + 'will would there their what when where which while about into than then them they been being '
+  + 'also more most other some such only over under between through after before because should '
+  + 'could upon per via etc one two first second new use used using way ways make made like just').split(' '));
+function suggestImportLinks(notes) {
+  if (notes.length < 2) return [];
+  const words = notes.map(note => {
+    const counts = new Map();
+    for (const w of (note.title + ' ' + note.text).toLowerCase().match(/[a-z][a-z'-]{3,}/g) || [])
+      if (!IMPORT_STOP.has(w)) counts.set(w, (counts.get(w) || 0) + 1);
+    return counts;
+  });
+  const df = new Map();
+  for (const counts of words) for (const w of counts.keys()) df.set(w, (df.get(w) || 0) + 1);
+  const vectors = words.map(counts => {
+    const v = new Map(); let norm = 0;
+    for (const [w, c] of counts) {
+      const weight = Math.min(c, 3) * Math.log(1 + notes.length / df.get(w));
+      v.set(w, weight); norm += weight * weight;
+    }
+    return { v, norm: Math.sqrt(norm) };
+  });
+  const candidates = [];
+  notes.forEach((note, i) => {
+    const text = ' ' + note.text.toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ';
+    notes.forEach((other, j) => {
+      if (i === j) return;
+      const title = other.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      // A title mention is the strongest signal; skip generic one-word titles
+      // that are also common words in the stop list.
+      const single = !title.includes(' ');
+      if (title.length >= 4 && !IMPORT_STOP.has(title) && text.includes(' ' + title + ' ')
+          && (!single || (df.get(title) || 0) <= Math.max(2, notes.length / 4)))
+        candidates.push({ parent: j, child: i, score: single ? 1.2 : 2 });
+    });
+  });
+  for (let i = 0; i < notes.length; i++) for (let j = i + 1; j < notes.length; j++) {
+    const a = vectors[i], b = vectors[j];
+    if (!a.norm || !b.norm) continue;
+    let dot = 0;
+    for (const [w, weight] of a.v) if (b.v.has(w)) dot += weight * b.v.get(w);
+    const score = dot / (a.norm * b.norm);
+    if (score < 0.35) continue;
+    // Broader note (more distinct terms) becomes the parent.
+    const [parent, child] = words[i].size >= words[j].size ? [i, j] : [j, i];
+    candidates.push({ parent, child, score });
+  }
+  candidates.sort((x, y) => y.score - x.score);
+  const links = [], parentsOf = notes.map(() => []), childrenOf = notes.map(() => []);
+  const reaches = (from, to, seen = new Set()) =>
+    from === to || childrenOf[from].some(c => !seen.has(c) && (seen.add(c), reaches(c, to, seen)));
+  for (const { parent, child } of candidates) {
+    if (parentsOf[child].length >= 2 || parentsOf[child].includes(parent)) continue;
+    if (reaches(child, parent)) continue;   // would close a cycle
+    parentsOf[child].push(parent); childrenOf[parent].push(child);
+    links.push([parent, child]);
+  }
+  return links;
+}
 async function importDocuments(entries) {
   if (!editable()) return;
   const docs = entries.filter(entry => isDocFile(entry.file));
@@ -633,17 +697,32 @@ async function importDocuments(entries) {
     toast(`Could not import ${failed.length === 1 ? `“${failed[0]}”` : 'those documents'}.`);
     return;
   }
+  const links = suggestImportLinks(notes);
+  const connect = links.length > 0 && confirm(
+    `Arbor found ${links.length} likely connection${links.length === 1 ? '' : 's'} between these notes `
+    + 'from their text (title mentions and shared keywords). Connect them? '
+    + 'Cancel imports them unconnected; either way you can edit links afterward.');
   pendingEdits();
   const imported = newSpace(folder || (notes.length === 1 ? notes[0].title : 'Imported documents'));
   const columns = Math.max(1, Math.ceil(Math.sqrt(notes.length * 1.6)));
-  notes.forEach((note, i) => {
+  const ids = notes.map(note => {
     const id = uid();
     imported.nodes[id] = { id, title: note.title, text: note.text, parents: [], children: [],
-      x: (i % columns - (columns - 1) / 2) * 190,
-      y: (Math.floor(i / columns) - (Math.ceil(notes.length / columns) - 1) / 2) * 190,
-      created: note.created };
-    if (!imported.rootId) imported.rootId = id;
+      x: 0, y: 0, created: note.created };
+    return id;
   });
+  if (connect) for (const [parent, child] of links) {
+    imported.nodes[ids[child]].parents.push(ids[parent]);
+    imported.nodes[ids[parent]].children.push(ids[child]);
+  }
+  notes.forEach((note, i) => {
+    const node = imported.nodes[ids[i]];
+    node.x = (i % columns - (columns - 1) / 2) * 190;
+    node.y = (Math.floor(i / columns) - (Math.ceil(notes.length / columns) - 1) / 2) * 190;
+  });
+  // Start from a root with the most descendants when connections were made.
+  imported.rootId = ids.reduce((best, id) =>
+    imported.nodes[id].children.length > imported.nodes[best].children.length ? id : best, ids[0]);
   const currentFolder = store.spaceFolders[space.id];
   store.spaces[imported.id] = imported;
   store.order.push(imported.id);
@@ -655,7 +734,8 @@ async function importDocuments(entries) {
     skipped ? `${skipped} unsupported file${skipped === 1 ? '' : 's'} skipped` : '',
     failed.length ? `could not read ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? ` and ${failed.length - 3} more` : ''}` : '',
   ].filter(Boolean).join('; ');
-  toast(`Imported ${notes.length} note${notes.length === 1 ? '' : 's'} into “${imported.name}”, with no connections.`
+  toast(`Imported ${notes.length} note${notes.length === 1 ? '' : 's'} into “${imported.name}”`
+    + (connect ? `, with ${links.length} connection${links.length === 1 ? '' : 's'} from their text.` : ', with no connections.')
     + (extra ? ` ${extra[0].toUpperCase() + extra.slice(1)}.` : ''));
 }
 const fileInput = $('#fileInput'), docFolderInput = $('#docFolderInput'), docFilesInput = $('#docFilesInput');
