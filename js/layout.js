@@ -15,10 +15,11 @@
      parts of the tree just sits between its parents.
    Manual Tidy keeps siblings in the order in which they currently sit
    around their parent, evening out the user's arrangement. Auto tidy
-   (tidyFresh) ignores current positions instead: siblings take their
-   stored order and every choice prefers the tidier result over the
-   smaller move, so the layout comes from the graph alone. Roots, pins
-   and a just-dragged branch stay anchored either way. */
+   (tidyFresh) ignores current positions instead: it seeds canonically
+   from the graph (see seedFreshLayout), siblings take their stored
+   order, and every choice prefers the tidier result over the smaller
+   move, so toggling it or dragging a branch cannot change the shape it
+   settles into. Only the starting root's place and pins stay anchored. */
 const TAU = 2 * Math.PI;
 /** The direction a note "grows" in: the average heading from its parents to it (0 without parents). */
 function directionInto(n) {
@@ -747,11 +748,78 @@ function runTidy(id = null, fixed = null) {
    a bubble, finishing a title) is followed by a tidy, as part of the same
    undo step. */
 const autoTidyOn = () => !readOnly() && !!store.autoTidy[space.id];
-function autoTidy(moving = null) {
-  if (!autoTidyOn()) return;
+/** Canonical starting positions for Auto tidy, from the graph alone: the
+    starting root stays where it is (so the space does not jump), other
+    roots line up beside it in stored order with room for their trees, and
+    every other note seeds on a ring around its root in breadth-first
+    order. Pins keep their places. Seeding first means the result depends
+    only on the graph, never on where notes happened to sit: toggling
+    Auto tidy off and on, or dragging a branch, cannot change the shape
+    it settles into. */
+function seedFreshLayout() {
+  const main = mainRootId();
+  const anchor = main ? N(main) : { x: 0, y: 0 };
+  const roots = Object.values(space.nodes).filter(n => !n.parents.length)
+    .sort((a, b) => (b.id === main) - (a.id === main));
+  const ext = new Map(roots.map(n => [n.id, Math.max(radius(n.id), layoutSubtree(n.id, true).ext)]));
+  let x = anchor.x;
+  const rootAt = new Map();
+  roots.forEach((n, i) => {
+    if (i) x += ext.get(roots[i - 1].id) + ext.get(n.id) + 4 * GAP;
+    rootAt.set(n.id, { x, y: anchor.y });
+    if (!n.pinned) { n.x = x; n.y = anchor.y; }
+  });
+  const seen = new Set(roots.map(n => n.id));
+  const queue = roots.map(n => [n.id, n.id, 0]);
+  let index = 0;
+  while (queue.length) {
+    const [id, root, depth] = queue.shift();
+    for (const c of N(id).children) {
+      if (seen.has(c)) continue;
+      seen.add(c);
+      queue.push([c, root, depth + 1]);
+      const n = N(c);
+      if (n.pinned) continue;
+      const at = rootAt.get(root) || anchor;
+      const angle = -Math.PI / 2 + index++ * 2.399963;   // golden angle: even, order-stable spread
+      const d = 240 + depth * 180;
+      n.x = at.x + d * Math.cos(angle);
+      n.y = at.y + d * Math.sin(angle);
+    }
+  }
+  // Notes no root reaches (a cycle of shared notes) seed around the anchor.
+  for (const n of Object.values(space.nodes)) {
+    if (seen.has(n.id) || n.pinned) continue;
+    const angle = -Math.PI / 2 + index++ * 2.399963;
+    n.x = anchor.x + 300 * Math.cos(angle);
+    n.y = anchor.y + 300 * Math.sin(angle);
+  }
+}
+/** Auto tidy's layout: seed canonically, tidy, then tidy again from the
+    result while it keeps improving the layout score, keeping the best
+    pass. Perfectly tidy beats not moving existing notes, in regular
+    Auto tidy as much as when it is switched on. */
+function freshTidy() {
   tidyFresh = true;
-  try { runTidy(null, moving && fixedAfterDrag(moving)); }
-  finally { tidyFresh = false; }
+  try {
+    seedFreshLayout();
+    let best = null, bestPenalty = Infinity;
+    for (let pass = 0; pass < 3; pass++) {
+      runTidy(null, null);
+      const s = layoutScore();
+      const penalty = s.score === null ? 0
+        : s.crossings * 6 + s.overlaps * 10 + s.crowded * 2 + s.covered * 3
+          + Math.max(0, s.meanLength - 3 * MIN_EDGE) / MIN_EDGE;
+      const positions = new Map(Object.values(space.nodes).map(n => [n.id, [n.x, n.y]]));
+      if (penalty < bestPenalty - 1e-9) { bestPenalty = penalty; best = positions; }
+      else break;
+    }
+    if (best) for (const [id, [x, y]] of best) { N(id).x = x; N(id).y = y; }
+  } finally { tidyFresh = false; }
+}
+function autoTidy() {
+  if (!autoTidyOn()) return;
+  freshTidy();
 }
 function updateAutoTidySwitch() { $('#autoTidyBtn').setAttribute('aria-checked', String(shareSettings(space).autoTidy)); }
 function canTidy(id) {

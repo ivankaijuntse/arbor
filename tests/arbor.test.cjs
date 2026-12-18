@@ -642,7 +642,7 @@ test('selecting both parents brings the shared branch without adding unrelated c
   assert.equal(await page.locator('.node.picked').count(), 2);
 });
 
-test('Auto tidy holds partial shared branches on release and clears the constraint afterward', async t => {
+test('Auto tidy re-tidies perfectly after a drag, wherever the branch was dropped', async t => {
   const page = await layoutExample(t, [
     ['a', [], 300, 300], ['b', [], 600, 300], ['join', ['a', 'b'], 450, 400],
     ['tail', ['join'], 450, 540], ['other', [], 820, 400]
@@ -651,8 +651,10 @@ test('Auto tidy holds partial shared branches on release and clears the constrai
   const initial = await readGraph(page);
   await dragNote(page, 'a', -120, 40);
   const after = await readGraph(page);
-  for (const id of ['join', 'tail', 'b']) assert.deepEqual(after[id], initial[id]);
-  assert.deepEqual(after.a, { ...initial.a, x: 180, y: 340 });
+  // Perfectly tidy beats not moving notes: the dropped branch takes its
+  // canonical place again. Only the starting root's new place anchors the
+  // layout, so the whole shape translates with it.
+  assert.deepEqual(after, translated(initial, Object.keys(initial), -120, 40));
   assert.deepEqual(await page.evaluate(() => Arbor.space.oppositions), [['tail', 'other']]);
   await page.click('#undoBtn');
   assert.deepEqual(await readGraph(page), initial);
@@ -661,13 +663,13 @@ test('Auto tidy holds partial shared branches on release and clears the constrai
   await page.click('#autoTidyBtn');
   await page.click('#autoTidyBtn');
   const tidied = await readGraph(page);
-  assert.notDeepEqual(tidied.join, after.join);
+  assert.deepEqual(tidied, after);
   await page.click('#autoTidyBtn');
   await page.click('#autoTidyBtn');
   assert.deepEqual(await readGraph(page), tidied);
 });
 
-test('dragging two of three parents in a narrow dark layout keeps the shared note fixed', async t => {
+test('dragging two of three parents in a narrow dark layout re-tidies around the starting root', async t => {
   const page = await layoutExample(t, [
     ['a', [], 100, 220], ['b', [], 290, 220], ['c', [], 200, 470],
     ['join', ['a', 'b', 'c'], 190, 320]
@@ -678,7 +680,7 @@ test('dragging two of three parents in a narrow dark layout keeps the shared not
   const initial = await readGraph(page);
   for (const id of ['a', 'b']) await page.click('.node[data-id="' + id + '"] .body', { modifiers: ['Shift'] });
   await dragNote(page, 'a', 12, -40);
-  assert.deepEqual(await readGraph(page), translated(initial, ['a', 'b'], 12, -40));
+  assert.deepEqual(await readGraph(page), translated(initial, Object.keys(initial), 12, -40));
 });
 
 test('manual Tidy separates isolated roots locally, keeping the starting root fixed', async t => {
@@ -700,7 +702,7 @@ test('manual Tidy separates isolated roots locally, keeping the starting root fi
   assert.deepEqual(await readGraph(page), after);
 });
 
-test('Auto tidy chooses the nearest clear point between roots and leaves narrow gaps alone', async t => {
+test('Auto tidy lines isolated roots up in stored order instead of nudging them apart', async t => {
   const page = await layoutExample(t, [
     ['a', [], 0, 0], ['b', [], 40, 10], ['c', [], 120, 0], ['d', [], 185, 0],
   ]);
@@ -709,9 +711,9 @@ test('Auto tidy chooses the nearest clear point between roots and leaves narrow 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click('#autoTidyBtn');
   const after = await readGraph(page);
-  for (const id of ['a', 'c', 'd']) assert.deepEqual(after[id], initial[id]);
-  assert.ok(Math.abs(after.b.x - 60) < 1e-6);
-  assert.ok(Math.abs(after.b.y - Math.sqrt(80 ** 2 - 60 ** 2)) < 1e-6);
+  assert.deepEqual(after.a, initial.a);   // the starting root anchors the layout
+  assert.deepEqual(['a', 'b', 'c', 'd'].map(id => [after[id].x, after[id].y]),
+    [[0, 0], [128, 0], [256, 0], [384, 0]]);
   await page.click('#autoTidyBtn');
   await page.click('#autoTidyBtn');
   assert.deepEqual(await readGraph(page), after);
@@ -1370,7 +1372,7 @@ function assertLayoutOnly(before, after) {
   }
 }
 
-test('Auto tidy uncrosses shared branches without moving either root or changing links', async t => {
+test('Auto tidy uncrosses shared branches, moving notes freely, without changing links', async t => {
   const page = await layoutExample(t, [
     ['a', [], 0, 0], ['b', [], 340, 0], ['c', ['b'], 340, -108],
     ['d', ['b', 'c'], 436, -54], ['e', ['a', 'd'], 218, -27],
@@ -1381,7 +1383,7 @@ test('Auto tidy uncrosses shared branches without moving either root or changing
   const after = await readGraph(page);
   assert.equal(await crossingCount(page), 0);
   assertLayoutOnly(before, after);
-  for (const id of ['a', 'b', 'e']) assert.deepEqual(after[id], before[id]);
+  assert.deepEqual(after.a, before.a);   // only the starting root stays put
   await page.click('#undoBtn');
   assert.deepEqual(await readGraph(page), before);
   await page.click('#redoBtn');
@@ -1408,15 +1410,19 @@ test('Auto tidy lays siblings out in stored order, ignoring current positions', 
   assert.deepEqual(await readGraph(page), after);
 });
 
-test('Auto tidy keeps a dragged branch where it was dropped', async t => {
+test('Auto tidy returns a dragged branch to its canonical slot', async t => {
   const page = await layoutExample(t, [
     ['a', [], 400, 400], ['b', ['a'], 400, 292], ['c', ['a'], 494, 454], ['d', ['a'], 306, 454],
   ], [], dragView);
   await page.click('#autoTidyBtn');
   const initial = await readGraph(page);
   await dragNote(page, 'b', 220, 160);
-  const after = await readGraph(page);
-  assert.deepEqual(after.b, { ...initial.b, x: initial.b.x + 220, y: initial.b.y + 160 });
+  assert.deepEqual(await readGraph(page), initial);
+  // Scrambling with Auto tidy off, then toggling it on, settles identically.
+  await page.click('#autoTidyBtn');
+  await dragNote(page, 'c', -180, -220);
+  await page.click('#autoTidyBtn');
+  assert.deepEqual(await readGraph(page), initial);
 });
 
 test('Auto tidy counts crossing oppositions on a dark phone and stays stable after reload', async t => {
@@ -1510,7 +1516,7 @@ test('Auto tidy clears a crowded shared branch once across two roots', async t =
   };
   await cycle();
   const nodes = await read();
-  for (const id of ['a', 'b', 'j']) assert.deepEqual(nodes[id], initial[id]);
+  assert.deepEqual(nodes.a, initial.a);   // starting root anchors; other roots line up beside it
   const radii = await page.locator('.node').evaluateAll(all => Object.fromEntries(
     all.map(el => [el.dataset.id, Number(el.querySelector('.body').getAttribute('r'))])));
   for (const a of Object.values(nodes)) {

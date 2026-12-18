@@ -159,7 +159,7 @@ function endGesture(e, cancelled) {
     updatePickBar();
   } else if (g.mode === 'move') {
     els.get(g.id)?.g.classList.remove('dragging');
-    autoTidy(g.moving);
+    autoTidy();
     commit();
   } else {
     save();

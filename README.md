@@ -24,16 +24,17 @@ its bubbles clear of nearby notes. **Tidy** and **Auto tidy** then look for
 small changes that reduce crossings between branches and opposition lines.
 When two changes remove the same number of crossings, manual **Tidy** prefers
 the one that moves notes less. **Auto tidy** does not try to preserve current
-positions at all: it lays the space out from its structure alone (siblings in
-their stored order) and prefers shorter lines, so the result is the tidier
-layout rather than the nearer one. Roots, pinned notes and a branch you just
-dragged stay anchored. Some crossings can remain, especially in dense groups.
+positions at all: it seeds the layout from its structure alone (siblings in
+their stored order, other roots lined up beside the starting root) and
+prefers the perfectly tidy result over not moving notes, so toggling it off
+and on, or dragging a branch, settles into the same shape every time. Only
+the starting root's place and pinned notes stay anchored. Some crossings can
+remain, especially in dense groups.
 
 A **root** is a note with no parent. If roots overlap, select one and press
 **Tidy** to separate that group, even if the notes have no branches.
-**Auto tidy** checks the entire space. The starting root stays put. Arbor
-keeps other clear roots where you placed them and moves each overlapping
-root to the nearest spot with the usual gap. Opposing notes still follow
+**Auto tidy** checks the entire space. The starting root stays put; other
+roots line up beside it in stored order with room for their trees. Opposing notes still follow
 the same layout rules as linked branches.
 
 ### Move a shared branch
@@ -43,9 +44,9 @@ in place. Drag a common ancestor of A and B, or Shift-click both parents and
 drag the selection, and C moves with them. All parents must move together,
 even when some branches are collapsed. You can also drag C directly.
 
-**Shift-drag** moves just the bubble or the explicit selection. **Auto tidy**
-keeps a shared branch in place at the end of a drag if a parent stayed behind.
-The next Tidy can arrange it again.
+**Shift-drag** moves just the bubble or the explicit selection. With
+**Auto tidy** on, the space re-tidies perfectly at the end of a drag, so a
+dropped branch returns to its tidy place; pin a note to keep it put.
 
 ### Show opposition
 
