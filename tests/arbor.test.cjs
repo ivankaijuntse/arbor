@@ -2903,6 +2903,86 @@ test('collapse counts shared descendants once and respects other expanded paths'
   assert.deepEqual(await page.evaluate(() => Arbor.space.nodes.d.parents), ['b', 'c']);
 });
 
+test('right-click and long-press note menus delete, copy, focus and keep right-drag connecting', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], 240, 240], ['b', ['a'], 480, 240], ['d', ['b'], 720, 240], ['c', [], 480, 480],
+  ], [], dragView);
+  const bubble = id => page.locator('.node[data-id="' + id + '"] .body');
+  const centre = async id => {
+    const box = await bubble(id).boundingBox();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  const menuTexts = () => page.locator('#menu button').allTextContents();
+
+  // The menu carries Delete and the other existing note actions.
+  await bubble('b').click({ button: 'right' });
+  await page.waitForSelector('#menu.open');
+  const texts = (await menuTexts()).join('\n');
+  for (const action of ['Open', 'Focus', 'Collapse branches', 'New branch from here',
+    'Oppose another note', 'Copy', 'Duplicate', 'Tidy', 'Pin note in place',
+    'Note color', 'Detach from parent', 'Delete note'])
+    assert.ok(texts.includes(action), 'note menu is missing ' + action + ':\n' + texts);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#menu').classList.contains('open'));
+
+  // A right-click that drifts a little on the same bubble still opens it.
+  const [dx, dy] = await centre('d');
+  await page.mouse.move(dx, dy);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(dx + 12, dy + 6, { steps: 3 });
+  await page.mouse.up({ button: 'right' });
+  await page.waitForSelector('#menu.open');
+  await page.mouse.click(20, 20);   // outside click dismisses
+  await page.waitForFunction(() => !document.querySelector('#menu').classList.contains('open'));
+
+  // Copy from the menu, then paste at the pointer.
+  await bubble('c').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: /Copy/ }).click();
+  await page.waitForFunction(() => !document.querySelector('#menu').classList.contains('open'));
+  await page.mouse.move(900, 480);
+  await page.keyboard.press('Control+v');
+  await page.waitForFunction(() => Object.keys(Arbor.space.nodes).length === 5);
+  await page.click('#undoBtn');
+  await page.waitForFunction(() => Object.keys(Arbor.space.nodes).length === 4);
+
+  // Focus from the menu opens the note with focus tools on.
+  await bubble('a').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Focus', exact: true }).click();
+  await page.waitForSelector('#focusTools:visible');
+  assert.equal(await page.textContent('#focusCount'), '2 of 4');   // a + its direct branch b
+  await page.click('#panelClose');
+
+  // Right-drag still connects: the dragged note becomes the child.
+  const [cx, cy] = await centre('c'), [ax, ay] = await centre('a');
+  await page.mouse.move(cx, cy);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(ax, ay, { steps: 8 });
+  await page.mouse.up({ button: 'right' });
+  await page.waitForFunction(() => Arbor.space.nodes.c.parents.join() === 'a');
+  assert.ok(await page.locator('#menu:not(.open)').count());
+
+  // Touch long-press opens the same menu without opening the note.
+  const [bx, by] = await centre('b');
+  await page.evaluate(([x, y]) => {
+    const target = document.querySelector('.node[data-id="b"] .body');
+    const init = { bubbles: true, cancelable: true, pointerId: 41, pointerType: 'touch',
+      isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: y };
+    target.dispatchEvent(new PointerEvent('pointerdown', init));
+    window.__longPressUp = () => target.dispatchEvent(new PointerEvent('pointerup',
+      { ...init, buttons: 0 }));
+  }, [bx, by]);
+  await page.waitForSelector('#menu.open', { timeout: 3000 });
+  await page.evaluate(() => window.__longPressUp());
+  assert.ok(await page.locator('#menu.open').count(), 'menu stays after long-press release');
+  assert.ok(!(await page.evaluate(() => document.body.classList.contains('panel-open'))));
+
+  // Delete from that menu: branches move up, undo restores.
+  await page.getByRole('menuitem', { name: /Delete note/ }).click();
+  await page.waitForFunction(() => !Arbor.space.nodes.b && Arbor.space.nodes.d.parents.join() === 'a');
+  await page.click('#undoBtn');
+  await page.waitForFunction(() => Arbor.space.nodes.b && Arbor.space.nodes.d.parents.join() === 'b');
+});
+
 test('hidden notes remain searchable and hidden connections cannot be cut', async t => {
   const page = await branchExample(t);
   const line = page.locator('.edge[data-p="f"][data-c="g"] .vis');
