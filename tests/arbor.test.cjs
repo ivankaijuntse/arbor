@@ -1113,6 +1113,8 @@ test('one Back up entry offers computer folder and Google Drive, running both', 
     document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
   assert.doesNotMatch(await page.locator('#backupStatus').getAttribute('title'), /can't be updated/);
 
+  await page.click(root);   // reopen a note panel for the edits below
+
   // Stopping Drive leaves the computer backup working.
   await backupMenu(page, 'Stop Google Drive backup');
   await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('stay there'));
