@@ -856,11 +856,14 @@ async function driveFetch(path, options = {}) {
    other than quota/rate limits means this account cannot write that file
    (read-only share, another owner, drive.file scope), so callers replace it
    with a fresh file in the folder and leave the old one untouched; quota
-   and rate-limit 403s would fail the replacement too and stay failures. */
+   and rate-limit 403s would fail the replacement too and stay failures.
+   fieldNotWritable is our own payload bug, not a permission problem:
+   replacing the file would send the same bad body and mask it as a
+   read-only folder, so it stays a plain failure with Drive's message. */
 const driveUnwritable = e => e.status === 403 &&
   !['storageQuotaExceeded', 'quotaExceeded', 'rateLimitExceeded',
     'userRateLimitExceeded', 'dailyLimitExceeded', 'sharingRateLimitExceeded',
-    'RESOURCE_EXHAUSTED'].includes(e.reason);
+    'RESOURCE_EXHAUSTED', 'fieldNotWritable'].includes(e.reason);
 const driveCanEdit = file => file?.capabilities?.canEdit !== false;
 /* A create-file 403 is not by itself proof the folder is read-only: on
    a fresh Arbor-created folder in the same account it also fires for

@@ -1520,3 +1520,21 @@ the permissive mocks had hidden this. Local suite not run in the
 builder worker (execution-risk restriction on the cloned tree); CI
 Chrome regression tests are the check of record. Owner live retest
 still needed.
+
+**Drive payload audit, remaining paths (2026-12-19, board #138).** After
+PR #89 (board #137) dropped `trashed` from create payloads, the audit of
+all four Drive write sites in `js/backup.js` is: space/manifest create
+`{name, parents, mimeType, appProperties}`, space/manifest update
+`{name, trashed: false, appProperties}`, folder create
+`{name, mimeType, appProperties}`, role-tag PATCH `{appProperties}` only
+(spreading existing keys, so unrelated appProperties survive). One gap
+remained: `driveUnwritable()` classified a 403 `fieldNotWritable` as an
+unwritable file, so a payload bug would trigger replace-file /
+folder-read-only handling and mask itself. It is now excluded alongside
+quota/rate limits and stays a plain failure carrying Drive's message.
+Regression test (append-only): "Drive role-tag and manifest-update
+payloads are exact; fieldNotWritable is not unwritable" — asserts the
+exact role-PATCH and manifest-update bodies, then that a
+`fieldNotWritable` space update creates no replacement and marks nothing
+declined/unwritable. No Chrome in the builder workspace; CI Chrome
+regression tests are the check of record. Owner live retest still needed.
