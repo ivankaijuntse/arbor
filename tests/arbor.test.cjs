@@ -1094,7 +1094,8 @@ test('one Back up entry offers computer folder and Google Drive, running both', 
   await page.waitForFunction(name => document.querySelector('#toast').textContent.includes('1 file') &&
     document.querySelector('#toast').textContent.includes(name) &&
     document.querySelector('#toast').textContent.includes('edit access'), spaceFile.name);
-  assert.equal(await label(), 'Backup issue');
+  await page.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backup issue');
   assert.match(await page.locator('#backupStatus').getAttribute('title'), /Other spaces still sync/);
   const manifestPatches = await page.evaluate(id => window.__drive.calls.filter(c =>
     c.method === 'PATCH' && c.url.includes('/upload/drive/v3/files/' + id)).length, manifestFile.id);
