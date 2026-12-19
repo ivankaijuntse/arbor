@@ -2,7 +2,7 @@
   "name": "arbor-tests",
   "private": true,
   "scripts": {
-    "test": "node stale-snapshot-guard.cjs && node --test arbor.test.cjs",
+    "test": "node stale-snapshot-guard.cjs && node integrator-policy.cjs && node --test integrator-policy.test.cjs arbor.test.cjs",
     "bench": "node bench.cjs"
   },
   "devDependencies": {

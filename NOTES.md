@@ -21,6 +21,26 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-18** — Integrator-policy CI check
+  (`tests/integrator-policy.cjs`, run by `npm --prefix tests test` after
+  the stale-snapshot guard, reusing its `refs/guard/*` refs; skips outside
+  PR CI, `POLICY_HEAD`/`POLICY_BASE` override for tests). Extends the
+  guard rather than duplicating it: the guard covers stale copies and
+  divergence vs `main`; the policy check fails a PR that changes
+  non-Markdown files without updating a context .md (`NOTES.md`,
+  `AGENTS.md`, `README.md`, `CLAUDE.md`; `[context-ok]` commit marker or
+  dependabot exempt) and warns (does not fail) above 300 changed lines so
+  the integrator routes a second review. Diff scope against a task packet
+  is not mechanically checkable and stays with the integrator. Pinned by
+  `tests/integrator-policy.test.cjs` (5 tests, throwaway git repos).
+  Required-check readiness verified the same day: the PR check context is
+  exactly `Chrome regression tests`, and the `Protect published main`
+  ruleset (id 29515612) has no required-status-checks rule — only PR
+  required (0 approvals), deletion and non-fast-forward blocked. Making
+  the check required is an owner/admin ruleset edit; exact settings are
+  recorded under Known limits. Until then the check is advisory and must
+  not be merged past when red.
+
 - **2026-12-18** — Google Drive "not work" hardening, at the owner's
   report after two-device sync landed: the live sign-in leg was verified
   (popup reaches Google with the right client/scope/origin, no config
@@ -1269,6 +1289,19 @@ drive manifest (Arbor sync.json in Drive) =
   the one feature that uploads notes, and only when turned on.
 
 ## Known limits / possible next steps
+
+- The **Chrome regression tests** PR check is not a required status check:
+  the `Protect published main` ruleset (id 29515612, verified 2026-12-18)
+  requires a pull request (0 approvals) and blocks deletion/force pushes,
+  but has no required-status-checks rule, so a red check does not block
+  merging. Owner action to close the gap: in the ruleset, add a
+  required-status-checks rule requiring `Chrome regression tests`
+  (GitHub Actions), with "require branches to be up to date before
+  merging" on if strict up-to-date merges are wanted (note: strict mode
+  plus every PR touching `NOTES.md` means queued PRs go stale as each
+  merges; the stale-snapshot guard already flags that case). Agents
+  cannot edit rulesets with their current tokens and must not merge past
+  a red check meanwhile.
 
 - Google Drive backup/sync has the owner's OAuth client ID in
   `GOOGLE_DRIVE_CLIENT_ID` (`js/backup.js`); live sign-in and backup were

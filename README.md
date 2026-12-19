@@ -388,9 +388,13 @@ Then open http://localhost:8765/.
 
 ## Regression tests
 
-Opening or updating a pull request runs **Chrome regression tests** on GitHub.
-Open the check to see which scenarios passed or failed. The check is advisory
-and leaves merge requirements unchanged.
+Opening or updating a pull request runs **Chrome regression tests** on GitHub
+(the exact status-check name). Open the check to see which scenarios passed
+or failed. Before the browser suite it runs two policy checks: the
+stale-snapshot guard and the integrator-policy check (non-Markdown changes
+must update a context .md; very large diffs warn for a second review). The
+check is advisory until the owner adds it as a required status check in the
+`Protect published main` ruleset.
 
 To run the same suite locally, install Node.js 24 with npm and Google Chrome.
 From the repository root, run
