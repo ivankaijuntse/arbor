@@ -3349,3 +3349,94 @@ test('Drive sync replaces unwritable files and keeps syncing writable spaces', a
   await page.waitForFunction(() =>
     document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
 });
+
+test('Drive download-403 file is replaced, unwritable tag reported once, read-only folder named', async t => {
+  const spaces = { a: driveSpace('a', 'Alpha'), b: driveSpace('b', 'Beta') };
+  const page = await driveSyncPage(t, { spaces, order: ['a', 'b'], currentId: 'a',
+    views: {}, helpHidden: true, backup: {} });
+  await page.evaluate(async ({ cloud, manifest }) => {
+    for (const s of cloud) await window.__cloudSpace(s);
+    window.__setManifest(manifest);
+    // Older duplicate of Beta, read-only: its backup role tag must be
+    // skipped and reported once, never blocking sync.
+    // Older duplicate of Alpha: replacement must target the unreadable
+    // primary, not reuse (and overwrite) this declined duplicate.
+    window.__drive.files['cloud-a-dup'] = { ...window.__drive.files['cloud-a'],
+      id: 'cloud-a-dup', modifiedTime: '2026-12-18T00:04:00Z' };
+    window.__drive.files['cloud-b-dup'] = { ...window.__drive.files['cloud-b'],
+      id: 'cloud-b-dup', modifiedTime: '2026-12-18T00:05:00Z',
+      capabilities: { canEdit: false } };
+    window.__download403 = true;
+    window.__folderReadOnly = false;
+    const inner = window.fetch.bind(window);
+    const denied = () => new Response(JSON.stringify({ error: {
+      message: 'denied', errors: [{ reason: 'insufficientFilePermissions' }] } }),
+      { status: 403, headers: { 'Content-Type': 'application/json' } });
+    window.fetch = async (url, options = {}) => {
+      const parsed = new URL(url), method = options.method || 'GET';
+      // Alpha's cloud file cannot be downloaded (403) but reports
+      // canEdit: Arbor must replace it, not PATCH over unread content.
+      if (window.__download403 && method === 'GET' &&
+          parsed.pathname === '/drive/v3/files/cloud-a') return denied();
+      if (window.__folderReadOnly && parsed.pathname.startsWith('/upload/') &&
+          (method === 'POST' || parsed.pathname.endsWith('/' + window.__alphaFile)))
+        return denied();
+      return inner(url, options);
+    };
+  }, { cloud: [spaces.a, spaces.b], manifest: driveManifest(['a', 'b']) });
+  const alphaMd5 = await page.evaluate(() => window.__drive.files['cloud-a'].md5Checksum);
+
+  await backupMenu(page, 'Google Drive');
+  await waitDriveDialog(page);
+  await page.click('#driveConflictCloud');
+  await page.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+  let saved = await storedStore(page);
+  assert.notEqual(saved.backup.drive.files.a.id, 'cloud-a');
+  assert.ok(saved.backup.drive.declined['cloud-a']);
+  assert.deepEqual(saved.backup.drive.unwritable, ['cloud-b-dup']);
+  assert.equal(await page.evaluate(() => window.__drive.files['cloud-a'].md5Checksum),
+    alphaMd5);
+  assert.equal(await page.evaluate(() => window.__drive.calls.some(c =>
+    c.method === 'PATCH' && c.url.includes('/upload/') &&
+    (c.url.includes('cloud-a?') || c.url.includes('cloud-a-dup')))),
+    false);
+  assert.match(await page.textContent('#toast'), /1 unwritable file .* left unchanged/);
+  const manifestId = saved.backup.drive.manifestId;
+
+  // Next sync stays quiet about the same unwritable duplicate.
+  await page.evaluate(async id => {
+    window.__download403 = false;
+    document.querySelector('#toast').textContent = '';
+    const local = JSON.parse(localStorage.getItem('arbor.store.v1')).spaces.a;
+    window.__drive.files[id].bodyBytes = [...await Arbor.SpaceCodec.fileBytes(
+      { ...local, settings: { theme: 'light', autoTidy: false } })];
+  }, saved.backup.drive.files.a.id);
+  await menu(page, /Beta/);
+  await page.click(root);
+  await page.fill('#noteText', 'Beta edited');
+  await page.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up' &&
+    window.__drive.files['cloud-b'].md5Checksum !== undefined &&
+    JSON.parse(localStorage.getItem('arbor.store.v1')).spaces.b.nodes.root.text ===
+      'Beta edited');
+  assert.doesNotMatch(await page.textContent('#toast'), /unwritable/);
+
+  // Alpha's file turns unwritable and the folder rejects new files too:
+  // the error names the read-only folder, local notes and the manifest
+  // commit point are preserved.
+  saved = await storedStore(page);
+  await page.evaluate(id => {
+    window.__alphaFile = id;
+    window.__folderReadOnly = true;
+  }, saved.backup.drive.files.a.id);
+  await menu(page, /Alpha/);
+  await page.click(root);
+  await page.fill('#noteText', 'Alpha edited in read-only folder');
+  await page.waitForFunction(() =>
+    document.querySelector('#toast').textContent
+      .includes('Arbor folder in Google Drive is read-only for this account'));
+  saved = await storedStore(page);
+  assert.equal(saved.spaces.a.nodes.root.text, 'Alpha edited in read-only folder');
+  assert.equal(saved.backup.drive.manifestId, manifestId);
+});
