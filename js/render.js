@@ -390,7 +390,11 @@ function createNote(x, y, parentId = null) {
     const pd = disp.get(parentId);
     disp.set(n.id, { x: pd.x, y: pd.y });   // grows out of its parent
   } else {
-    disp.set(n.id, { x, y });
+    // An unattached note never moves existing notes under Auto tidy; if it
+    // would overlap one, only the new note shifts to the nearest clear spot.
+    if (autoTidyOn()) clearRoot(layoutCircle(n),
+      Object.values(space.nodes).filter(o => o !== n).map(layoutCircle));
+    disp.set(n.id, { x: n.x, y: n.y });
   }
   freshId = n.id;
   autoTidy();
