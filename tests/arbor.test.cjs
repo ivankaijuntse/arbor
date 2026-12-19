@@ -3546,3 +3546,70 @@ test('Drive 403 creating a file in a fresh app-created folder surfaces the real 
   assert.equal(folder.capabilities.canAddChildren, true);
   assert.equal(folder.isAppAuthorized, true);
 });
+
+test('Drive create/update payloads use only writable fields (no trashed on create)', async t => {
+  const spaces = { a: driveSpace('a', 'Alpha') };
+  const page = await driveSyncPage(t, { spaces, order: ['a'], currentId: 'a',
+    views: {}, helpHidden: true, backup: {} });
+  await page.evaluate(() => {
+    // Fresh folder + strict Drive field validation: real Drive 403s
+    // fieldNotWritable when a create body carries `trashed` (writable
+    // only on update/untrash) or any other non-writable field. The
+    // permissive mock below accepted it, hiding the owner failure.
+    delete window.__drive.files['cloud-folder'];
+    window.__payloads = [];
+    const inner = window.fetch.bind(window);
+    const allow = {
+      'POST /drive/v3/files': ['name', 'mimeType', 'appProperties'],
+      'POST /upload': ['name', 'parents', 'mimeType', 'appProperties'],
+      'PATCH /upload': ['name', 'trashed', 'appProperties'],
+      'PATCH /drive/v3/files': ['appProperties'],
+    };
+    window.fetch = async (url, options = {}) => {
+      const parsed = new URL(url), method = options.method || 'GET';
+      const kind = parsed.pathname.startsWith('/upload/') ? method + ' /upload'
+        : method + ' /drive/v3/files';
+      if (allow[kind] && options.body) {
+        const text = await new Blob([options.body]).text();
+        const meta = kind.endsWith('/upload')
+          ? JSON.parse(text.split('\r\n\r\n')[1].split('\r\n--')[0])
+          : JSON.parse(text);
+        window.__payloads.push({ kind, keys: Object.keys(meta).sort(), meta });
+        if (Object.keys(meta).some(k => !allow[kind].includes(k)))
+          return new Response(JSON.stringify({ error: {
+            message: 'The resource body includes fields which are not directly writable.',
+            errors: [{ reason: 'fieldNotWritable' }] } }),
+            { status: 403, headers: { 'Content-Type': 'application/json' } });
+      }
+      return inner(url, options);
+    };
+  });
+  await backupMenu(page, 'Google Drive');
+  await page.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+  // An edit exercises the update (PATCH) payloads too.
+  await page.click(root);
+  await page.fill('#noteText', 'Alpha edited');
+  await page.waitForFunction(() =>
+    window.__payloads.some(p => p.kind === 'PATCH /upload') &&
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+  const payloads = await page.evaluate(() => window.__payloads);
+  const byKind = kind => payloads.filter(p => p.kind === kind);
+  assert.deepEqual(byKind('POST /drive/v3/files').map(p => p.keys),
+    [['appProperties', 'mimeType', 'name']]);
+  // Space file + manifest creates: exact writable allowlist, no trashed.
+  assert.equal(byKind('POST /upload').length, 2);
+  for (const p of byKind('POST /upload')) {
+    assert.deepEqual(p.keys, ['appProperties', 'mimeType', 'name', 'parents']);
+    assert.equal(p.meta.parents.length, 1);
+  }
+  assert.ok(byKind('PATCH /upload').length >= 1);
+  for (const p of byKind('PATCH /upload')) {
+    assert.deepEqual(p.keys, ['appProperties', 'name', 'trashed']);
+    assert.equal(p.meta.trashed, false);
+  }
+  const saved = await storedStore(page);
+  assert.equal(saved.spaces.a.nodes.root.text, 'Alpha edited');
+  assert.ok(saved.backup.drive.folderId);
+  assert.ok(saved.backup.drive.manifestId);
+});
