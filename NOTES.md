@@ -21,6 +21,25 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-18** — Note context menu reliability and completeness, at the
+  owner's request ("right click note to have menu to delete and do other
+  actions"): the single-note menu (`nodeMenu` in `js/canvas.js`) already
+  had Delete/branch/oppose/pin/color/collapse/tidy/detach but no
+  Copy/Duplicate/Focus, touch had no way to open it, and a right-click
+  drifting over the 4px drag threshold silently cancelled. Now the menu
+  also offers Focus (opens the note with focus tools on), Copy and
+  Duplicate (Copy also in read-only previews, with Open/Focus/collapse);
+  a touch/pen long-press (500ms, cancelled by moving) on a bubble opens
+  the same menu and its release/slide neither opens nor drags the note;
+  and a right-click released within 40px on the same bubble opens the
+  menu even after drifting, while right-drag onto another bubble still
+  connects/opposes. Delete keeps Recently Deleted/undo semantics.
+  README controls updated. Checks: new regression test covers menu
+  contents, Esc/outside dismissal, drift right-click, Copy+paste, Focus,
+  right-drag connect, long-press, and menu Delete with branches moving
+  up plus undo; full suite 79/80 with the one Drive-sync failure passing
+  on immediate rerun (unrelated flake), scripts parse.
+
 - **2026-12-18** — Google Drive two-device sync, at the owner's request
   before publishing the OAuth app: an `Arbor sync.json` manifest in the
   Arbor Drive folder (`appProperties.arborSyncManifest=1`, JSON
@@ -600,8 +619,16 @@ purpose (the owner asked for no arrows or curves).
   - Doing it again onto another note gives A **several parents**.
   - Dropping onto a note that's already a parent shows "Already connected".
   - A drop that would make a loop is refused.
-- Right-click a bubble or a line for more actions. Right-clicking a single line offers
-  "Remove connection".
+- Right-click a bubble or a line for more actions; on touch/pen, long-press
+  a bubble (500ms without moving) for the same note menu, and a right-click
+  that drifts a little but releases on the same bubble still opens it
+  (right-drag onto another bubble still connects). The single-note menu
+  (`nodeMenu` in `js/canvas.js`) offers Open, Focus, collapse/expand when
+  it has branches, New branch, Oppose, Copy, Duplicate, Tidy, pin, color,
+  detach, make-starting-note when applicable, and Delete note (Recently
+  Deleted/undo semantics); read-only previews keep Open/Focus/collapse/Copy.
+  Esc, an outside click, or choosing an action dismisses it.
+  Right-clicking a single line offers "Remove connection".
 - **Middle-drag** across branch lines or oppositions to cut them on release. A red trail
   follows the pointer. Crossed lines turn dotted red and stay marked even if crossed again.
   Esc, losing focus or a cancelled pointer clears the preview. Middle-drag still pans

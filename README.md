@@ -85,17 +85,17 @@ condition stems from both.
 | New note | Click empty space with no note open or selected |
 | Open a note | Click its bubble |
 | Search notes | Magnifying glass or Ctrl+K (⌘K on Mac) |
-| Focus on a note | Open the note and click **Focus** in its header |
+| Focus on a note | Open the note and click **Focus** in its header, or choose **Focus** in its right-click (long-press) menu |
 | Collapse or expand branches | Open the parent note or right-click its bubble. Click the count to expand. |
 | Make a note a branch of another | Right-drag it onto the other (or Alt+drag) |
 | Show mutual opposition | Ctrl + right-drag, or choose **Oppose…** and select another bubble |
 | Cut branches or opposition ties | Middle-drag across lines and release. Esc cancels. |
-| More actions (unlink, detach, tidy, delete…) | Right-click a bubble or a line |
+| More actions (unlink, detach, tidy, delete…) | Right-click a bubble or a line; on touch, long-press a bubble |
 | Move a note with its branches | Drag it (hold Shift to move only that note) |
 | Arrange branches and opposition ties or separate overlapping roots | Tidy in the panel, right-click menu, or T |
 | Select several notes | Shift+drag on empty space, or Shift+click |
-| Copy / paste notes | Ctrl+C / Ctrl+V (pasted at the pointer, without links) |
-| Delete | Delete key, or Delete in the panel |
+| Copy / paste notes | Ctrl+C / Ctrl+V (pasted at the pointer, without links), or **Copy**/**Duplicate** in a bubble's right-click (long-press) menu |
+| Delete | Delete key, Delete in the panel, or **Delete note** in a bubble's right-click (long-press) menu |
 | Undo / redo | Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z |
 | Pan / zoom | Drag empty space / scroll |
 | Float the note panel | Click **Float on the right** next to ×, then drag the top bar anywhere. Click **Dock to the right** to restore full height. |
@@ -205,7 +205,7 @@ temporary. **Save a copy** keeps the original shared state.
   holding the link — export the document from Google Docs as `.docx` to import
   its text. Unsupported files in the folder are skipped and reported, and
   documents in subfolders get the subfolder name in their title.
-- **Pin, color, describe:** right-click a bubble to pin it in place (Tidy
+- **Pin, color, describe:** right-click (or long-press) a bubble to pin it in place (Tidy
   arranges around it) or give it a color. Right-click a line to describe why
   the notes are connected or opposed; the description shows on hover and in
   exports. Pins, colors and descriptions travel in links, files and backups.

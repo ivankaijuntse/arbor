@@ -47,6 +47,14 @@ svg.addEventListener('pointerdown', e => {
     gesture.cuts = new Set();
     gesture.last = toWorld(e.clientX, e.clientY);
   }
+  // Touch/pen long-press on a bubble opens the same menu as right-click;
+  // moving past the drag threshold cancels it (see pointermove).
+  if (e.pointerType !== 'mouse' && button === 0 && gesture.id && !gesture.shift && !opposeSource) {
+    const g = gesture;
+    g.pressTimer = setTimeout(() => {
+      if (gesture === g && N(g.id)) { g.longPressed = true; nodeMenu(g.id, g.sx, g.sy); }
+    }, 500);
+  }
   e.preventDefault();
 });
 
@@ -54,8 +62,10 @@ svg.addEventListener('pointermove', e => {
   if (!gesture || gesture.pointerId !== e.pointerId) return;
   const g = gesture;
   if (g.mode === 'cut') { traceCut(g, e); return; }
+  if (g.longPressed) return;   // menu is open; sliding must not drag the note under it
   if (!g.moved && Math.hypot(e.clientX - g.sx, e.clientY - g.sy) > 4) {
     g.moved = true;
+    clearTimeout(g.pressTimer);
     // In a read-only preview every drag pans.
     if (opposeSource) { g.mode = 'pan'; svg.classList.add('panning'); }
     else if (g.button === 2 && g.id && !readOnly()) { g.mode = 'connect'; startConnect(g.oppose); }
@@ -129,6 +139,8 @@ function endGesture(e, cancelled) {
   }
   svg.classList.remove('panning');
   if (g.box) { g.box.remove(); g.box = null; }
+  clearTimeout(g.pressTimer);
+  if (g.longPressed) return;   // menu is open; the release must not also open the note
   if (cancelled) { clearConnect(); return; }
   if (!g.moved) {
     if (opposeSource) {
@@ -149,7 +161,14 @@ function endGesture(e, cancelled) {
     else if (g.button === 2) canvasMenu(e.clientX, e.clientY);
     return;
   }
-  if (g.mode === 'connect') {
+  // A right-click that drifted a little but released on the same bubble
+  // is still a click: open its menu instead of silently cancelling.
+  const w = toWorld(e.clientX, e.clientY);
+  if (g.button === 2 && g.id && !dropTarget &&
+      Math.hypot(e.clientX - g.sx, e.clientY - g.sy) <= 40 && nodeAt(w.x, w.y) === g.id) {
+    clearConnect();
+    nodeMenu(g.id, e.clientX, e.clientY);
+  } else if (g.mode === 'connect') {
     const t = dropTarget;
     clearConnect();
     if (t && g.oppose) setOpposition(g.id, t, true);
@@ -172,6 +191,7 @@ svg.addEventListener('lostpointercapture', e => { if (gesture?.mode === 'cut') e
 addEventListener('blur', cancelCut);
 
 function cancelCut() {
+  clearTimeout(gesture?.pressTimer);
   if (gesture?.mode === 'cut') endGesture(gesture, true);
 }
 
@@ -315,13 +335,27 @@ function nodeMenu(id, x, y) {
     return;
   }
   const n = N(id), main = mainRootId();
-  const items = [{ text: 'Open', run: () => select(id) }];
+  const copy = { text: 'Copy', hint: 'Ctrl+C', run: () => {
+    copyNotes([id]); toast('Copied the note. Paste with Ctrl+V where the pointer is.');
+  } };
+  const items = [
+    { text: 'Open', run: () => select(id) },
+    { text: 'Focus', run: () => {
+      if (picked.size) setPicked([]);
+      select(id);
+      focusTools.hidden = false;
+      syncFocus();
+    } },
+  ];
   if (n.children.length) items.push({ text: collapsed(id) ? 'Expand branches' : 'Collapse branches', run: () => toggleBranches(id) });
-  if (readOnly()) { showMenu(items, x, y); return; }
+  if (readOnly()) { showMenu([...items, copy], x, y); return; }
   showMenu([
     ...items,
+    '-',
     { text: 'New branch from here', run: () => createNote(0, 0, id) },
     { text: 'Oppose another note…', hint: 'Ctrl + right-drag', disabled: Object.keys(space.nodes).length < 2, run: () => chooseOpposition(id) },
+    copy,
+    { text: 'Duplicate', run: () => duplicateNotes([id]) },
     '-',
     { text: 'Tidy', hint: 'T', disabled: !canTidy(id), run: () => tidy(id) },
     { text: n.pinned ? 'Unpin note' : 'Pin note in place', run: () => {
