@@ -1433,3 +1433,23 @@ spaces sync, then report the failure without committing a manifest that
 claims the missing uploads; space uploads that landed are persisted first.
 Regression test: "Drive sync replaces unwritable files and keeps syncing
 writable spaces" (mocked Drive, append-only in `tests/arbor.test.cjs`).
+
+**Drive follow-ups (2026-12-19, board #113).** Ported from the superseded
+PR #85 after PR #84 merged: if creating a fresh space/manifest file in the
+Arbor folder also gets a permission 403, the error now says the Arbor
+folder is read-only for this account (ask the owner for edit access or
+reconnect to an editable folder; local notes unchanged) instead of the raw
+Drive message; quota/rate-limit 403s are unchanged. A skipped role tag on
+an unwritable backup/duplicate file is reported once per file by toast
+(appended to the adopt/reverse toast when there is one) and remembered in
+`backup.drive.unwritable`, pruned when the file leaves the folder, so
+later syncs stay quiet. Hardening from the tier B second review: a space
+file whose download returns 403 but which reports `canEdit=true` is now
+marked unreadable and replaced with a fresh file — never PATCHed over
+cloud content this device could not read, and never via an older declined
+duplicate (the unreadable primary itself is the replacement target; the
+old file stays untouched and declined). Regression test: "Drive
+download-403 file is replaced, unwritable tag reported once, read-only
+folder named" (mocked Drive, append-only). Owner live retest of Drive
+sync against the real folder after PR #84 remains owner-side and pending;
+it does not block these code follow-ups.
