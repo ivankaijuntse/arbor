@@ -21,6 +21,33 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-18** — Google Drive "not work" hardening, at the owner's
+  report after two-device sync landed: the live sign-in leg was verified
+  (popup reaches Google with the right client/scope/origin, no config
+  error), so the fixes target the silent/stuck failure modes after it.
+  Sign-in failures now name the Google error instead of a generic toast
+  (`access_denied` explains the Testing/test-user block; a missing
+  `drive.file` grant and a blocked popup say so), and a denied attempt
+  makes the next connect force the consent prompt instead of silently
+  failing again. Connecting can no longer sit on **Connecting** forever
+  when the check never ran (tab started watching, preview opened, sync
+  busy). Work that arrived while a sync was busy is retried when it
+  finishes, and the 30-second poll starts whenever Drive is on, not
+  only after a fully successful upload. The Drive folder listing
+  follows `nextPageToken` (a first-page-only list could miss the
+  manifest in a large folder). Reconnecting when the configured Arbor
+  folder is not in this Google account (wrong account or deleted
+  folder) now asks before switching/creating a folder instead of
+  silently splitting sync across accounts; cancelling pauses with
+  nothing changed. Drive failure toasts include the HTTP status.
+  Checks: scripts parse; the seven mocked Drive regression tests pass
+  locally in sandbox Chromium (new test covers access_denied naming +
+  consent retry, paginated listing, folder-switch cancel/accept, and
+  fails on the old code; also fixed a poll-timer race in the folders
+  test). Live retest still needs the owner: if the toast now says
+  `access_denied`, the fix is owner-side (add the account as a test
+  user or publish the OAuth app).
+
 - **2026-12-18** — Adding an unattached note under Auto tidy no longer
   moves existing notes, at the owner's report. Root cause: although
   `freshTidy` restored loose notes afterwards, `seedFreshLayout`
@@ -847,7 +874,14 @@ purpose (the owner asked for no arrows or curves).
     asks. The access token is memory-only (never localStorage/IndexedDB)
     and lasts about an hour; there is no backend or refresh token, so on
     expiry, a 401, or in a new tab Drive sync is paused until the user
-    reconnects. Stopping it clears the token, poll and config; files
+    reconnects. Sign-in failures name the Google error (`access_denied`
+    while the OAuth app is in Testing means the account is not a test
+    user; a missing `drive.file` grant and a blocked popup say so) and
+    the next connect forces the consent prompt. If the configured Arbor
+    folder is not found in the signed-in account (wrong account or
+    deleted folder), reconnect asks before switching/creating a folder;
+    cancelling pauses with nothing changed. The folder listing follows
+    `nextPageToken`. Stopping it clears the token, poll and config; files
     already in Drive stay. Restoring a backup-only space from Drive means
     downloading its `.arbor` file and opening it as usual.
   - Either way Arbor writes every space 3 seconds after a change, as
