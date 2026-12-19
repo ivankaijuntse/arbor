@@ -35,8 +35,10 @@ remain, especially in dense groups.
 A **root** is a note with no parent. If roots overlap, select one and press
 **Tidy** to separate that group, even if the notes have no branches.
 **Auto tidy** checks the entire space, but leaves unconnected notes where
- you put them. The starting root stays put; other
-roots line up beside it in stored order with room for their trees. Opposing notes still follow
+you put them, and they never push connected notes around: adding an
+unattached note moves no existing notes (if the new note would overlap
+another, only the new note shifts to the nearest clear spot). The
+starting root stays put; other roots line up beside it in stored order with room for their trees. Opposing notes still follow
 the same layout rules as linked branches.
 
 ### Move a shared branch

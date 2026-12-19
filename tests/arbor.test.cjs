@@ -722,6 +722,47 @@ test('Auto tidy leaves unconnected notes where the user put them', async t => {
   assert.deepEqual(await readGraph(page), after);
 });
 
+test('adding an unattached note under Auto tidy moves no existing notes', async t => {
+  // Six chains of four: a loose note used to be ring-seeded during Auto tidy
+  // and act as an obstacle that pushed the k1 branch aside.
+  const rows = [['a', [], 0, 0]];
+  for (let i = 0; i < 6; i++) {
+    let parent = 'a';
+    for (let j = 0; j < 4; j++) { rows.push(['k' + i + '_' + j, [parent], i * 50, j * 50]); parent = 'k' + i + '_' + j; }
+  }
+  const page = await layoutExample(t, rows, [], { x: 640, y: 360, k: 1 });
+  await page.click('#autoTidyBtn');
+  const before = await readGraph(page);
+  const existing = async () => {
+    const nodes = await readGraph(page);
+    return Object.fromEntries(Object.keys(before).map(id => [id, nodes[id]]));
+  };
+  await page.mouse.click(1100, 600);   // empty canvas, far from the tree
+  let nodes = await readGraph(page);
+  assert.equal(Object.keys(nodes).length, Object.keys(before).length + 1);
+  assert.deepEqual(await existing(), before);
+  await page.fill('#noteTitle', 'loose');
+  await page.click('#panelClose');   // finishing the title re-tidies too
+  assert.deepEqual(await existing(), before);
+  // Clicking just beside k5_0 would overlap it: only the new note shifts clear.
+  const near = before.k5_0;
+  await page.mouse.click(640 + near.x - 40, 360 + near.y);
+  nodes = await readGraph(page);
+  assert.equal(Object.keys(nodes).length, Object.keys(before).length + 2);
+  assert.deepEqual(await existing(), before);
+  const added = Object.values(nodes).filter(n => !before[n.id] && n.title !== 'loose');
+  assert.equal(added.length, 1);
+  assert.deepEqual([added[0].parents, added[0].children], [[], []]);
+  assert.ok(Math.hypot(added[0].x - (near.x - 40), added[0].y - near.y) > 1, 'new note shifted clear');
+  const radii = await page.locator('.node').evaluateAll(all => Object.fromEntries(
+    all.map(el => [el.dataset.id, Number(el.querySelector('.body').getAttribute('r'))])));
+  for (const n of Object.values(nodes)) {
+    if (n.id === added[0].id) continue;
+    assert.ok(Math.hypot(n.x - added[0].x, n.y - added[0].y) >= radii[n.id] + radii[added[0].id] + 15.99,
+      'new note clear of ' + n.id);
+  }
+});
+
 test('Auto tidy separates stacked roots once, using title sizes and preserving shared branches', async t => {
   const page = await layoutExample(t, [
     ['a', [], 0, 0], ['largeTitleHere', [], 0, 0], ['c', [], 0, 0], ['d', [], 0, 0],

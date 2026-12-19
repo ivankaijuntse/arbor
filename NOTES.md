@@ -21,6 +21,21 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-18** — Adding an unattached note under Auto tidy no longer
+  moves existing notes, at the owner's report. Root cause: although
+  `freshTidy` restored loose notes afterwards, `seedFreshLayout`
+  ring-seeded them around the anchor and they acted as obstacles
+  (`separateRoots`, `tidyPositions`, `placeGroup`, `reduceCrossings`,
+  and the `layoutScore` pass choice), so a new loose note could push a
+  connected branch aside. Unconnected notes are now invisible to Auto
+  tidy layout (`freshLoose` in `js/layout.js`: not seeded, no root-row
+  or separation slot, not obstacles, ignored by the fresh score);
+  manual Tidy still steers around them. `createNote` (`js/render.js`)
+  shifts only the new note to the nearest clear spot (`clearRoot`) if
+  it would overlap an existing note while Auto tidy is on. Regression
+  test: six chains of four, add a far unattached note, finish its
+  title, then add one overlapping a branch — existing positions
+  byte-identical throughout, new note clear; fails on the old code.
 - **2026-12-18** — Google Drive two-device sync, at the owner's request
   before publishing the OAuth app: an `Arbor sync.json` manifest in the
   Arbor Drive folder (`appProperties.arborSyncManifest=1`, JSON
@@ -667,7 +682,11 @@ purpose (the owner asked for no arrows or curves).
   returns to its canonical slot, and toggling off/on or scrambling first
   settles into the identical shape. Only the starting root and pins stay
   anchored, and unconnected notes (no parents, children, or oppositions)
-  keep the place the user put them.
+  keep the place the user put them and are invisible to the layout
+  (`freshLoose`: not seeded, not obstacles, ignored by the fresh score),
+  so adding, dragging or retitling one cannot move existing notes; a
+  newly created one that would overlap shifts clear by itself
+  (`clearRoot` in `createNote`). Manual Tidy still steers around them.
 
 **Collapsing branches**
 - Use the parent note or bubble menu to collapse or expand. The clickable count
