@@ -151,6 +151,7 @@ function endGesture(e, cancelled) {
     }
     if (g.button === 0 && g.id && g.shift) togglePicked(g.id);
     else if (g.button === 0 && g.id) { if (picked.size) setPicked([]); select(g.id); }
+    else if (g.button === 0 && g.edge && !g.shift && !readOnly()) edgeMenu(g.edge, e.clientX, e.clientY);
     else if (g.button === 0 && !g.edge) {
       if (selectedId) closePanel();
       else if (picked.size) setPicked([]);

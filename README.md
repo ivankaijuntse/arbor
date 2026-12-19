@@ -426,3 +426,6 @@ Deleted and both backup destinations (Google Drive is mocked, never real). Runni
 
 Before contributing, read [NOTES.md](NOTES.md) for the code map and decisions.
 Record each project action there and update any affected guides in the same PR.
+
+Click a connection or opposition line to open its menu (describe or remove
+it); right-clicking the line opens the same menu.
