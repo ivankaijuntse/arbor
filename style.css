@@ -475,3 +475,4 @@ body.file-over #dropHint { display: grid; }
 #tutorialText { margin: 0 0 16px; font-size: 14px; line-height: 1.6; color: var(--ink-soft); }
 .tutorial-actions { align-items: center; }
 .tutorial-actions .spacer { flex: 1; }
+#tutorialSkip[hidden] { display: none; }   /* .btn display would override [hidden] */
