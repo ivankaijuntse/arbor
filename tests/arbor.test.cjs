@@ -3684,3 +3684,39 @@ test('Drive role-tag and manifest-update payloads are exact; fieldNotWritable is
   assert.equal(saved.backup.drive.declined, undefined);
   assert.equal(saved.backup.drive.unwritable, undefined);
 });
+
+test('left-clicking a connection opens the same menu as right-clicking it', async t => {
+  const page = await layoutExample(t, [
+    ['a', [], 240, 240], ['b', ['a'], 480, 240],
+  ], [], dragView);
+  const menuTexts = () => page.locator('#menu button').allTextContents();
+  // Midpoint of the a-b line, clear of both bubbles.
+  await page.mouse.click(360, 240);
+  await page.waitForSelector('#menu.open');
+  const left = await menuTexts();
+  assert.ok(left.some(x => x.includes('Describe this connection')), left.join('\\n'));
+  assert.ok(left.some(x => x.includes('Remove connection')), left.join('\\n'));
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#menu').classList.contains('open'));
+
+  // Right-click still opens the identical menu.
+  await page.mouse.click(360, 240, { button: 'right' });
+  await page.waitForSelector('#menu.open');
+  assert.deepEqual(await menuTexts(), left);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('#menu').classList.contains('open'));
+
+  // Dragging from the line still pans instead of opening the menu.
+  const before = await page.getAttribute('#world', 'transform');
+  await page.mouse.move(360, 240);
+  await page.mouse.down();
+  await page.mouse.move(420, 240, { steps: 4 });
+  await page.mouse.up();
+  assert.ok(await page.locator('#menu:not(.open)').count());
+  assert.notEqual(await page.getAttribute('#world', 'transform'), before);
+
+  // Left-clicking a bubble still opens its note.
+  await page.click('.node[data-id="b"] .body');
+  await page.waitForSelector('body.panel-open');
+  assert.equal(await page.inputValue('#noteTitle'), 'b');
+});

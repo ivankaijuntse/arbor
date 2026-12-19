@@ -1538,3 +1538,13 @@ exact role-PATCH and manifest-update bodies, then that a
 `fieldNotWritable` space update creates no replacement and marks nothing
 declined/unwritable. No Chrome in the builder workspace; CI Chrome
 regression tests are the check of record. Owner live retest still needed.
+
+**Left-click connection menu (2026-12-19, board #156).** A left click (no
+drag, no Shift) on a branch/opposition line now opens the same `edgeMenu`
+as right-click (`endGesture` in `js/canvas.js`, same read-only gate);
+right-click is unchanged, dragging from a line still pans, Shift+click and
+bubble click/drag/select are untouched, and the line hit cursor is now
+`pointer`. Help text in `index.html` updated. Regression test appended:
+"left-clicking a connection opens the same menu as right-clicking it"
+(left menu items, right-click identical, drag-from-line pans with no menu,
+bubble click still opens the note).
