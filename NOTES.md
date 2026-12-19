@@ -1453,3 +1453,33 @@ download-403 file is replaced, unwritable tag reported once, read-only
 folder named" (mocked Drive, append-only). Owner live retest of Drive
 sync against the real folder after PR #84 remains owner-side and pending;
 it does not block these code follow-ups.
+
+**Drive false read-only folder (2026-12-19, board #127).** Owner retest:
+the 403 "Arbor folder is read-only" error persisted with the same
+connected email, a folder Arbor created, and after trashing/deleting
+the original folder and letting Arbor create a fresh one. Root cause
+class in `js/backup.js`: `driveFolderReadOnly()` discarded Drive's
+actual 403 reason/message and labelled every non-quota create-file 403
+as a read-only folder without ever checking the folder's capabilities,
+and connect-time folder selection ignored
+`capabilities(canAddChildren)`/`isAppAuthorized`, so reconnecting after
+stopping backup could loop back onto a tagged read-only folder instead
+of creating a fresh one. Fix: folder listing/creation request
+`ownedByMe,isAppAuthorized,capabilities(canAddChildren,canEdit)`;
+with no configured folder, candidates that cannot accept children or
+are not app-authorized are skipped and a fresh folder is created (the
+read-only folder is left untouched; a configured folder is never
+switched silently). A create-file 403 now checks the folder itself
+(`driveCreateInFolder`): if it reports `canAddChildren`, one bounded
+retry covers app-authorization lag on a just-created folder, and a
+persistent failure surfaces Drive's actual status, reason (parsed from
+`errors[0].reason` or an ErrorInfo detail) and message without falsely
+claiming the folder is read-only; the read-only wording is kept only
+when capability does not prove the folder writable. Quota/rate-limit
+exclusions also cover `sharingRateLimitExceeded`/`RESOURCE_EXHAUSTED`.
+Regression test (append-only): "Drive connect skips a read-only tagged
+folder and a writable-folder 403 is not called read-only". Local suite
+not run in the builder worker (execution-risk restriction on the cloned
+tree); CI Chrome regression tests are the check of record. Owner live
+retest still needed: if it still fails, the toast now names Drive's
+actual 403 reason to act on.
