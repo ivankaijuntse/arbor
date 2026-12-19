@@ -21,6 +21,24 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-19** — Google Drive unwritable-file handling, at the owner's
+  report that sync still failed with unwritable files in the Drive
+  folder. A 403 `insufficientFilePermissions` on a space-file upload,
+  role-tag patch or the manifest no longer fails/pauses the whole sync
+  (`js/backup.js`): the toast and the **Backup issue** status name the
+  count and files (first three) and the fix — give this account edit
+  access in Drive, or delete the files there so Arbor recreates them —
+  writable spaces keep syncing, the unwritable file is retried on the
+  next check, and the manifest (the commit point) is not committed
+  while an active space file is unwritable, so other devices never
+  adopt a manifest with stale contents. Other 403s (quota, rate limit)
+  still fail as before; `driveFetch` now keeps Google's error `reason`.
+  Pinned in the mocked Drive regression test (named file + action,
+  second space still uploads, manifest held, recovery to **Backed up**
+  once writable). Live retest still needs the owner: if the toast names
+  files, they are view-only/other-owned in Drive and need the owner-side
+  permission fix above.
+
 - **2026-12-18** — Integrator-policy CI check
   (`tests/integrator-policy.cjs`, run by `npm --prefix tests test` after
   the stale-snapshot guard, reusing its `refs/guard/*` refs; skips outside
@@ -910,7 +928,11 @@ purpose (the owner asked for no arrows or curves).
     backup file re-activates it reusing that file; deleting forever from
     Recently Deleted leaves the backup file. A damaged manifest aborts
     cleanly paused with nothing overwritten; damaged/oversized spaces are
-    counted and skipped, never deleting local spaces; a 401 pauses.
+    counted and skipped, never deleting local spaces; a 401 pauses. A
+    file this account can't update (403 `insufficientFilePermissions`)
+    is named with the fix in a toast and the **Backup issue** status,
+    writable spaces keep syncing, it is retried next check, and the
+    manifest is not committed while an active file is unwritable.
     Pre-manifest saves migrate: a configured device whose cloud matches
     silently builds the manifest from local active/folders/order plus
     declined/deleted files as backup-only; a differing pre-manifest save

@@ -45,6 +45,7 @@ const GOOGLE_DRIVE_CLIENT_ID = '493822775630-i4hk9d7es6je0kq1v8k5c8sqosenpmaq.ap
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 var backupDir = null, backupState = 'off', backupTimer = null, backupBusy = false, backupFailed = false, backupPending = false;   // var: save() may run before this point
 var driveState = 'off', driveToken = null, driveTokenExpiry = 0, driveFailed = false, drivePending = false, driveExpiryTimer = null, drivePollTimer = null;   // var: syncStore may run before this point
+var driveUnwritable = [], driveUnwritableToasted = '';
 var backupReminder = false;   // weekly download reminder, shown in the top bar
 const backupWritten = new Map();   // spaceId -> file contents written this visit
 const driveWritten = new Map();   // same, for Google Drive
@@ -598,6 +599,8 @@ function updateBackupStatus() {
     driveState === 'paused' && 'Google Drive backup is paused until you reconnect'].filter(Boolean);
   if (failed.length) {
     show('!', 'Backup failed', `Backup failed: ${failed.join('; ')}. Click for backup options.`, true);
+  } else if (driveOn && driveUnwritable.length) {
+    show('!', 'Backup issue', driveUnwritableMessage(driveUnwritable) + ' Click for backup options.', true);
   } else if (paused.length) {
     show('!', 'Backup paused', `Backup paused: ${paused.join('; ')}.` +
       (destinations ? ` Still backing up to ${destinations}.` : '') + ' Click for backup options.', true);
@@ -821,6 +824,7 @@ function stopDriveBackup() {
   drivePollTimer = null;
   driveState = 'off';
   driveFailed = false; drivePending = false;
+  driveUnwritable = []; driveUnwritableToasted = '';
   driveWritten.clear();
   if (backupState !== 'on') clearTimeout(backupTimer);
   store.backup = { ...store.backup, since: Date.now() };
@@ -840,9 +844,29 @@ async function driveFetch(path, options = {}) {
   if (!response.ok) {
     const error = new Error(data?.error?.message || 'Google Drive returned ' + response.status + '.');
     error.status = response.status;
+    error.reason = data?.error?.errors?.[0]?.reason || data?.error?.status || '';
     throw error;
   }
   return data;
+}
+/* A file in the Arbor folder this account may read but not update (403
+   insufficientFilePermissions: view-only sharing, another owner). One
+   such file must not fail or pause the whole sync: name it, keep syncing
+   the rest, and retry it on the next check. Other 403s (quota, rate
+   limit) still fail the sync as before. */
+function isDriveUnwritable(e) {
+  return e.status === 403 && (e.reason === 'insufficientFilePermissions' ||
+    /sufficient permissions|not writable|read-only/i.test(e.message || ''));
+}
+function driveUnwritableMessage(names) {
+  const shown = names.slice(0, 3).map(n => `“${n}”`).join(', ') +
+    (names.length > 3 ? ` and ${names.length - 3} more` : '');
+  const one = names.length === 1;
+  return `Google Drive sync: ${names.length} file${one ? '' : 's'} in the Arbor folder can't be updated by Arbor (${shown}). ` +
+    'Other spaces still sync. ' +
+    `Give this Google account edit access to ${one ? 'that file' : 'those files'} in Drive, ` +
+    `or delete ${one ? 'it' : 'them'} there so Arbor recreates ${one ? 'it' : 'them'} on the next sync. ` +
+    'Local notes are unchanged.';
 }
 function driveMeta(file) {
   const meta = { id: file.id, name: file.name };
@@ -1505,6 +1529,8 @@ async function uploadDriveState(prep, desired) {
   drivePending = true;
   updateBackupStatus();
   let wrote = false;
+  const unwritable = [];
+  let unwritableActive = false;
   const entryById = new Map(prep.entries.map(e => [e.spaceId, e]));
   for (const id of desired.active) {
     const s = store.spaces[id];
@@ -1533,6 +1559,7 @@ async function uploadDriveState(prep, desired) {
     try {
       uploaded = await uploadDriveFile(id, name, bytes, fileId, 'active');
     } catch (e) {
+      if (isDriveUnwritable(e)) { unwritable.push(name); unwritableActive = true; continue; }
       if (e.status !== 404 || !fileId) throw e;
       uploaded = await uploadDriveFile(id, name, bytes, null, 'active');
     }
@@ -1550,6 +1577,7 @@ async function uploadDriveState(prep, desired) {
       updated = await patchDriveRole(file, spaceId, role);
     } catch (e) {
       if (e.status === 404 && role === 'backup') return;   // already gone in Drive
+      if (isDriveUnwritable(e)) { unwritable.push(file.name); return; }
       throw e;
     }
     const meta = { ...driveMeta({ ...updated, name: updated.name || file.name }), role };
@@ -1569,26 +1597,45 @@ async function uploadDriveState(prep, desired) {
     if (desired.backupOnly.includes(e.spaceId)) await tag(e.file, e.spaceId, 'backup');
     else if (desired.active.includes(e.spaceId)) await tag(e.file, e.spaceId, 'active');
   }
-  if (!prep.manifest || !manifestSameSemantic(desired.manifest, prep.manifest)) {
-    let uploaded;
+  // The manifest is the commit point: don't commit it while an active
+  // space file could not be updated, or other devices would adopt a
+  // manifest whose contents are stale. Writable space files above still
+  // synced; the manifest follows once the file is writable again.
+  let manifestCommitted = false;
+  if (unwritableActive) {
+    // Keep the cloud manifest in config (buildDriveConfig) for the retry.
+  } else if (!prep.manifest || !manifestSameSemantic(desired.manifest, prep.manifest)) {
+    let uploaded = null;
     try {
       uploaded = await uploadDriveManifest(desired.manifest, config.manifestId);
     } catch (e) {
-      if (e.status !== 404 || !config.manifestId) throw e;
-      uploaded = await uploadDriveManifest(desired.manifest, null);
+      if (isDriveUnwritable(e)) unwritable.push(DRIVE_MANIFEST_NAME);
+      else if (e.status === 404 && config.manifestId) {
+        uploaded = await uploadDriveManifest(desired.manifest, null);
+      } else throw e;
     }
-    config.manifestId = uploaded.id;
-    config.manifestMeta = driveMeta({ ...uploaded, name: uploaded.name || DRIVE_MANIFEST_NAME });
-    wrote = true;
+    if (uploaded) {
+      config.manifestId = uploaded.id;
+      config.manifestMeta = driveMeta({ ...uploaded, name: uploaded.name || DRIVE_MANIFEST_NAME });
+      wrote = true;
+      manifestCommitted = true;
+    }
   } else {
     config.manifestId = prep.manifestFile.id;
     config.manifestMeta = driveMeta(prep.manifestFile);
+    manifestCommitted = true;
   }
-  config.manifest = JSON.parse(JSON.stringify(desired.manifest));
+  if (manifestCommitted) config.manifest = JSON.parse(JSON.stringify(desired.manifest));
   config.backupOnly = [...desired.backupOnly];
   config.tombstones = { ...desired.tombstones };
   delete config.snoozed;
   if (config.declined && !Object.keys(config.declined).length) delete config.declined;
+  driveUnwritable = [...new Set(unwritable)];
+  const unwritableKey = driveUnwritable.join('\n');
+  if (driveUnwritable.length && unwritableKey !== driveUnwritableToasted) {
+    toast(driveUnwritableMessage(driveUnwritable));
+  }
+  driveUnwritableToasted = unwritableKey;
   driveFailed = false;
   drivePending = false;
   if (wrote) config.last = store.backup.last = Date.now();

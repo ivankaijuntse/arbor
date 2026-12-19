@@ -358,7 +358,12 @@ folder in your Google Drive.
     the owner must add it as a test user or publish the app). If your
     Arbor folder isn't in the account you signed in with, Arbor asks
     before using or creating a different folder, so devices don't
-    silently sync to separate accounts.
+    silently sync to separate accounts. If a file in the Arbor folder
+    can't be updated by this Google account (for example it is shared
+    view-only), Arbor names the file and shows **Backup issue** instead
+    of stopping: other spaces keep syncing, and giving the account edit
+    access to that file in Drive (or deleting it there so Arbor
+    recreates it) lets the next check finish.
   Arbor saves every space to each destination a few seconds after each change,
   and the top bar quietly shows **✓ Backed up**, like Google Docs' save status.
   If a destination needs permission again, it shows **Backup paused** there;

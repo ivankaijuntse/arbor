@@ -926,7 +926,7 @@ test('one Back up entry offers computer folder and Google Drive, running both', 
       } } } };` }));
   await context.addInitScript(() => {
     window.__driveAuth = { calls: [], config: null, error: null };
-    window.__drive = { files: {}, calls: [], seq: 0, fail401: false };
+    window.__drive = { files: {}, calls: [], seq: 0, fail401: false, unwritable: [] };
     const reply = (status, data) => new Response(JSON.stringify(data),
       { status, headers: { 'Content-Type': 'application/json' } });
     const realFetch = window.fetch.bind(window);
@@ -969,6 +969,9 @@ test('one Back up entry offers computer folder and Google Drive, running both', 
       }
       if (parsed.pathname.startsWith('/upload/drive/v3/files')) {
         if (drive.fail401 && method === 'PATCH') { drive.fail401 = false; return reply(401, { error: { message: 'expired' } }); }
+        if (method === 'PATCH' && drive.unwritable.includes(parsed.pathname.split('/').pop()))
+          return reply(403, { error: { message: 'The user does not have sufficient permissions for this file.',
+            errors: [{ reason: 'insufficientFilePermissions' }] } });
         const meta = JSON.parse(bodyText.split('\r\n\r\n')[1].split('\r\n--')[0]);
         const existingId = parsed.pathname.split('/').pop();
         if (method === 'PATCH' && !drive.files[existingId]) return reply(404, { error: { message: 'gone' } });
@@ -1082,6 +1085,32 @@ test('one Back up entry offers computer folder and Google Drive, running both', 
   await backupMenu(page, 'Reconnect Google Drive');
   await page.waitForFunction(n => window.__drive.calls.filter(c => c.method === 'PATCH').length > n, patches);
   await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+
+  // A file Arbor can't update (403 insufficientFilePermissions) is named
+  // with the fix, neither pauses nor fails sync, and doesn't block other
+  // spaces; the manifest is not committed until it is writable again.
+  await page.evaluate(id => { window.__drive.unwritable = [id]; }, spaceFile.id);
+  await page.fill('#noteText', 'Drive update while unwritable');
+  await page.waitForFunction(name => document.querySelector('#toast').textContent.includes('1 file') &&
+    document.querySelector('#toast').textContent.includes(name) &&
+    document.querySelector('#toast').textContent.includes('edit access'), spaceFile.name);
+  assert.equal(await label(), 'Backup issue');
+  assert.match(await page.locator('#backupStatus').getAttribute('title'), /Other spaces still sync/);
+  const manifestPatches = await page.evaluate(id => window.__drive.calls.filter(c =>
+    c.method === 'PATCH' && c.url.includes('/upload/drive/v3/files/' + id)).length, manifestFile.id);
+  await menu(page, /New space/);
+  await editable(page);
+  await page.waitForFunction(() => Object.values(window.__drive.files)
+    .filter(f => f.appProperties?.arborBackupFile === '1').length === 2);
+  assert.equal(await page.evaluate(id => window.__drive.calls.filter(c =>
+    c.method === 'PATCH' && c.url.includes('/upload/drive/v3/files/' + id)).length, manifestFile.id),
+    manifestPatches);
+  await page.evaluate(() => { window.__drive.unwritable = []; });
+  await page.fill('#spaceName', 'Second space');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+  assert.doesNotMatch(await page.locator('#backupStatus').getAttribute('title'), /can't be updated/);
 
   // Stopping Drive leaves the computer backup working.
   await backupMenu(page, 'Stop Google Drive backup');
