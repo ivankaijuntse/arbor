@@ -1483,3 +1483,19 @@ not run in the builder worker (execution-risk restriction on the cloned
 tree); CI Chrome regression tests are the check of record. Owner live
 retest still needed: if it still fails, the toast now names Drive's
 actual 403 reason to act on.
+
+**Drive 403 diagnostics (2026-12-19, board #128, rebased board #136).**
+Owner live retest: the read-only-folder 403 persisted for a fresh
+Arbor-created folder on the same account, so the generic message alone
+was undiagnosable. PR #87 (board #127) landed the capability-aware
+`driveFolderReadOnly(cause)` first, so this change keeps only the parts
+unique to PR #88: space/manifest download failures go through
+`driveHttpError`, which keeps Drive's real message/reason (including an
+ErrorInfo detail reason) instead of only the status number, while the
+403/404 invalid/unreadable flags on space downloads are unchanged.
+Regression test: "Drive 403 creating a file in a fresh app-created
+folder surfaces the real reason" (mocked Drive: fresh folder reporting
+`canAddChildren`/`canEdit`/`isAppAuthorized`, create 403s with
+`insufficientFilePermissions`; toast carries `Drive said 403
+insufficientFilePermissions: ...`, local notes unchanged; append-only in
+`tests/arbor.test.cjs`).

@@ -3504,3 +3504,45 @@ test('Drive connect skips a read-only tagged folder and a writable-folder 403 is
   assert.equal(saved.backup.drive.folderId, folderId);
   assert.equal(saved.backup.drive.manifestId, manifestId);
 });
+
+test('Drive 403 creating a file in a fresh app-created folder surfaces the real reason', async t => {
+  const spaces = { a: driveSpace('a', 'Alpha') };
+  const page = await driveSyncPage(t, { spaces, order: ['a'], currentId: 'a',
+    views: {}, helpHidden: true, backup: {} });
+  await page.evaluate(() => {
+    // No pre-existing Arbor folder: Arbor creates a fresh one (the owner
+    // retest scenario). The created folder reports full capabilities, yet
+    // the first file creation 403s; the toast must carry Drive's actual
+    // reason/message instead of only a generic read-only claim, so the
+    // false positive is diagnosable. Local notes must stay unchanged.
+    delete window.__drive.files['cloud-folder'];
+    const inner = window.fetch.bind(window);
+    window.fetch = async (url, options = {}) => {
+      const parsed = new URL(url), method = options.method || 'GET';
+      if (method === 'POST' && parsed.pathname.startsWith('/upload/'))
+        return new Response(JSON.stringify({ error: {
+          message: 'The user does not have sufficient permissions for this file.',
+          errors: [{ reason: 'insufficientFilePermissions' }] } }),
+          { status: 403, headers: { 'Content-Type': 'application/json' } });
+      const response = await inner(url, options);
+      if (method === 'POST' && parsed.pathname === '/drive/v3/files') {
+        const folder = Object.values(window.__drive.files)
+          .find(f => f.mimeType === 'application/vnd.google-apps.folder');
+        if (folder) Object.assign(folder, { ownedByMe: true, isAppAuthorized: true,
+          capabilities: { canEdit: true, canAddChildren: true } });
+      }
+      return response;
+    };
+  });
+  await backupMenu(page, 'Google Drive');
+  await page.waitForFunction(() =>
+    document.querySelector('#toast').textContent.includes('insufficientFilePermissions'));
+  const toast = await page.textContent('#toast');
+  assert.match(toast, /Drive said 403 insufficientFilePermissions: The user does not have sufficient permissions/);
+  const saved = await storedStore(page);
+  assert.equal(saved.spaces.a.nodes.root.title, 'Alpha');
+  const folder = await page.evaluate(() => Object.values(window.__drive.files)
+    .find(f => f.mimeType === 'application/vnd.google-apps.folder'));
+  assert.equal(folder.capabilities.canAddChildren, true);
+  assert.equal(folder.isAppAuthorized, true);
+});

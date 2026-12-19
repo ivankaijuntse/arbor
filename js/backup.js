@@ -942,14 +942,26 @@ function spaceContentKey(s, settings) {
     (s.oppositions || []).map(p => [...p].sort()).sort(), cleanTieNotes(s),
     settings || shareSettings(s)]);
 }
+/* Drive error body -> Error keeping the real message/reason (diagnostics
+   for 403s that otherwise surface only as a status number). */
+async function driveHttpError(response) {
+  let data = null;
+  try { data = JSON.parse(await response.text()); } catch (e) { /* status only */ }
+  const error = new Error(data?.error?.message || 'Google Drive returned ' + response.status + '.');
+  error.status = response.status;
+  error.reason = data?.error?.errors?.[0]?.reason ||
+    data?.error?.details?.find(d => d?.reason)?.reason ||
+    data?.error?.status || '';
+  error.driveMessage = data?.error?.message || '';
+  return error;
+}
 async function downloadDriveSpace(file) {
   const response = await fetch('https://www.googleapis.com/drive/v3/files/' +
     encodeURIComponent(file.id) + '?alt=media', {
     headers: { Authorization: 'Bearer ' + driveToken },
   });
   if (!response.ok) {
-    const error = new Error('Google Drive returned ' + response.status + '.');
-    error.status = response.status;
+    const error = await driveHttpError(response);
     // Unreadable/foreign/trashed space file: skip it like a damaged one so
     // the other spaces still sync and local notes are preserved. Auth and
     // transient errors (401/429/5xx) still abort the sync.
@@ -1075,11 +1087,7 @@ async function downloadDriveManifest(file) {
     encodeURIComponent(file.id) + '?alt=media', {
     headers: { Authorization: 'Bearer ' + driveToken },
   });
-  if (!response.ok) {
-    const error = new Error('Google Drive returned ' + response.status + '.');
-    error.status = response.status;
-    throw error;
-  }
+  if (!response.ok) throw await driveHttpError(response);
   const bytes = new Uint8Array(await response.arrayBuffer());
   let manifest = null;
   try {
