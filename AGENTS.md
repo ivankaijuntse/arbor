@@ -112,8 +112,18 @@ local workspace.
 
 Run the Chrome regression suite with the [README commands](README.md#regression-tests).
 Use disposable data for new tests in `tests/arbor.test.cjs`. Keep test dependencies
-under `tests/` and out of the app. The GitHub Actions check is advisory. Inspect
-the results for the latest PR commit and investigate failures before merging.
+under `tests/` and out of the app. The GitHub Actions check is named
+**Chrome regression tests** (job name in `.github/workflows/regression.yml`;
+that exact name is the status-check context). It runs the stale-snapshot
+guard, the integrator-policy check (`tests/integrator-policy.cjs`: a PR
+changing non-Markdown files must also update a context .md, `[context-ok]`
+commit marker or dependabot exempt; >300 changed lines warns tier B for a
+second review), then the suite. As of 2026-12-18 the `Protect published
+main` ruleset does **not** require this check (it only requires a PR, blocks
+deletion and force pushes), so the check is advisory until the owner adds
+`Chrome regression tests` as a required status check in the ruleset —
+agents must not merge past a red check in the meantime. Inspect the results
+for the latest PR commit and investigate failures before merging.
 
 There are no inline scripts or style blocks; the Content Security Policy near
 the top of `index.html` allows same-origin scripts and styles, plus the
