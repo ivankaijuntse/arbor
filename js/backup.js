@@ -855,13 +855,22 @@ const driveUnwritable = e => e.status === 403 &&
     'userRateLimitExceeded', 'dailyLimitExceeded'].includes(e.reason);
 const driveCanEdit = file => file?.capabilities?.canEdit !== false;
 /* Creating a fresh file in the folder also got a permission 403: the
-   folder itself is read-only for this account. Say that plainly instead
-   of surfacing the raw Drive error. */
-function driveFolderReadOnly() {
+   folder itself is read-only for this account. Say that plainly, but keep
+   Drive's actual reason/message in the error: a fresh app-created folder
+   hitting this is a false positive somewhere (capabilities, scope, or
+   folder selection), and without the real 403 reason it is undiagnosable
+   from the toast alone. */
+function driveFolderReadOnly(cause) {
+  const detail = [cause?.reason, cause?.message]
+    .filter((part, i, all) => part && all.indexOf(part) === i)
+    .join(': ').replace(/\s+/g, ' ').slice(0, 200);
   const error = new Error('the Arbor folder in Google Drive is read-only for this account, ' +
     'so Arbor cannot write to it. Ask the folder owner for edit access, or stop Google ' +
-    'Drive backup and connect again to use a folder you can edit. Local notes are unchanged.');
+    'Drive backup and connect again to use a folder you can edit. Local notes are unchanged.' +
+    (detail ? ' (Drive said: ' + detail + ')' : ''));
   error.status = 403;
+  error.reason = cause?.reason || '';
+  error.folderReadOnly = true;
   return error;
 }
 let driveSkippedNote = '';   // unwritable-file note for the adopt/reverse toast
@@ -889,14 +898,23 @@ function spaceContentKey(s, settings) {
     (s.oppositions || []).map(p => [...p].sort()).sort(), cleanTieNotes(s),
     settings || shareSettings(s)]);
 }
+/* Drive error body -> Error keeping the real message/reason (diagnostics
+   for 403s that otherwise surface only as a status number). */
+async function driveHttpError(response) {
+  let data = null;
+  try { data = JSON.parse(await response.text()); } catch (e) { /* status only */ }
+  const error = new Error(data?.error?.message || 'Google Drive returned ' + response.status + '.');
+  error.status = response.status;
+  error.reason = data?.error?.errors?.[0]?.reason || data?.error?.status || '';
+  return error;
+}
 async function downloadDriveSpace(file) {
   const response = await fetch('https://www.googleapis.com/drive/v3/files/' +
     encodeURIComponent(file.id) + '?alt=media', {
     headers: { Authorization: 'Bearer ' + driveToken },
   });
   if (!response.ok) {
-    const error = new Error('Google Drive returned ' + response.status + '.');
-    error.status = response.status;
+    const error = await driveHttpError(response);
     // Unreadable/foreign/trashed space file: skip it like a damaged one so
     // the other spaces still sync and local notes are preserved. Auth and
     // transient errors (401/429/5xx) still abort the sync.
@@ -1022,11 +1040,7 @@ async function downloadDriveManifest(file) {
     encodeURIComponent(file.id) + '?alt=media', {
     headers: { Authorization: 'Bearer ' + driveToken },
   });
-  if (!response.ok) {
-    const error = new Error('Google Drive returned ' + response.status + '.');
-    error.status = response.status;
-    throw error;
-  }
+  if (!response.ok) throw await driveHttpError(response);
   const bytes = new Uint8Array(await response.arrayBuffer());
   let manifest = null;
   try {
@@ -1586,14 +1600,14 @@ async function uploadDriveState(prep, desired) {
         uploaded = await uploadDriveFile(id, name, bytes, replace ? null : fileId, 'active');
       } catch (e) {
         if (!fileId || replace) {
-          if (driveUnwritable(e)) throw driveFolderReadOnly();
+          if (driveUnwritable(e)) throw driveFolderReadOnly(e);
           throw e;
         }
         if (e.status !== 404 && !driveUnwritable(e)) throw e;
         try {
           uploaded = await uploadDriveFile(id, name, bytes, null, 'active');
         } catch (e2) {
-          if (driveUnwritable(e2)) throw driveFolderReadOnly();
+          if (driveUnwritable(e2)) throw driveFolderReadOnly(e2);
           throw e2;
         }
       }
@@ -1676,7 +1690,7 @@ async function uploadDriveState(prep, desired) {
           (e.status !== 404 && !driveUnwritable(e))) {
         await saveNow();   // persist space uploads that already landed
         if ((!config.manifestId || replaceManifest) && driveUnwritable(e)) {
-          throw driveFolderReadOnly();
+          throw driveFolderReadOnly(e);
         }
         throw e;
       }
@@ -1686,7 +1700,7 @@ async function uploadDriveState(prep, desired) {
         uploaded = await uploadDriveManifest(desired.manifest, null);
       } catch (e2) {
         await saveNow();
-        if (driveUnwritable(e2)) throw driveFolderReadOnly();
+        if (driveUnwritable(e2)) throw driveFolderReadOnly(e2);
         throw e2;
       }
     }
