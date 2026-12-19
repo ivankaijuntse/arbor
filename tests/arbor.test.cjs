@@ -3613,3 +3613,74 @@ test('Drive create/update payloads use only writable fields (no trashed on creat
   assert.ok(saved.backup.drive.folderId);
   assert.ok(saved.backup.drive.manifestId);
 });
+
+test('Drive role-tag and manifest-update payloads are exact; fieldNotWritable is not unwritable', async t => {
+  const spaces = { a: driveSpace('a', 'Alpha'), b: driveSpace('b', 'Beta') };
+  const page = await driveSyncPage(t, { spaces, order: ['a', 'b'], currentId: 'a',
+    views: {}, helpHidden: true, backup: {} });
+  await page.evaluate(async ({ cloud, manifest }) => {
+    for (const s of cloud) await window.__cloudSpace(s);
+    window.__setManifest(manifest);
+    // Beta's tag disagrees with the manifest, so connecting must PATCH
+    // only its appProperties, preserving unrelated existing keys.
+    Object.assign(window.__drive.files['cloud-b'].appProperties,
+      { arborRole: 'backup', custom: 'keep-me' });
+    window.__payloads = [];
+    window.__failFieldNotWritable = false;
+    const inner = window.fetch.bind(window);
+    window.fetch = async (url, options = {}) => {
+      const parsed = new URL(url), method = options.method || 'GET';
+      if (window.__failFieldNotWritable && method === 'PATCH' &&
+          parsed.pathname === '/upload/drive/v3/files/cloud-a')
+        return new Response(JSON.stringify({ error: {
+          message: 'The resource body includes fields not directly writable (test).',
+          errors: [{ reason: 'fieldNotWritable' }] } }),
+          { status: 403, headers: { 'Content-Type': 'application/json' } });
+      if ((method === 'POST' || method === 'PATCH') && options.body) {
+        const text = await new Blob([options.body]).text();
+        const meta = parsed.pathname.startsWith('/upload/')
+          ? JSON.parse(text.split('\r\n\r\n')[1].split('\r\n--')[0])
+          : JSON.parse(text);
+        window.__payloads.push({ method, path: parsed.pathname, meta });
+      }
+      return inner(url, options);
+    };
+  }, { cloud: [spaces.a, spaces.b], manifest: driveManifest(['a', 'b']) });
+  await backupMenu(page, 'Google Drive');
+  await page.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up' &&
+    window.__payloads.some(p => p.path === '/drive/v3/files/cloud-b'));
+  let payloads = await page.evaluate(() => window.__payloads);
+  assert.deepEqual(payloads.filter(p => p.path === '/drive/v3/files/cloud-b')
+    .map(p => [p.method, p.meta]),
+    [['PATCH', { appProperties: { arborBackupFile: '1', arborSpaceId: 'b',
+      arborRole: 'active', custom: 'keep-me' } }]]);
+
+  // A folder change rewrites the manifest in place: exact update payload.
+  page.once('dialog', d => d.accept('Ethics'));
+  await menu(page, '＋ New folder');
+  await page.waitForFunction(() => window.__getManifest().folders.length === 1 &&
+    window.__payloads.some(p => p.path === '/upload/drive/v3/files/cloud-manifest'));
+  payloads = await page.evaluate(() => window.__payloads);
+  assert.deepEqual(payloads.filter(p => p.path === '/upload/drive/v3/files/cloud-manifest')
+    .map(p => [p.method, p.meta]),
+    [['PATCH', { name: 'Arbor sync.json', trashed: false,
+      appProperties: { arborSyncManifest: '1' } }]]);
+
+  // fieldNotWritable is a payload bug, not an unwritable file: the failed
+  // update must surface as-is, never spawn a replacement file or mark the
+  // old one declined/unwritable.
+  const createsBefore = payloads.filter(p => p.method === 'POST').length;
+  await page.evaluate(() => { window.__failFieldNotWritable = true; });
+  await page.click(root);
+  await page.fill('#noteText', 'Alpha edited');
+  await page.waitForFunction(() =>
+    document.querySelector('#toast').textContent.includes('not directly writable (test)'));
+  payloads = await page.evaluate(() => window.__payloads);
+  assert.equal(payloads.filter(p => p.method === 'POST').length, createsBefore);
+  const saved = await storedStore(page);
+  assert.equal(saved.spaces.a.nodes.root.text, 'Alpha edited');
+  assert.equal(saved.backup.drive.files.a.id, 'cloud-a');
+  assert.equal(saved.backup.drive.declined, undefined);
+  assert.equal(saved.backup.drive.unwritable, undefined);
+});
