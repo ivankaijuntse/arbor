@@ -3441,6 +3441,70 @@ test('Drive download-403 file is replaced, unwritable tag reported once, read-on
   assert.equal(saved.backup.drive.manifestId, manifestId);
 });
 
+test('Drive connect skips a read-only tagged folder and a writable-folder 403 is not called read-only', async t => {
+  const spaces = { a: driveSpace('a', 'Alpha'), b: driveSpace('b', 'Beta') };
+  const page = await driveSyncPage(t, { spaces, order: ['a', 'b'], currentId: 'a',
+    views: {}, helpHidden: true, backup: {} });
+  // The only tagged Arbor folder is a read-only share this account
+  // cannot add files to. Connecting with no configured folder must not
+  // loop back onto it (the old selection ignored capabilities): Arbor
+  // creates a fresh folder and backs up there, leaving it untouched.
+  await page.evaluate(() => {
+    Object.assign(window.__drive.files['cloud-folder'], {
+      ownedByMe: false, isAppAuthorized: true,
+      capabilities: { canAddChildren: false, canEdit: false } });
+  });
+  await backupMenu(page, 'Google Drive');
+  await page.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+  let saved = await storedStore(page);
+  assert.notEqual(saved.backup.drive.folderId, 'cloud-folder');
+  const folderId = saved.backup.drive.folderId;
+  assert.equal(await page.evaluate(id => Object.values(window.__drive.files)
+    .filter(f => f.parents?.includes(id)).length, folderId), 3);
+  assert.equal(await page.evaluate(() => Object.values(window.__drive.files)
+    .filter(f => f.parents?.includes('cloud-folder')).length), 0);
+  const manifestId = saved.backup.drive.manifestId;
+
+  // Now the fresh, writable folder's creates 403 with
+  // appNotAuthorizedToFile while the folder itself reports
+  // canAddChildren: the error must surface Drive's actual reason and
+  // must not falsely call the folder read-only. Alpha's existing file
+  // also 403s so the write goes through the create path.
+  await page.evaluate(id => {
+    window.__folderId = id;
+    const inner = window.fetch.bind(window);
+    const denied = reason => new Response(JSON.stringify({ error: {
+      message: 'The user has not granted the app access to the file.',
+      errors: [{ reason }] } }),
+      { status: 403, headers: { 'Content-Type': 'application/json' } });
+    window.fetch = async (url, options = {}) => {
+      const parsed = new URL(url), method = options.method || 'GET';
+      if (method === 'GET' && parsed.pathname === '/drive/v3/files/' + window.__folderId)
+        return new Response(JSON.stringify({ id: window.__folderId, ownedByMe: true,
+          isAppAuthorized: true,
+          capabilities: { canAddChildren: true, canEdit: true } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } });
+      if (parsed.pathname.startsWith('/upload/') && method === 'POST')
+        return denied('appNotAuthorizedToFile');
+      if (parsed.pathname.startsWith('/upload/') && method === 'PATCH')
+        return denied('insufficientFilePermissions');
+      return inner(url, options);
+    };
+  }, folderId);
+  await page.click(root);
+  await page.fill('#noteText', 'Alpha edited under app-not-authorized');
+  await page.waitForFunction(() =>
+    document.querySelector('#toast').textContent.includes('appNotAuthorizedToFile'));
+  const toast = await page.textContent('#toast');
+  assert.match(toast, /can accept new files/);
+  assert.doesNotMatch(toast, /read-only for this account/);
+  saved = await storedStore(page);
+  assert.equal(saved.spaces.a.nodes.root.text, 'Alpha edited under app-not-authorized');
+  assert.equal(saved.backup.drive.folderId, folderId);
+  assert.equal(saved.backup.drive.manifestId, manifestId);
+});
+
 test('Drive 403 creating a file in a fresh app-created folder surfaces the real reason', async t => {
   const spaces = { a: driveSpace('a', 'Alpha') };
   const page = await driveSyncPage(t, { spaces, order: ['a'], currentId: 'a',
@@ -3474,7 +3538,7 @@ test('Drive 403 creating a file in a fresh app-created folder surfaces the real 
   await page.waitForFunction(() =>
     document.querySelector('#toast').textContent.includes('insufficientFilePermissions'));
   const toast = await page.textContent('#toast');
-  assert.match(toast, /Drive said: insufficientFilePermissions: The user does not have sufficient permissions/);
+  assert.match(toast, /Drive said 403 insufficientFilePermissions: The user does not have sufficient permissions/);
   const saved = await storedStore(page);
   assert.equal(saved.spaces.a.nodes.root.title, 'Alpha');
   const folder = await page.evaluate(() => Object.values(window.__drive.files)

@@ -1454,17 +1454,48 @@ folder named" (mocked Drive, append-only). Owner live retest of Drive
 sync against the real folder after PR #84 remains owner-side and pending;
 it does not block these code follow-ups.
 
-**Drive 403 diagnostics (2026-12-19, board #128).** Owner live retest: the
-read-only-folder 403 persisted for a fresh Arbor-created folder on the same
-account, so the generic message alone was undiagnosable.
-`driveFolderReadOnly(cause)` now appends Drive's actual reason/message
-(`(Drive said: <reason>: <message>)`, whitespace-collapsed, capped) and
-preserves `reason`/`folderReadOnly` on the error; all four create-403 call
-sites pass the caught error. Space/manifest download failures go through
-`driveHttpError`, which likewise keeps the real message/reason instead of
-only the status number. Capability-check logic is unchanged here (board
-#127 owns it). Regression test: "Drive 403 creating a file in a fresh
-app-created folder surfaces the real reason" (mocked Drive: fresh folder
-reporting `canAddChildren`/`canEdit`/`isAppAuthorized`, first create 403s
-with `insufficientFilePermissions`; toast carries reason+message, local
-notes unchanged; append-only in `tests/arbor.test.cjs`).
+**Drive false read-only folder (2026-12-19, board #127).** Owner retest:
+the 403 "Arbor folder is read-only" error persisted with the same
+connected email, a folder Arbor created, and after trashing/deleting
+the original folder and letting Arbor create a fresh one. Root cause
+class in `js/backup.js`: `driveFolderReadOnly()` discarded Drive's
+actual 403 reason/message and labelled every non-quota create-file 403
+as a read-only folder without ever checking the folder's capabilities,
+and connect-time folder selection ignored
+`capabilities(canAddChildren)`/`isAppAuthorized`, so reconnecting after
+stopping backup could loop back onto a tagged read-only folder instead
+of creating a fresh one. Fix: folder listing/creation request
+`ownedByMe,isAppAuthorized,capabilities(canAddChildren,canEdit)`;
+with no configured folder, candidates that cannot accept children or
+are not app-authorized are skipped and a fresh folder is created (the
+read-only folder is left untouched; a configured folder is never
+switched silently). A create-file 403 now checks the folder itself
+(`driveCreateInFolder`): if it reports `canAddChildren`, one bounded
+retry covers app-authorization lag on a just-created folder, and a
+persistent failure surfaces Drive's actual status, reason (parsed from
+`errors[0].reason` or an ErrorInfo detail) and message without falsely
+claiming the folder is read-only; the read-only wording is kept only
+when capability does not prove the folder writable. Quota/rate-limit
+exclusions also cover `sharingRateLimitExceeded`/`RESOURCE_EXHAUSTED`.
+Regression test (append-only): "Drive connect skips a read-only tagged
+folder and a writable-folder 403 is not called read-only". Local suite
+not run in the builder worker (execution-risk restriction on the cloned
+tree); CI Chrome regression tests are the check of record. Owner live
+retest still needed: if it still fails, the toast now names Drive's
+actual 403 reason to act on.
+
+**Drive 403 diagnostics (2026-12-19, board #128, rebased board #136).**
+Owner live retest: the read-only-folder 403 persisted for a fresh
+Arbor-created folder on the same account, so the generic message alone
+was undiagnosable. PR #87 (board #127) landed the capability-aware
+`driveFolderReadOnly(cause)` first, so this change keeps only the parts
+unique to PR #88: space/manifest download failures go through
+`driveHttpError`, which keeps Drive's real message/reason (including an
+ErrorInfo detail reason) instead of only the status number, while the
+403/404 invalid/unreadable flags on space downloads are unchanged.
+Regression test: "Drive 403 creating a file in a fresh app-created
+folder surfaces the real reason" (mocked Drive: fresh folder reporting
+`canAddChildren`/`canEdit`/`isAppAuthorized`, create 403s with
+`insufficientFilePermissions`; toast carries `Drive said 403
+insufficientFilePermissions: ...`, local notes unchanged; append-only in
+`tests/arbor.test.cjs`).
