@@ -840,10 +840,20 @@ async function driveFetch(path, options = {}) {
   if (!response.ok) {
     const error = new Error(data?.error?.message || 'Google Drive returned ' + response.status + '.');
     error.status = response.status;
+    error.reason = data?.error?.errors?.[0]?.reason || data?.error?.status || '';
     throw error;
   }
   return data;
 }
+/* One unwritable/foreign/trashed file must not abort the whole sync. A 403
+   other than quota/rate limits means this account cannot write that file
+   (read-only share, another owner, drive.file scope), so callers replace it
+   with a fresh file in the folder and leave the old one untouched; quota
+   and rate-limit 403s would fail the replacement too and stay failures. */
+const driveUnwritable = e => e.status === 403 &&
+  !['storageQuotaExceeded', 'quotaExceeded', 'rateLimitExceeded',
+    'userRateLimitExceeded', 'dailyLimitExceeded'].includes(e.reason);
+const driveCanEdit = file => file?.capabilities?.canEdit !== false;
 function driveMeta(file) {
   const meta = { id: file.id, name: file.name };
   if (file.modifiedTime) meta.modifiedTime = file.modifiedTime;
@@ -876,6 +886,10 @@ async function downloadDriveSpace(file) {
   if (!response.ok) {
     const error = new Error('Google Drive returned ' + response.status + '.');
     error.status = response.status;
+    // Unreadable/foreign/trashed space file: skip it like a damaged one so
+    // the other spaces still sync and local notes are preserved. Auth and
+    // transient errors (401/429/5xx) still abort the sync.
+    if (response.status === 403 || response.status === 404) error.invalid = true;
     throw error;
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
@@ -1025,7 +1039,7 @@ async function listDriveFiles(folderId) {
   do {
     const found = await driveFetch('/drive/v3/files?' + new URLSearchParams({
       q: query, orderBy: 'createdTime', pageSize: '1000', spaces: 'drive',
-      fields: 'nextPageToken,files(id,name,createdTime,modifiedTime,size,md5Checksum,appProperties)',
+      fields: 'nextPageToken,files(id,name,createdTime,modifiedTime,size,md5Checksum,appProperties,capabilities(canEdit))',
       ...(pageToken ? { pageToken } : {}),
     }));
     files.push(...(found.files || []));
@@ -1505,6 +1519,7 @@ async function uploadDriveState(prep, desired) {
   drivePending = true;
   updateBackupStatus();
   let wrote = false;
+  const failures = [];
   const entryById = new Map(prep.entries.map(e => [e.spaceId, e]));
   for (const id of desired.active) {
     const s = store.spaces[id];
@@ -1531,10 +1546,29 @@ async function uploadDriveState(prep, desired) {
     const bytes = await SpaceCodec.fileBytes(s);
     let uploaded;
     try {
-      uploaded = await uploadDriveFile(id, name, bytes, fileId, 'active');
+      // A known read-only file (foreign/shared) is replaced, not patched;
+      // an unwritable/trashed one is replaced after the failed patch. The
+      // old file stays untouched and is remembered as declined so the next
+      // sync does not rediscover it as a remote change.
+      const replace = fileId && entry?.file?.id === fileId && !driveCanEdit(entry.file);
+      try {
+        uploaded = await uploadDriveFile(id, name, bytes, replace ? null : fileId, 'active');
+      } catch (e) {
+        if (!fileId || replace || (e.status !== 404 && !driveUnwritable(e))) throw e;
+        uploaded = await uploadDriveFile(id, name, bytes, null, 'active');
+      }
+      if (fileId && uploaded.id !== fileId) {
+        config.declined = config.declined || {};
+        const old = entry?.file?.id === fileId ? entry.file : config.files[id];
+        config.declined[fileId] = { spaceId: id,
+          ...(old ? driveMeta({ ...old, id: fileId }) : { id: fileId }),
+          role: old?.appProperties?.arborRole || old?.role || 'active' };
+        delete config.declined[fileId].name;
+      }
     } catch (e) {
-      if (e.status !== 404 || !fileId) throw e;
-      uploaded = await uploadDriveFile(id, name, bytes, null, 'active');
+      if (e.status === 401) throw e;   // expired token: pause, do not churn
+      failures.push(e);   // quota/unwritable folder: keep syncing other spaces
+      continue;
     }
     if (driveState !== 'on') return false;   // stopped while uploading
     config.files[id] = { ...driveMeta({ ...uploaded, name: uploaded.name || name }),
@@ -1544,12 +1578,14 @@ async function uploadDriveState(prep, desired) {
     wrote = true;
   }
   const tag = async (file, spaceId, role) => {
-    if (!file || file.appProperties?.arborRole === role) return;
+    if (!file || !driveCanEdit(file) || file.appProperties?.arborRole === role) return;
     let updated;
     try {
       updated = await patchDriveRole(file, spaceId, role);
     } catch (e) {
-      if (e.status === 404 && role === 'backup') return;   // already gone in Drive
+      // Gone, unwritable/foreign, or quota: the manifest is the authority
+      // for active vs backup-only, so a failed role tag never aborts sync.
+      if (e.status === 404 || e.status === 403) return;
       throw e;
     }
     const meta = { ...driveMeta({ ...updated, name: updated.name || file.name }), role };
@@ -1569,12 +1605,27 @@ async function uploadDriveState(prep, desired) {
     if (desired.backupOnly.includes(e.spaceId)) await tag(e.file, e.spaceId, 'backup');
     else if (desired.active.includes(e.spaceId)) await tag(e.file, e.spaceId, 'active');
   }
+  if (failures.length) {
+    // Some spaces did not upload (quota/unwritable folder): do not commit
+    // a manifest claiming them, but persist what did upload and report.
+    await saveNow();
+    throw failures[0];
+  }
   if (!prep.manifest || !manifestSameSemantic(desired.manifest, prep.manifest)) {
     let uploaded;
+    const replaceManifest = config.manifestId &&
+      prep.manifestFile?.id === config.manifestId && !driveCanEdit(prep.manifestFile);
     try {
-      uploaded = await uploadDriveManifest(desired.manifest, config.manifestId);
+      uploaded = await uploadDriveManifest(desired.manifest,
+        replaceManifest ? null : config.manifestId);
     } catch (e) {
-      if (e.status !== 404 || !config.manifestId) throw e;
+      if (!config.manifestId || replaceManifest ||
+          (e.status !== 404 && !driveUnwritable(e))) {
+        await saveNow();   // persist space uploads that already landed
+        throw e;
+      }
+      // Unwritable/trashed manifest: a fresh one in the folder becomes the
+      // authority (newest manifest wins); the old file is left untouched.
       uploaded = await uploadDriveManifest(desired.manifest, null);
     }
     config.manifestId = uploaded.id;
