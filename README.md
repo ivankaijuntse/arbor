@@ -426,3 +426,10 @@ Deleted and both backup destinations (Google Drive is mocked, never real). Runni
 
 Before contributing, read [NOTES.md](NOTES.md) for the code map and decisions.
 Record each project action there and update any affected guides in the same PR.
+
+## Tutorial
+
+The first time you open Arbor in a browser, a short walkthrough covers
+notes, branches, opposition, Tidy, spaces, search, sharing and backups.
+Skip it or step through it; it will not appear again on its own.
+Choose **Tutorial** in the spaces menu to replay it any time.

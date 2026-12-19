@@ -51,6 +51,7 @@ function openSpacesMenu() {
     ...(preview ? [] : [{ text: 'Recently Deleted', run: openTrash }]),
     { text: 'Space statistics', run: openStats },
     { text: 'Present', run: startPresent },
+    { text: 'Tutorial', run: openTutorial },
     { text: 'Export as', hint: '›', run: () => showMenu([
       { label: 'Export as' },
       { text: 'Markdown', hint: '.md', run: () => downloadBlob(new Blob([exportMarkdown()], { type: 'text/markdown' }), exportBase() + '.md') },

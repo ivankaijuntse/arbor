@@ -467,3 +467,11 @@ body.file-over #dropHint { display: grid; }
   body.previewing #toast { top: 18px; }
   #pickBar { top: 66px; right: 10px; }
 }
+
+/* First-visit walkthrough (js/tutorial.js); a native dialog like the others. */
+#tutorialDialog { width: min(470px, calc(100% - 24px)); padding: 20px; color: var(--ink); background: var(--paper); }
+#tutorialDialog::backdrop { background: var(--backdrop); }
+#tutorialDialog h2 { font: 400 24px var(--serif); margin: 4px 0 8px; }
+#tutorialText { margin: 0 0 16px; font-size: 14px; line-height: 1.6; color: var(--ink-soft); }
+.tutorial-actions { align-items: center; }
+.tutorial-actions .spacer { flex: 1; }

@@ -50,15 +50,21 @@ test('app files parse, load in order and match the content security policy', () 
   assert.equal(html.toLowerCase().split('<script').length - 1, srcs.length, 'No inline scripts');
   assert.deepEqual(srcs, ['js/theme.js', 'js/codec.js', 'js/store.js', 'js/layout.js',
     'js/render.js', 'js/panel.js', 'js/canvas.js', 'js/search.js', 'js/spaces.js',
-    'js/backup.js', 'js/boot.js']);
+    'js/backup.js', 'js/tutorial.js', 'js/boot.js']);
   for (const src of srcs) new Script(readFileSync(join(rootDir, src), 'utf8'));
 });
 
 // Each context has its own storage. Only the handoff test shares one between tabs.
 async function profile(t, options = {}) {
-  const context = await browser.newContext({ reducedMotion: 'reduce', colorScheme: 'light', ...options });
+  const { tutorial = false, ...contextOptions } = options;
+  const context = await browser.newContext({ reducedMotion: 'reduce', colorScheme: 'light', ...contextOptions });
   context.setDefaultTimeout(10000);
-  await context.addInitScript(() => { window.showDirectoryPicker = undefined; });
+  // Most tests are not about onboarding: mark the first-visit tutorial seen
+  // so its dialog does not cover the canvas. { tutorial: true } opts out.
+  await context.addInitScript(showTutorial => {
+    window.showDirectoryPicker = undefined;
+    if (!showTutorial) try { localStorage.setItem('arbor.tutorial.v1', '1'); } catch {}
+  }, tutorial);
   const errors = [];
   context.on('page', page => {
     page.on('pageerror', error => errors.push(error.message));
@@ -3683,4 +3689,51 @@ test('Drive role-tag and manifest-update payloads are exact; fieldNotWritable is
   assert.equal(saved.backup.drive.files.a.id, 'cloud-a');
   assert.equal(saved.backup.drive.declined, undefined);
   assert.equal(saved.backup.drive.unwritable, undefined);
+});
+
+test('first visit shows the walkthrough once; dismiss persists, spaces menu replays, returning users are not interrupted', async t => {
+  const context = await profile(t, { tutorial: true });
+  const page = await context.newPage();
+  await page.goto(url);
+  await editable(page);
+  await page.waitForSelector('#tutorialDialog[open]');
+  assert.match(await page.textContent('#tutorialCount'), /1 of 8/);
+  assert.match(await page.textContent('#tutorialTitle'), /Welcome to Arbor/);
+  // Back is disabled on the first step; Next walks, Back returns.
+  assert.equal(await page.isDisabled('#tutorialBack'), true);
+  await page.click('#tutorialNext');
+  assert.match(await page.textContent('#tutorialTitle'), /Branch and connect/);
+  await page.click('#tutorialBack');
+  assert.match(await page.textContent('#tutorialTitle'), /Welcome to Arbor/);
+  // Walk to the end: the last step offers Done, not Skip/Next.
+  for (let i = 0; i < 7; i++) await page.click('#tutorialNext');
+  assert.match(await page.textContent('#tutorialCount'), /8 of 8/);
+  assert.equal(await page.textContent('#tutorialNext'), 'Done');
+  assert.equal(await page.isVisible('#tutorialSkip'), false);
+  await page.click('#tutorialNext');
+  assert.equal(await page.evaluate(() => document.querySelector('#tutorialDialog').open), false);
+  assert.equal(await page.evaluate(() => localStorage.getItem('arbor.tutorial.v1')), '1');
+  // Dismissal persists across reloads, and local notes were untouched.
+  await page.reload();
+  await editable(page);
+  assert.equal(await page.evaluate(() => document.querySelector('#tutorialDialog').open), false);
+  // Replay from the spaces menu, then Skip dismisses it again.
+  await menu(page, 'Tutorial');
+  await page.waitForSelector('#tutorialDialog[open]');
+  await page.click('#tutorialSkip');
+  assert.equal(await page.evaluate(() => document.querySelector('#tutorialDialog').open), false);
+
+  // A returning browser (saved store, no tutorial record) is never
+  // interrupted; it is marked seen instead.
+  const returning = await profile(t, { tutorial: true });
+  const old = await returning.newPage();
+  await old.goto(url + 'fixture');
+  await old.evaluate(k => {
+    const s = { id: 's', name: 'Old space', rootId: null, nodes: {}, oppositions: [], tieNotes: {} };
+    localStorage.setItem(k, JSON.stringify({ spaces: { s }, currentId: 's', order: ['s'], views: {}, helpHidden: true }));
+  }, key);
+  await old.goto(url);
+  await editable(old);
+  assert.equal(await old.evaluate(() => document.querySelector('#tutorialDialog').open), false);
+  assert.equal(await old.evaluate(() => localStorage.getItem('arbor.tutorial.v1')), '1');
 });
