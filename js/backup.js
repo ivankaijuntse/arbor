@@ -840,7 +840,14 @@ async function driveFetch(path, options = {}) {
   if (!response.ok) {
     const error = new Error(data?.error?.message || 'Google Drive returned ' + response.status + '.');
     error.status = response.status;
-    error.reason = data?.error?.errors?.[0]?.reason || data?.error?.status || '';
+    // Drive reports the machine-readable reason in errors[0].reason, or
+    // in an ErrorInfo detail in the newer error format; keep both the
+    // reason and Drive's own message for diagnostics instead of
+    // guessing a cause from the status alone.
+    error.reason = data?.error?.errors?.[0]?.reason ||
+      data?.error?.details?.find(d => d?.reason)?.reason ||
+      data?.error?.status || '';
+    error.driveMessage = data?.error?.message || '';
     throw error;
   }
   return data;
@@ -852,17 +859,63 @@ async function driveFetch(path, options = {}) {
    and rate-limit 403s would fail the replacement too and stay failures. */
 const driveUnwritable = e => e.status === 403 &&
   !['storageQuotaExceeded', 'quotaExceeded', 'rateLimitExceeded',
-    'userRateLimitExceeded', 'dailyLimitExceeded'].includes(e.reason);
+    'userRateLimitExceeded', 'dailyLimitExceeded', 'sharingRateLimitExceeded',
+    'RESOURCE_EXHAUSTED'].includes(e.reason);
 const driveCanEdit = file => file?.capabilities?.canEdit !== false;
-/* Creating a fresh file in the folder also got a permission 403: the
-   folder itself is read-only for this account. Say that plainly instead
-   of surfacing the raw Drive error. */
-function driveFolderReadOnly() {
-  const error = new Error('the Arbor folder in Google Drive is read-only for this account, ' +
-    'so Arbor cannot write to it. Ask the folder owner for edit access, or stop Google ' +
-    'Drive backup and connect again to use a folder you can edit. Local notes are unchanged.');
+/* A create-file 403 is not by itself proof the folder is read-only: on
+   a fresh Arbor-created folder in the same account it also fires for
+   app-authorization lag and other Drive refusals, and calling that
+   folder read-only sends the owner chasing sharing settings that are
+   already correct. Only claim read-only when the folder's own
+   capabilities do not prove it can accept children, and always surface
+   Drive's actual reason and message. */
+function driveFolderReadOnly(cause) {
+  const detail = cause ? ' Drive said ' + (cause.status || 403) +
+    (cause.reason ? ' ' + cause.reason : '') +
+    ((cause.driveMessage || cause.message)
+      ? ': ' + (cause.driveMessage || cause.message) : '') + '.' : '';
+  const error = new Error(cause?.folderCanAddChildren === true
+    ? 'Google Drive refused to create a file in the Arbor folder even though ' +
+      'the folder reports it can accept new files, so Arbor cannot back up ' +
+      'there yet.' + detail + ' Local notes are unchanged. Try reconnecting ' +
+      'Google Drive; if it persists, report this message.'
+    : 'the Arbor folder in Google Drive is read-only for this account, ' +
+      'so Arbor cannot write to it.' + detail + ' Ask the folder owner for ' +
+      'edit access, or stop Google Drive backup and connect again to use a ' +
+      'folder you can edit. Local notes are unchanged.');
   error.status = 403;
+  error.reason = cause?.reason || '';
   return error;
+}
+async function driveFolderInfo(folderId) {
+  try {
+    return await driveFetch('/drive/v3/files/' + encodeURIComponent(folderId) +
+      '?fields=id,name,ownedByMe,isAppAuthorized,capabilities(canAddChildren,canEdit)');
+  } catch (e) { return null; }
+}
+/* Create a fresh file in the Arbor folder. If Drive 403s but the folder
+   itself reports canAddChildren, this is not a read-only folder: on a
+   just-created folder the app-authorization can lag the folder create,
+   so retry once after a short pause before failing with the real
+   reason attached for driveFolderReadOnly. */
+async function driveCreateInFolder(create) {
+  try {
+    return await create();
+  } catch (e) {
+    if (!driveUnwritable(e)) throw e;
+    const folder = await driveFolderInfo(store.backup.drive.folderId);
+    e.folderCanAddChildren = folder?.capabilities?.canAddChildren;
+    if (e.folderCanAddChildren !== true ||
+        !['appNotAuthorizedToFile', 'insufficientFilePermissions', '']
+          .includes(e.reason || '')) throw e;
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    try {
+      return await create();
+    } catch (e2) {
+      e2.folderCanAddChildren = true;
+      throw e2;
+    }
+  }
 }
 let driveSkippedNote = '';   // unwritable-file note for the adopt/reverse toast
 function driveMeta(file) {
@@ -1496,12 +1549,14 @@ async function uploadDriveFile(spaceId, name, bytes, fileId, role = 'active') {
     bytes,
     `\r\n--${boundary}--`,
   ]);
-  return driveFetch('/upload/drive/v3/files' + (fileId ? '/' + encodeURIComponent(fileId) : '') +
+  const send = () => driveFetch('/upload/drive/v3/files' +
+    (fileId ? '/' + encodeURIComponent(fileId) : '') +
     '?uploadType=multipart&fields=id,name,modifiedTime,size,md5Checksum,appProperties', {
     method: fileId ? 'PATCH' : 'POST',
     headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
     body,
   });
+  return fileId ? send() : driveCreateInFolder(send);
 }
 async function uploadDriveManifest(manifest, fileId) {
   const boundary = 'arbor-' + Math.random().toString(36).slice(2);
@@ -1514,12 +1569,14 @@ async function uploadDriveManifest(manifest, fileId) {
     JSON.stringify(manifest),
     `\r\n--${boundary}--`,
   ]);
-  return driveFetch('/upload/drive/v3/files' + (fileId ? '/' + encodeURIComponent(fileId) : '') +
+  const send = () => driveFetch('/upload/drive/v3/files' +
+    (fileId ? '/' + encodeURIComponent(fileId) : '') +
     '?uploadType=multipart&fields=id,name,modifiedTime,size,md5Checksum,appProperties', {
     method: fileId ? 'PATCH' : 'POST',
     headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
     body,
   });
+  return fileId ? send() : driveCreateInFolder(send);
 }
 async function patchDriveRole(file, spaceId, role) {
   return driveFetch('/drive/v3/files/' + encodeURIComponent(file.id) +
@@ -1586,14 +1643,14 @@ async function uploadDriveState(prep, desired) {
         uploaded = await uploadDriveFile(id, name, bytes, replace ? null : fileId, 'active');
       } catch (e) {
         if (!fileId || replace) {
-          if (driveUnwritable(e)) throw driveFolderReadOnly();
+          if (driveUnwritable(e)) throw driveFolderReadOnly(e);
           throw e;
         }
         if (e.status !== 404 && !driveUnwritable(e)) throw e;
         try {
           uploaded = await uploadDriveFile(id, name, bytes, null, 'active');
         } catch (e2) {
-          if (driveUnwritable(e2)) throw driveFolderReadOnly();
+          if (driveUnwritable(e2)) throw driveFolderReadOnly(e2);
           throw e2;
         }
       }
@@ -1676,7 +1733,7 @@ async function uploadDriveState(prep, desired) {
           (e.status !== 404 && !driveUnwritable(e))) {
         await saveNow();   // persist space uploads that already landed
         if ((!config.manifestId || replaceManifest) && driveUnwritable(e)) {
-          throw driveFolderReadOnly();
+          throw driveFolderReadOnly(e);
         }
         throw e;
       }
@@ -1686,7 +1743,7 @@ async function uploadDriveState(prep, desired) {
         uploaded = await uploadDriveManifest(desired.manifest, null);
       } catch (e2) {
         await saveNow();
-        if (driveUnwritable(e2)) throw driveFolderReadOnly();
+        if (driveUnwritable(e2)) throw driveFolderReadOnly(e2);
         throw e2;
       }
     }
@@ -1865,23 +1922,35 @@ async function driveSync(mode, lockHeld = false) {
         const query = "mimeType = 'application/vnd.google-apps.folder' and trashed = false " +
           "and appProperties has { key = 'arborBackupFolder' and value = '1' }";
         const found = await driveFetch('/drive/v3/files?' + new URLSearchParams({
-          q: query, fields: 'files(id,name,createdTime)', orderBy: 'createdTime',
-          pageSize: '100', spaces: 'drive',
+          q: query, orderBy: 'createdTime', pageSize: '100', spaces: 'drive',
+          fields: 'files(id,name,createdTime,ownedByMe,isAppAuthorized,' +
+            'capabilities(canAddChildren,canEdit))',
         }));
         const folders = found.files || [];
+        // A tagged folder this account cannot add files to (read-only
+        // share) or that this app is not authorized for can never take
+        // a backup. Reconnecting after stopping backup must not loop
+        // back onto it: skip it and create a fresh folder instead,
+        // leaving the read-only folder untouched. A configured folder
+        // is never switched silently, though; its write failure is
+        // reported with the folder capability checked.
+        const usable = folders.filter(f =>
+          f.capabilities?.canAddChildren !== false && f.isAppAuthorized !== false);
         if (previous?.folderId && !folders.some(f => f.id === previous.folderId) &&
             !confirm('Your Arbor folder was not found in this Google account. ' +
               'It may be a different account, or the folder was deleted. ' +
-              (folders.length
+              (usable.length
                 ? 'Use the Arbor folder found in this account instead?'
                 : 'Create a new Arbor folder in this account and upload this device?'))) {
           const error = new Error('Arbor folder not found in this Google account.');
           error.driveFolderMissing = true;
           throw error;
         }
-        folderId = folders.some(f => f.id === previous?.folderId) ? previous.folderId : folders[0]?.id;
+        folderId = folders.some(f => f.id === previous?.folderId)
+          ? previous.folderId : usable[0]?.id;
         if (!folderId) {
-          const created = await driveFetch('/drive/v3/files?fields=id,name', {
+          const created = await driveFetch('/drive/v3/files?fields=' +
+            'id,name,ownedByMe,isAppAuthorized,capabilities(canAddChildren,canEdit)', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name: 'Arbor', mimeType: 'application/vnd.google-apps.folder',
