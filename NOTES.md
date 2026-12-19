@@ -1548,3 +1548,23 @@ bubble click/drag/select are untouched, and the line hit cursor is now
 "left-clicking a connection opens the same menu as right-clicking it"
 (left menu items, right-click identical, drag-from-line pans with no menu,
 bubble click still opens the note).
+
+**Walkthrough tutorial on first visit (2026-12-19, board #157).**
+`js/tutorial.js` (loaded between `backup.js` and `boot.js`) shows an
+eight-step native dialog (`#tutorialDialog` in `index.html`) covering
+canvas/notes, branching/connecting, opposition/collapse/focus/pin/color,
+Tidy/Auto tidy/selection/undo, spaces/folders/search/import,
+Present/Export/statistics, sharing (link/file/password), and
+data/backup/Recently Deleted/version history. It auto-shows only when
+the browser has neither the `arbor.tutorial.v1` localStorage record nor
+a saved store at load (`hasSaved` from `loadStore`): a returning
+browser is marked seen instead of interrupted, and shared-link
+previews and recovery are never covered. Skip/Done/Esc/backdrop all
+record the key; the spaces menu **Tutorial** item (`openTutorial`)
+replays it. It touches no notes or store data. Test harness:
+`profile(t)` marks the tutorial seen by default so the dialog does not
+cover other tests; `{ tutorial: true }` opts out, and the appended
+regression test pins first-visit show/walk/dismiss-persist/replay and
+the returning-user no-show. Local suite not run in the builder worker
+(execution-risk restriction on the cloned tree); CI Chrome regression
+tests are the check of record.

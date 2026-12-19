@@ -429,3 +429,10 @@ Record each project action there and update any affected guides in the same PR.
 
 Click a connection or opposition line to open its menu (describe or remove
 it); right-clicking the line opens the same menu.
+
+## Tutorial
+
+The first time you open Arbor in a browser, a short walkthrough covers
+notes, branches, opposition, Tidy, spaces, search, sharing and backups.
+Skip it or step through it; it will not appear again on its own.
+Choose **Tutorial** in the spaces menu to replay it any time.
