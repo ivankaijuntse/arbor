@@ -1548,9 +1548,13 @@ async function uploadDriveFile(spaceId, name, bytes, fileId, role = 'active') {
   // shortcut: multipart upload, which Google recommends under 5 MB; switch
   // to resumable uploads if a space file grows past that.
   const boundary = 'arbor-' + Math.random().toString(36).slice(2);
-  const metadata = { name, trashed: false,
-    ...(fileId ? {} : { parents: [store.backup.drive.folderId], mimeType: 'application/octet-stream' }),
-    appProperties: { arborBackupFile: '1', arborSpaceId: spaceId, arborRole: role } };
+  // Writable-field allowlist per operation: `trashed` is writable only
+  // on update (untrash); in a create body Drive 403s fieldNotWritable.
+  const metadata = fileId
+    ? { name, trashed: false,
+        appProperties: { arborBackupFile: '1', arborSpaceId: spaceId, arborRole: role } }
+    : { name, parents: [store.backup.drive.folderId], mimeType: 'application/octet-stream',
+        appProperties: { arborBackupFile: '1', arborSpaceId: spaceId, arborRole: role } };
   const body = new Blob([
     `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
     `--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`,
@@ -1568,9 +1572,10 @@ async function uploadDriveFile(spaceId, name, bytes, fileId, role = 'active') {
 }
 async function uploadDriveManifest(manifest, fileId) {
   const boundary = 'arbor-' + Math.random().toString(36).slice(2);
-  const metadata = { name: DRIVE_MANIFEST_NAME, trashed: false,
-    ...(fileId ? {} : { parents: [store.backup.drive.folderId], mimeType: 'application/json' }),
-    appProperties: { arborSyncManifest: '1' } };
+  const metadata = fileId
+    ? { name: DRIVE_MANIFEST_NAME, trashed: false, appProperties: { arborSyncManifest: '1' } }
+    : { name: DRIVE_MANIFEST_NAME, parents: [store.backup.drive.folderId],
+        mimeType: 'application/json', appProperties: { arborSyncManifest: '1' } };
   const body = new Blob([
     `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
     `--${boundary}\r\nContent-Type: application/json\r\n\r\n`,

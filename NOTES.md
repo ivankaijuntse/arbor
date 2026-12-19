@@ -1499,3 +1499,24 @@ folder surfaces the real reason" (mocked Drive: fresh folder reporting
 `insufficientFilePermissions`; toast carries `Drive said 403
 insufficientFilePermissions: ...`, local notes unchanged; append-only in
 `tests/arbor.test.cjs`).
+
+**Drive fieldNotWritable payload fix (2026-12-19, board #137).** Owner
+live retest after PR #87/#88: creating a file in the fresh Arbor folder
+403'd `fieldNotWritable` ("resource body includes fields not directly
+writable") even though the folder reported `canAddChildren`. Root field:
+`trashed: false` in the multipart **create** metadata of
+`uploadDriveFile`/`uploadDriveManifest` (`js/backup.js`) — Drive accepts
+`trashed` only on update (untrash), never on create; the folder create
+(no `trashed`) succeeded, then the first space-file create failed.
+Fix: metadata is now built per operation from the writable allowlist —
+create: `name`, `parents`, `mimeType`, `appProperties`; update: `name`,
+`trashed: false`, `appProperties` (untrash on update kept). Folder
+create and role-tag PATCH already sent only writable fields.
+Regression test (append-only): "Drive create/update payloads use only
+writable fields (no trashed on create)" — strict mock 403s
+`fieldNotWritable` on any non-allowlisted field and asserts the exact
+metadata key sets for folder/space/manifest creates and update PATCHes;
+the permissive mocks had hidden this. Local suite not run in the
+builder worker (execution-risk restriction on the cloned tree); CI
+Chrome regression tests are the check of record. Owner live retest
+still needed.
