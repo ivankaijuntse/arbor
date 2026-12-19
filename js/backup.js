@@ -49,6 +49,7 @@ var backupReminder = false;   // weekly download reminder, shown in the top bar
 const backupWritten = new Map();   // spaceId -> file contents written this visit
 const driveWritten = new Map();   // same, for Google Drive
 let gisPromise = null;
+let driveConsentNeeded = false;   // set after a denied sign-in so the next try asks for consent again
 
 function arborDb(mode, fn) {
   return new Promise((resolve, reject) => {
@@ -748,12 +749,23 @@ async function connectDrive() {
       client_id: GOOGLE_DRIVE_CLIENT_ID,
       scope: DRIVE_SCOPE,
       callback: async response => {
-        if (response.error || !response.access_token ||
-            (google.accounts.oauth2.hasGrantedAllScopes &&
-             !google.accounts.oauth2.hasGrantedAllScopes(response, DRIVE_SCOPE))) {
-          toast('Google Drive sign-in failed. Backups are unchanged.');
+        const scopeMissing = !response.error && response.access_token &&
+          google.accounts.oauth2.hasGrantedAllScopes &&
+          !google.accounts.oauth2.hasGrantedAllScopes(response, DRIVE_SCOPE);
+        if (response.error || !response.access_token || scopeMissing) {
+          // Name the failure: a generic toast left the owner with nothing
+          // to act on (access_denied while the OAuth app is in Testing
+          // means this account is not a test user yet).
+          driveConsentNeeded = true;
+          toast(scopeMissing
+            ? 'Google Drive permission wasn’t granted. Connect again and allow Drive access. Backups are unchanged.'
+            : 'Google Drive sign-in failed (' + (response.error || 'no token') + ').' +
+              (response.error === 'access_denied'
+                ? ' This Google account can’t use Arbor yet: while the app is in Testing, the owner must add it as a test user or publish the app.'
+                : '') + ' Backups are unchanged.');
           return;
         }
+        driveConsentNeeded = false;
         driveToken = response.access_token;
         driveTokenExpiry = Date.now() + (response.expires_in || 3600) * 1000;
         clearTimeout(driveExpiryTimer);
@@ -764,6 +776,14 @@ async function connectDrive() {
         updateBackupStatus();
         try {
           await driveSync('connect');
+          if (driveState === 'connecting') {
+            // The check never ran (this tab started watching, a preview
+            // opened, another sync was busy): don't sit on Connecting.
+            drivePending = false;
+            driveState = driveConfigured() ? 'paused' : 'off';
+            updateBackupStatus();
+            toast('Google Drive backup paused. Reconnect from Back up.');
+          }
         } catch (e) {
           drivePending = false;
           if (e.status === 401) {
@@ -776,17 +796,19 @@ async function connectDrive() {
             driveFailed = true; updateBackupStatus();
             toast(e.damagedManifest
               ? 'Google Drive sync is paused: the Arbor sync manifest in Drive is damaged. Nothing was overwritten.'
-              : 'Google Drive backup failed: ' + e.message);
+              : 'Google Drive backup failed' + (e.status ? ' (' + e.status + ')' : '') + ': ' + e.message);
           }
         }
       },
       error_callback: error => {
-        toast(error?.type === 'popup_closed' || error?.type === 'popup_failed_to_open'
-          ? 'Google Drive sign-in was cancelled. Backups are unchanged.'
-          : 'Google Drive sign-in failed. Backups are unchanged.');
+        toast(error?.type === 'popup_failed_to_open'
+          ? 'Google Drive sign-in popup was blocked. Allow popups for this site and try again. Backups are unchanged.'
+          : error?.type === 'popup_closed'
+            ? 'Google Drive sign-in was cancelled. Backups are unchanged.'
+            : 'Google Drive sign-in failed' + (error?.type ? ' (' + error.type + ')' : '') + '. Backups are unchanged.');
       },
     });
-    client.requestAccessToken({ prompt: driveConfigured() ? '' : 'consent' });
+    client.requestAccessToken({ prompt: driveConsentNeeded || !driveConfigured() ? 'consent' : '' });
   } catch (e) {
     toast(e.message || 'Google Drive sign-in failed. Backups are unchanged.');
   }
@@ -995,12 +1017,21 @@ async function listDriveFiles(folderId) {
   const query = `'${folderId}' in parents and trashed = false and ` +
     "(appProperties has { key = 'arborBackupFile' and value = '1' } or " +
     "appProperties has { key = 'arborSyncManifest' and value = '1' })";
-  // shortcut: first 1,000 files only; paginate if a folder ever holds more.
-  const found = await driveFetch('/drive/v3/files?' + new URLSearchParams({
-    q: query, orderBy: 'createdTime', pageSize: '1000', spaces: 'drive',
-    fields: 'files(id,name,createdTime,modifiedTime,size,md5Checksum,appProperties)',
-  }));
-  return found.files || [];
+  // Follow nextPageToken: stopping at the first page could miss the
+  // manifest (created after the space files) in a large folder and
+  // misread the save as a pre-manifest one.
+  const files = [];
+  let pageToken = null;
+  do {
+    const found = await driveFetch('/drive/v3/files?' + new URLSearchParams({
+      q: query, orderBy: 'createdTime', pageSize: '1000', spaces: 'drive',
+      fields: 'nextPageToken,files(id,name,createdTime,modifiedTime,size,md5Checksum,appProperties)',
+      ...(pageToken ? { pageToken } : {}),
+    }));
+    files.push(...(found.files || []));
+    pageToken = found.nextPageToken || null;
+  } while (pageToken);
+  return files;
 }
 
 /* Inspect the cloud save without changing anything. Downloads only active
@@ -1722,6 +1753,16 @@ async function driveSync(mode, lockHeld = false) {
           pageSize: '100', spaces: 'drive',
         }));
         const folders = found.files || [];
+        if (previous?.folderId && !folders.some(f => f.id === previous.folderId) &&
+            !confirm('Your Arbor folder was not found in this Google account. ' +
+              'It may be a different account, or the folder was deleted. ' +
+              (folders.length
+                ? 'Use the Arbor folder found in this account instead?'
+                : 'Create a new Arbor folder in this account and upload this device?'))) {
+          const error = new Error('Arbor folder not found in this Google account.');
+          error.driveFolderMissing = true;
+          throw error;
+        }
         folderId = folders.some(f => f.id === previous?.folderId) ? previous.folderId : folders[0]?.id;
         if (!folderId) {
           const created = await driveFetch('/drive/v3/files?fields=id,name', {
@@ -1807,7 +1848,12 @@ async function driveSync(mode, lockHeld = false) {
       return;
     }
     drivePending = false;
-    if (e.status === 401) {
+    if (e.driveFolderMissing) {
+      pauseDrive();
+      driveState = 'paused';
+      updateBackupStatus();
+      toast('Google Drive backup paused: your Arbor folder was not found in this Google account. Nothing was changed. Reconnect with the account that has it, or confirm to switch folders.');
+    } else if (e.status === 401) {
       pauseDrive();
       driveState = 'paused';
       updateBackupStatus();
@@ -1826,11 +1872,16 @@ async function driveSync(mode, lockHeld = false) {
       if (driveState === 'connecting') driveState = driveConfigured() ? 'paused' : 'off';
       updateBackupStatus();
       if (mode === 'connect') throw e;
-      if (mode === 'upload') toast('Google Drive backup failed: ' + e.message);
+      if (mode === 'upload') toast('Google Drive backup failed' + (e.status ? ' (' + e.status + ')' : '') + ': ' + e.message);
       // Poll/focus failures only show in the status; no toast spam.
     }
   } finally {
     driveSyncBusy = false;
+    // Poll whenever Drive is on, not only after a fully successful
+    // upload, and retry work that arrived while this sync was busy
+    // instead of leaving it pending until the next edit.
+    if (driveState === 'on') startDrivePoll();
+    if (drivePending && driveState === 'on' && driveTokenValid() && !driveDialogOpen) scheduleBackup();
     updateBackupStatus();
   }
 }

@@ -722,6 +722,47 @@ test('Auto tidy leaves unconnected notes where the user put them', async t => {
   assert.deepEqual(await readGraph(page), after);
 });
 
+test('adding an unattached note under Auto tidy moves no existing notes', async t => {
+  // Six chains of four: a loose note used to be ring-seeded during Auto tidy
+  // and act as an obstacle that pushed the k1 branch aside.
+  const rows = [['a', [], 0, 0]];
+  for (let i = 0; i < 6; i++) {
+    let parent = 'a';
+    for (let j = 0; j < 4; j++) { rows.push(['k' + i + '_' + j, [parent], i * 50, j * 50]); parent = 'k' + i + '_' + j; }
+  }
+  const page = await layoutExample(t, rows, [], { x: 640, y: 360, k: 1 });
+  await page.click('#autoTidyBtn');
+  const before = await readGraph(page);
+  const existing = async () => {
+    const nodes = await readGraph(page);
+    return Object.fromEntries(Object.keys(before).map(id => [id, nodes[id]]));
+  };
+  await page.mouse.click(1100, 600);   // empty canvas, far from the tree
+  let nodes = await readGraph(page);
+  assert.equal(Object.keys(nodes).length, Object.keys(before).length + 1);
+  assert.deepEqual(await existing(), before);
+  await page.fill('#noteTitle', 'loose');
+  await page.click('#panelClose');   // finishing the title re-tidies too
+  assert.deepEqual(await existing(), before);
+  // Clicking just beside k5_0 would overlap it: only the new note shifts clear.
+  const near = before.k5_0;
+  await page.mouse.click(640 + near.x - 40, 360 + near.y);
+  nodes = await readGraph(page);
+  assert.equal(Object.keys(nodes).length, Object.keys(before).length + 2);
+  assert.deepEqual(await existing(), before);
+  const added = Object.values(nodes).filter(n => !before[n.id] && n.title !== 'loose');
+  assert.equal(added.length, 1);
+  assert.deepEqual([added[0].parents, added[0].children], [[], []]);
+  assert.ok(Math.hypot(added[0].x - (near.x - 40), added[0].y - near.y) > 1, 'new note shifted clear');
+  const radii = await page.locator('.node').evaluateAll(all => Object.fromEntries(
+    all.map(el => [el.dataset.id, Number(el.querySelector('.body').getAttribute('r'))])));
+  for (const n of Object.values(nodes)) {
+    if (n.id === added[0].id) continue;
+    assert.ok(Math.hypot(n.x - added[0].x, n.y - added[0].y) >= radii[n.id] + radii[added[0].id] + 15.99,
+      'new note clear of ' + n.id);
+  }
+});
+
 test('Auto tidy separates stacked roots once, using title sizes and preserving shared branches', async t => {
   const page = await layoutExample(t, [
     ['a', [], 0, 0], ['largeTitleHere', [], 0, 0], ['c', [], 0, 0], ['d', [], 0, 0],
@@ -1297,9 +1338,15 @@ async function driveSyncPage(t, local) {
     route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: backupSource }));
   await context.route('https://accounts.google.com/gsi/client', route =>
     route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: `
-      window.google = { accounts: { oauth2: { initTokenClient: config => ({
-        requestAccessToken: () => config.callback({ access_token: 'test-token', expires_in: 3600 }),
-      }) } } };` }));
+      window.google = { accounts: { oauth2: {
+        hasGrantedAllScopes: response => !window.__authScopeMissing,
+        initTokenClient: config => ({
+          requestAccessToken: options => {
+            (window.__authCalls = window.__authCalls || []).push(options);
+            config.callback(window.__authResponse ||
+              { access_token: 'test-token', expires_in: 3600 });
+          },
+        }) } } };` }));
   await context.addInitScript(() => {
     window.__drive = { files: {}, calls: [], seq: 200 };
     window.__pollCallback = null;
@@ -1337,6 +1384,13 @@ async function driveSyncPage(t, local) {
             : f.parents?.includes(q.match(/'([^']+)' in parents/)?.[1]) &&
               (f.appProperties?.arborBackupFile === '1' || f.appProperties?.arborSyncManifest === '1')))
           .map(({ body, bodyBytes, ...f }) => f);
+        if (window.__pageSize && !q.includes('application/vnd.google-apps.folder')) {
+          const start = Number(parsed.searchParams.get('pageToken') || 0);
+          const pageFiles = files.slice(start, start + window.__pageSize);
+          return reply(200, { files: pageFiles,
+            ...(start + window.__pageSize < files.length
+              ? { nextPageToken: String(start + window.__pageSize) } : {}) });
+        }
         return reply(200, { files });
       }
       const filePath = parsed.pathname.match(/^\/drive\/v3\/files\/([^/]+)$/);
@@ -1463,7 +1517,7 @@ test('Drive sync adopts folders and order, prompts on a folder-only poll change,
   assert.equal(saved.spaces.old, undefined);
   assert.deepEqual(saved.backup.drive.manifest.active, ['c', 'a', 'd', 'b']);
   assert.deepEqual(saved.backup.drive.backupOnly, ['old']);
-  assert.equal(await page.evaluate(() => window.__pollDelay), 30000);
+  await page.waitForFunction(() => window.__pollDelay === 30000);
   assert.ok(await page.evaluate(() => !!window.__pollCallback));
 
   // Folder-only remote change, detected by the captured 30-second poll.
@@ -1645,6 +1699,55 @@ test('Drive manifest migration is silent when matching, damaged manifest aborts 
     window.__drive.calls.filter(c => c.url.includes('/upload/')).length), 0);
   assert.equal((await storedStore(damaged)).backup.drive, undefined);
   assert.equal((await storedStore(damaged)).spaces.a.name, 'Alpha');
+});
+
+test('Drive sign-in failure names the error, folder switch asks, listing paginates', async t => {
+  const a = driveSpace('a', 'Alpha');
+  // access_denied (OAuth app in Testing, account not a test user) is named,
+  // and the next attempt forces the consent prompt.
+  const denied = await driveSyncPage(t, { spaces: { a }, order: ['a'], currentId: 'a',
+    views: {}, helpHidden: true,
+    backup: { drive: { folderId: 'cloud-folder', last: 1, files: {} } } });
+  await denied.evaluate(async s => {
+    await window.__cloudSpace(s);
+    window.__setManifest({ format: 'arbor-drive-sync', version: 1, updatedAt: 1000,
+      deviceId: 'other', active: ['a'], folders: [], spaceFolders: {},
+      tombstones: {}, backupOnly: [] });
+    window.__authResponse = { error: 'access_denied' };
+  }, a);
+  await backupMenu(denied, 'Reconnect Google Drive');
+  await denied.waitForFunction(() =>
+    document.querySelector('#toast').textContent.includes('access_denied') &&
+    document.querySelector('#toast').textContent.includes('test user'));
+  await denied.evaluate(() => { window.__authResponse = null; window.__pageSize = 1; });
+  await backupMenu(denied, 'Reconnect Google Drive');
+  // Paginated listing (one file per page) still finds space + manifest.
+  await denied.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+  assert.deepEqual(await denied.evaluate(() => window.__authCalls.map(c => c.prompt)),
+    ['', 'consent']);
+  assert.ok(await denied.evaluate(() => window.__drive.calls
+    .some(c => c.method === 'GET' && c.url.includes('pageToken=1'))));
+  assert.equal(await denied.evaluate(() =>
+    document.querySelector('#driveConflictDialog').open), false);
+
+  // A configured folder missing from this account (wrong account or deleted
+  // folder) asks before switching; cancelling changes nothing.
+  const switched = await driveSyncPage(t, { spaces: { a }, order: ['a'], currentId: 'a',
+    views: {}, helpHidden: true,
+    backup: { drive: { folderId: 'old-folder', last: 1, files: {} } } });
+  await switched.evaluate(async s => { await window.__cloudSpace(s); }, a);
+  switched.once('dialog', dialog => dialog.dismiss());
+  await backupMenu(switched, 'Reconnect Google Drive');
+  await switched.waitForFunction(() =>
+    document.querySelector('#toast').textContent.includes('not found in this Google account'));
+  assert.equal((await storedStore(switched)).backup.drive.folderId, 'old-folder');
+  assert.equal(await switched.evaluate(() => window.__drive.calls
+    .filter(c => c.url.includes('/upload/')).length), 0);
+  switched.once('dialog', dialog => dialog.accept());
+  await backupMenu(switched, 'Reconnect Google Drive');
+  await switched.waitForFunction(k =>
+    JSON.parse(localStorage.getItem(k)).backup.drive.folderId === 'cloud-folder', key);
 });
 
 test('Google Drive backup without a client ID says it is not set up', async t => {

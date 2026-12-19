@@ -21,6 +21,48 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-18** — Google Drive "not work" hardening, at the owner's
+  report after two-device sync landed: the live sign-in leg was verified
+  (popup reaches Google with the right client/scope/origin, no config
+  error), so the fixes target the silent/stuck failure modes after it.
+  Sign-in failures now name the Google error instead of a generic toast
+  (`access_denied` explains the Testing/test-user block; a missing
+  `drive.file` grant and a blocked popup say so), and a denied attempt
+  makes the next connect force the consent prompt instead of silently
+  failing again. Connecting can no longer sit on **Connecting** forever
+  when the check never ran (tab started watching, preview opened, sync
+  busy). Work that arrived while a sync was busy is retried when it
+  finishes, and the 30-second poll starts whenever Drive is on, not
+  only after a fully successful upload. The Drive folder listing
+  follows `nextPageToken` (a first-page-only list could miss the
+  manifest in a large folder). Reconnecting when the configured Arbor
+  folder is not in this Google account (wrong account or deleted
+  folder) now asks before switching/creating a folder instead of
+  silently splitting sync across accounts; cancelling pauses with
+  nothing changed. Drive failure toasts include the HTTP status.
+  Checks: scripts parse; the seven mocked Drive regression tests pass
+  locally in sandbox Chromium (new test covers access_denied naming +
+  consent retry, paginated listing, folder-switch cancel/accept, and
+  fails on the old code; also fixed a poll-timer race in the folders
+  test). Live retest still needs the owner: if the toast now says
+  `access_denied`, the fix is owner-side (add the account as a test
+  user or publish the OAuth app).
+
+- **2026-12-18** — Adding an unattached note under Auto tidy no longer
+  moves existing notes, at the owner's report. Root cause: although
+  `freshTidy` restored loose notes afterwards, `seedFreshLayout`
+  ring-seeded them around the anchor and they acted as obstacles
+  (`separateRoots`, `tidyPositions`, `placeGroup`, `reduceCrossings`,
+  and the `layoutScore` pass choice), so a new loose note could push a
+  connected branch aside. Unconnected notes are now invisible to Auto
+  tidy layout (`freshLoose` in `js/layout.js`: not seeded, no root-row
+  or separation slot, not obstacles, ignored by the fresh score);
+  manual Tidy still steers around them. `createNote` (`js/render.js`)
+  shifts only the new note to the nearest clear spot (`clearRoot`) if
+  it would overlap an existing note while Auto tidy is on. Regression
+  test: six chains of four, add a far unattached note, finish its
+  title, then add one overlapping a branch — existing positions
+  byte-identical throughout, new note clear; fails on the old code.
 - **2026-12-18** — Note context menu reliability and completeness, at the
   owner's request ("right click note to have menu to delete and do other
   actions"): the single-note menu (`nodeMenu` in `js/canvas.js`) already
@@ -37,9 +79,8 @@ and any remaining work. Keep the reference sections below current.
   README controls updated. Checks: new regression test covers menu
   contents, Esc/outside dismissal, drift right-click, Copy+paste, Focus,
   right-drag connect, long-press, and menu Delete with branches moving
-  up plus undo; full suite 79/80 with the one Drive-sync failure passing
-  on immediate rerun (unrelated flake), scripts parse.
-
+  up plus undo; after merging current main (fade7a5, PRs #80/#79) to resolve
+  the NOTES.md conflict, full suite 82/82, scripts parse.
 - **2026-12-18** — Google Drive two-device sync, at the owner's request
   before publishing the OAuth app: an `Arbor sync.json` manifest in the
   Arbor Drive folder (`appProperties.arborSyncManifest=1`, JSON
@@ -694,7 +735,11 @@ purpose (the owner asked for no arrows or curves).
   returns to its canonical slot, and toggling off/on or scrambling first
   settles into the identical shape. Only the starting root and pins stay
   anchored, and unconnected notes (no parents, children, or oppositions)
-  keep the place the user put them.
+  keep the place the user put them and are invisible to the layout
+  (`freshLoose`: not seeded, not obstacles, ignored by the fresh score),
+  so adding, dragging or retitling one cannot move existing notes; a
+  newly created one that would overlap shifts clear by itself
+  (`clearRoot` in `createNote`). Manual Tidy still steers around them.
 
 **Collapsing branches**
 - Use the parent note or bubble menu to collapse or expand. The clickable count
@@ -855,7 +900,14 @@ purpose (the owner asked for no arrows or curves).
     asks. The access token is memory-only (never localStorage/IndexedDB)
     and lasts about an hour; there is no backend or refresh token, so on
     expiry, a 401, or in a new tab Drive sync is paused until the user
-    reconnects. Stopping it clears the token, poll and config; files
+    reconnects. Sign-in failures name the Google error (`access_denied`
+    while the OAuth app is in Testing means the account is not a test
+    user; a missing `drive.file` grant and a blocked popup say so) and
+    the next connect forces the consent prompt. If the configured Arbor
+    folder is not found in the signed-in account (wrong account or
+    deleted folder), reconnect asks before switching/creating a folder;
+    cancelling pauses with nothing changed. The folder listing follows
+    `nextPageToken`. Stopping it clears the token, poll and config; files
     already in Drive stay. Restoring a backup-only space from Drive means
     downloading its `.arbor` file and opening it as usual.
   - Either way Arbor writes every space 3 seconds after a change, as

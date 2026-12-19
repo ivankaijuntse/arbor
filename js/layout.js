@@ -21,6 +21,10 @@
    move, so toggling it or dragging a branch cannot change the shape it
    settles into. Only the starting root's place and pins stay anchored. */
 const TAU = 2 * Math.PI;
+/** No parents, children, or oppositions: not Auto tidy's to move, and no
+    obstacle to it either, so adding one cannot move existing notes. */
+const unconnected = n => !n.parents.length && !n.children.length && !opposedTo(n.id).length;
+const freshLoose = k => tidyFresh && unconnected(N(k));
 /** The direction a note "grows" in: the average heading from its parents to it (0 without parents). */
 function directionInto(n) {
   let x = 0, y = 0;
@@ -109,7 +113,7 @@ function placeGroup(group, rootId, region, settled, allowShape = true) {
   if (!shape) hubs.clear();
   const saved = shape ? new Map([...region].map(k => [k, [T(k).x, T(k).y]])) : null;
   const free = [...hubs];
-  const avoid = [...settled, ...Object.keys(space.nodes).filter(k => !region.has(k))];
+  const avoid = [...settled, ...Object.keys(space.nodes).filter(k => !region.has(k) && !freshLoose(k))];
   if (!shape) {
     // Just one note, between its parents; the rest wait until its branches are fanned out.
     const j = group.find(j => T(j).parents.every(p => !inGroup.has(p))) || group[0];
@@ -129,7 +133,7 @@ function placeGroup(group, rootId, region, settled, allowShape = true) {
   // Ordinary branches of the hubs are fanned out again afterwards, so they are not in the way.
   const tails = new Set(), stack = [...hubs].flatMap(h => fanChildren(h).filter(c => !freeSet.has(c)));
   while (stack.length) { const t = stack.pop(); tails.add(t); stack.push(...fanChildren(t).filter(c => !freeSet.has(c))); }
-  const fixed = k => !freeSet.has(k) && !tails.has(k) && (settled.has(k) || !region.has(k));
+  const fixed = k => !freeSet.has(k) && !tails.has(k) && (settled.has(k) || !region.has(k)) && !freshLoose(k);
   const obstacles = Object.keys(space.nodes).filter(fixed);
   const links = k => [...T(k).parents, ...T(k).children];
   const linked = (a, b) => T(a).parents.includes(b) || T(b).parents.includes(a);
@@ -359,12 +363,13 @@ function lineCovers({ a, b }, p) {
    are given) movement count for less. 100 is a layout with nothing to fix;
    the score only falls as problems accumulate, so layouts of the same space
    can be compared before and after Tidy. */
-function layoutScore(before = null) {
+function layoutScore(before = null, ignoreLoose = false) {
   // Pairwise checks: refuse huge spaces instead of freezing the tab.
-  const nodeCount = Object.keys(space.nodes).length;
-  const edgeCount = Object.values(space.nodes).reduce((k, n) => k + n.children.length, 0) + space.oppositions.length;
+  const ids = Object.keys(space.nodes).filter(k => !ignoreLoose || !unconnected(N(k)));
+  const nodeCount = ids.length;
+  const edgeCount = ids.reduce((k, id) => k + N(id).children.length, 0) + space.oppositions.length;
   if (nodeCount > 2000 || edgeCount > 4000) return { score: null, crossings: null, overlaps: null, crowded: null, covered: null, meanLength: 0, movement: 0 };
-  const points = new Map(Object.keys(space.nodes).map(k => [k, layoutCircle(T(k))]));
+  const points = new Map(ids.map(k => [k, layoutCircle(T(k))]));
   const edges = [];
   for (const [id, a] of points) for (const c of N(id).children) edges.push({ a, b: points.get(c) });
   for (const [p, c] of space.oppositions) {
@@ -424,7 +429,7 @@ function spaceStats() {
     positions on a tie. A fixed work budget makes large spaces predictable. */
 function reduceCrossings(region, roots, core, starts) {
   if (region.size === roots.size) return;
-  const points = new Map(Object.keys(space.nodes).map(k => [k, layoutCircle(T(k))]));
+  const points = new Map(Object.keys(space.nodes).filter(k => !freshLoose(k)).map(k => [k, layoutCircle(T(k))]));
   const edges = [];
   for (const [id, a] of points) for (const c of N(id).children) edges.push({ a, b: points.get(c) });
   for (const [p, c] of space.oppositions) {
@@ -548,7 +553,7 @@ function tidyPositions(id, roots = new Set([id])) {
   const region = new Set(roots);
   for (const k of region) for (const c of T(k).children) region.add(c);
   const core = groupPaths(region);
-  const obstacles = Object.keys(space.nodes).filter(k => !region.has(k))
+  const obstacles = Object.keys(space.nodes).filter(k => !region.has(k) && !freshLoose(k))
     .map(k => ({ x: T(k).x, y: T(k).y, r: radius(k) }));
   const starts = new Map();
   if (!core.size && roots.size === 1 && !obstacles.length) {
@@ -670,7 +675,7 @@ function separateRoots(id, main) {
   if (id && N(id).parents.length) return [];
   const region = id && space.oppositions.length ? new Set(subtreeIds(id, T)) : null;
   const roots = Object.values(tidyNodes || space.nodes).filter(n =>
-    !N(n.id).parents.length && (n.id === id || !n.parents.length || (region && !region.has(n.id)))).map(layoutCircle);
+    !freshLoose(n.id) && !N(n.id).parents.length && (n.id === id || !n.parents.length || (region && !region.has(n.id)))).map(layoutCircle);
   roots.sort((a, b) => (b.id === main) - (a.id === main));
   const cluster = new Set();
   if (id) {
@@ -756,7 +761,6 @@ const autoTidyOn = () => !readOnly() && !!store.autoTidy[space.id];
     only on the graph, never on where notes happened to sit: toggling
     Auto tidy off and on, or dragging a branch, cannot change the shape
     it settles into. */
-const unconnected = n => !n.parents.length && !n.children.length && !opposedTo(n.id).length;
 function seedFreshLayout() {
   const main = mainRootId();
   const anchor = main ? N(main) : { x: 0, y: 0 };
@@ -791,8 +795,10 @@ function seedFreshLayout() {
     }
   }
   // Notes no root reaches (a cycle of shared notes) seed around the anchor.
+  // Unconnected notes are not seeded at all: a seeded spot would make them
+  // obstacles that push connected branches when one is added.
   for (const n of Object.values(space.nodes)) {
-    if (seen.has(n.id) || n.pinned) continue;
+    if (seen.has(n.id) || n.pinned || unconnected(n)) continue;
     const angle = -Math.PI / 2 + index++ * 2.399963;
     n.x = anchor.x + 300 * Math.cos(angle);
     n.y = anchor.y + 300 * Math.sin(angle);
@@ -810,7 +816,7 @@ function freshTidy() {
     let best = null, bestPenalty = Infinity;
     for (let pass = 0; pass < 3; pass++) {
       runTidy(null, null);
-      const s = layoutScore();
+      const s = layoutScore(null, true);   // loose notes must not sway the pass choice
       const penalty = s.score === null ? 0
         : s.crossings * 6 + s.overlaps * 10 + s.crowded * 2 + s.covered * 3
           + Math.max(0, s.meanLength - 3 * MIN_EDGE) / MIN_EDGE;

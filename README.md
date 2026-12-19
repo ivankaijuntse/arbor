@@ -35,8 +35,10 @@ remain, especially in dense groups.
 A **root** is a note with no parent. If roots overlap, select one and press
 **Tidy** to separate that group, even if the notes have no branches.
 **Auto tidy** checks the entire space, but leaves unconnected notes where
- you put them. The starting root stays put; other
-roots line up beside it in stored order with room for their trees. Opposing notes still follow
+you put them, and they never push connected notes around: adding an
+unattached note moves no existing notes (if the new note would overlap
+another, only the new note shifts to the nearest clear spot). The
+starting root stays put; other roots line up beside it in stored order with room for their trees. Opposing notes still follow
 the same layout rules as linked branches.
 
 ### Move a shared branch
@@ -351,6 +353,12 @@ folder in your Google Drive.
     it if you want one back. Deleting a space keeps its Drive file as a
     backup-only copy; restoring it from Recently Deleted makes it active
     again. Reconnecting with an unchanged Drive save does not ask again.
+    If sign-in fails, Arbor names Google's error: `access_denied` means
+    this Google account can't use Arbor yet (while the app is in Testing,
+    the owner must add it as a test user or publish the app). If your
+    Arbor folder isn't in the account you signed in with, Arbor asks
+    before using or creating a different folder, so devices don't
+    silently sync to separate accounts.
   Arbor saves every space to each destination a few seconds after each change,
   and the top bar quietly shows **✓ Backed up**, like Google Docs' save status.
   If a destination needs permission again, it shows **Backup paused** there;
