@@ -104,7 +104,7 @@ button { font: inherit; color: inherit; }
 .node .has-text { fill: var(--ink-soft); pointer-events: none; }
 .node .pin { font-size: 11px; pointer-events: none; }
 .edge line.vis { stroke: var(--line); stroke-width: 1.6; stroke-linecap: round; }
-.edge line.hit { stroke: transparent; stroke-width: 14; cursor: context-menu; }
+.edge line.hit { stroke: transparent; stroke-width: 14; cursor: pointer; }
 .edge:hover line.vis { stroke: var(--accent); stroke-width: 2.2; }
 .edge.opposition line.vis { stroke: var(--opposition); stroke-width: 2.3; stroke-dasharray: 7 6; }
 .edge.opposition:hover line.vis { stroke-width: 3; }
