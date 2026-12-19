@@ -1338,9 +1338,15 @@ async function driveSyncPage(t, local) {
     route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: backupSource }));
   await context.route('https://accounts.google.com/gsi/client', route =>
     route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: `
-      window.google = { accounts: { oauth2: { initTokenClient: config => ({
-        requestAccessToken: () => config.callback({ access_token: 'test-token', expires_in: 3600 }),
-      }) } } };` }));
+      window.google = { accounts: { oauth2: {
+        hasGrantedAllScopes: response => !window.__authScopeMissing,
+        initTokenClient: config => ({
+          requestAccessToken: options => {
+            (window.__authCalls = window.__authCalls || []).push(options);
+            config.callback(window.__authResponse ||
+              { access_token: 'test-token', expires_in: 3600 });
+          },
+        }) } } };` }));
   await context.addInitScript(() => {
     window.__drive = { files: {}, calls: [], seq: 200 };
     window.__pollCallback = null;
@@ -1378,6 +1384,13 @@ async function driveSyncPage(t, local) {
             : f.parents?.includes(q.match(/'([^']+)' in parents/)?.[1]) &&
               (f.appProperties?.arborBackupFile === '1' || f.appProperties?.arborSyncManifest === '1')))
           .map(({ body, bodyBytes, ...f }) => f);
+        if (window.__pageSize && !q.includes('application/vnd.google-apps.folder')) {
+          const start = Number(parsed.searchParams.get('pageToken') || 0);
+          const pageFiles = files.slice(start, start + window.__pageSize);
+          return reply(200, { files: pageFiles,
+            ...(start + window.__pageSize < files.length
+              ? { nextPageToken: String(start + window.__pageSize) } : {}) });
+        }
         return reply(200, { files });
       }
       const filePath = parsed.pathname.match(/^\/drive\/v3\/files\/([^/]+)$/);
@@ -1504,7 +1517,7 @@ test('Drive sync adopts folders and order, prompts on a folder-only poll change,
   assert.equal(saved.spaces.old, undefined);
   assert.deepEqual(saved.backup.drive.manifest.active, ['c', 'a', 'd', 'b']);
   assert.deepEqual(saved.backup.drive.backupOnly, ['old']);
-  assert.equal(await page.evaluate(() => window.__pollDelay), 30000);
+  await page.waitForFunction(() => window.__pollDelay === 30000);
   assert.ok(await page.evaluate(() => !!window.__pollCallback));
 
   // Folder-only remote change, detected by the captured 30-second poll.
@@ -1686,6 +1699,55 @@ test('Drive manifest migration is silent when matching, damaged manifest aborts 
     window.__drive.calls.filter(c => c.url.includes('/upload/')).length), 0);
   assert.equal((await storedStore(damaged)).backup.drive, undefined);
   assert.equal((await storedStore(damaged)).spaces.a.name, 'Alpha');
+});
+
+test('Drive sign-in failure names the error, folder switch asks, listing paginates', async t => {
+  const a = driveSpace('a', 'Alpha');
+  // access_denied (OAuth app in Testing, account not a test user) is named,
+  // and the next attempt forces the consent prompt.
+  const denied = await driveSyncPage(t, { spaces: { a }, order: ['a'], currentId: 'a',
+    views: {}, helpHidden: true,
+    backup: { drive: { folderId: 'cloud-folder', last: 1, files: {} } } });
+  await denied.evaluate(async s => {
+    await window.__cloudSpace(s);
+    window.__setManifest({ format: 'arbor-drive-sync', version: 1, updatedAt: 1000,
+      deviceId: 'other', active: ['a'], folders: [], spaceFolders: {},
+      tombstones: {}, backupOnly: [] });
+    window.__authResponse = { error: 'access_denied' };
+  }, a);
+  await backupMenu(denied, 'Reconnect Google Drive');
+  await denied.waitForFunction(() =>
+    document.querySelector('#toast').textContent.includes('access_denied') &&
+    document.querySelector('#toast').textContent.includes('test user'));
+  await denied.evaluate(() => { window.__authResponse = null; window.__pageSize = 1; });
+  await backupMenu(denied, 'Reconnect Google Drive');
+  // Paginated listing (one file per page) still finds space + manifest.
+  await denied.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+  assert.deepEqual(await denied.evaluate(() => window.__authCalls.map(c => c.prompt)),
+    ['', 'consent']);
+  assert.ok(await denied.evaluate(() => window.__drive.calls
+    .some(c => c.method === 'GET' && c.url.includes('pageToken=1'))));
+  assert.equal(await denied.evaluate(() =>
+    document.querySelector('#driveConflictDialog').open), false);
+
+  // A configured folder missing from this account (wrong account or deleted
+  // folder) asks before switching; cancelling changes nothing.
+  const switched = await driveSyncPage(t, { spaces: { a }, order: ['a'], currentId: 'a',
+    views: {}, helpHidden: true,
+    backup: { drive: { folderId: 'old-folder', last: 1, files: {} } } });
+  await switched.evaluate(async s => { await window.__cloudSpace(s); }, a);
+  switched.once('dialog', dialog => dialog.dismiss());
+  await backupMenu(switched, 'Reconnect Google Drive');
+  await switched.waitForFunction(() =>
+    document.querySelector('#toast').textContent.includes('not found in this Google account'));
+  assert.equal((await storedStore(switched)).backup.drive.folderId, 'old-folder');
+  assert.equal(await switched.evaluate(() => window.__drive.calls
+    .filter(c => c.url.includes('/upload/')).length), 0);
+  switched.once('dialog', dialog => dialog.accept());
+  await backupMenu(switched, 'Reconnect Google Drive');
+  await switched.waitForFunction(k =>
+    JSON.parse(localStorage.getItem(k)).backup.drive.folderId === 'cloud-folder', key);
 });
 
 test('Google Drive backup without a client ID says it is not set up', async t => {
