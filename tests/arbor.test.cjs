@@ -3258,3 +3258,94 @@ test('closing Share cancels pending encryption and uncompressed protected links 
   await page.waitForSelector('body.previewing');
   assert.equal(await page.inputValue('#spaceName'), 'First inquiry');
 });
+
+test('Drive sync replaces unwritable files and keeps syncing writable spaces', async t => {
+  const spaces = { a: driveSpace('a', 'Alpha'), b: driveSpace('b', 'Beta') };
+  const page = await driveSyncPage(t, { spaces, order: ['a', 'b'], currentId: 'a',
+    views: {}, helpHidden: true, backup: {} });
+  await page.evaluate(async ({ cloud, manifest }) => {
+    for (const s of cloud) await window.__cloudSpace(s);
+    window.__setManifest(manifest);
+  }, { cloud: [spaces.a, spaces.b], manifest: driveManifest(['a', 'b']) });
+  await backupMenu(page, 'Google Drive');
+  await page.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+  const before = await page.evaluate(() => ({
+    aMd5: window.__drive.files['cloud-a'].md5Checksum,
+    bMd5: window.__drive.files['cloud-b'].md5Checksum,
+  }));
+
+  // Alpha's file and the manifest become unwritable (read-only share /
+  // another owner); Beta's file stays writable.
+  await page.evaluate(() => {
+    window.__unwritable = new Set(['cloud-a', 'cloud-manifest']);
+    window.__quota = false;
+    const inner = window.fetch.bind(window);
+    const denied = reason => new Response(JSON.stringify(
+      { error: { message: 'denied', errors: [{ reason }] } }),
+      { status: 403, headers: { 'Content-Type': 'application/json' } });
+    window.fetch = async (url, options = {}) => {
+      const path = new URL(url).pathname, id = path.split('/').pop();
+      if (window.__quota && path.startsWith('/upload/'))
+        return denied('storageQuotaExceeded');
+      if ((options.method || 'GET') === 'PATCH' && window.__unwritable.has(id))
+        return denied('insufficientFilePermissions');
+      return inner(url, options);
+    };
+  });
+
+  // Editing Alpha replaces its unwritable file instead of failing sync;
+  // the old file is untouched and remembered as declined.
+  await page.click(root);
+  await page.fill('#noteText', 'Alpha edited');
+  await page.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up' &&
+    Object.values(window.__drive.files).some(f =>
+      f.appProperties?.arborSpaceId === 'a' && f.id !== 'cloud-a'));
+  let saved = await storedStore(page);
+  const replacement = await page.evaluate(() => Object.values(window.__drive.files)
+    .find(f => f.appProperties?.arborSpaceId === 'a' && f.id !== 'cloud-a').id);
+  assert.equal(saved.backup.drive.files.a.id, replacement);
+  assert.ok(saved.backup.drive.declined['cloud-a']);
+  assert.equal(await page.evaluate(() => window.__drive.files['cloud-a'].md5Checksum),
+    before.aMd5);
+  assert.equal(await page.evaluate(() => document.querySelector('#driveConflictDialog').open),
+    false);
+
+  // The writable space still syncs to its existing file, no prompt.
+  await menu(page, /Beta/);
+  await page.click(root);
+  await page.fill('#noteText', 'Beta edited');
+  await page.waitForFunction(md5 => window.__drive.files['cloud-b'].md5Checksum !== md5 &&
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up',
+    before.bMd5);
+  assert.equal(await page.evaluate(() => document.querySelector('#driveConflictDialog').open),
+    false);
+
+  // A folder change needs a manifest write: the unwritable manifest is
+  // replaced by a fresh one, which becomes the recorded authority.
+  page.once('dialog', d => d.accept('Ethics'));
+  await menu(page, '＋ New folder');
+  await page.waitForFunction(k =>
+    JSON.parse(localStorage.getItem(k)).backup.drive.manifestId !== 'cloud-manifest', key);
+  saved = await storedStore(page);
+  const manifest = await page.evaluate(id => JSON.parse(new TextDecoder().decode(
+    new Uint8Array(window.__drive.files[id].bodyBytes))), saved.backup.drive.manifestId);
+  assert.deepEqual(manifest.folders.map(f => f.name), ['Ethics']);
+  assert.deepEqual(manifest.active, ['a', 'b']);
+
+  // Quota exhaustion fails the backup visibly, commits no manifest, and
+  // loses no local notes; clearing it resumes sync.
+  const manifestId = saved.backup.drive.manifestId;
+  await page.evaluate(() => { window.__quota = true; });
+  await page.fill('#noteText', 'Beta edited under quota');
+  await page.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backup failed');
+  saved = await storedStore(page);
+  assert.equal(saved.backup.drive.manifestId, manifestId);
+  assert.equal(saved.spaces.b.nodes.root.text, 'Beta edited under quota');
+  await page.evaluate(() => { window.__quota = false; });
+  await page.fill('#noteText', 'Beta edited after quota');
+  await page.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+});

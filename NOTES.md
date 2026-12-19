@@ -1415,3 +1415,21 @@ to a real backup folder.
 
 For a layout test with a shared link, use **Save a copy** before running Tidy.
 For delivery and the owner's standing merge preference, follow [AGENTS.md](AGENTS.md).
+
+**Drive unwritable-file handling (2026-12-19).** One unwritable, foreign or
+trashed file in the Arbor Drive folder no longer aborts the whole sync
+(`js/backup.js`): `driveFetch` records the Drive error `reason`, and a 403
+other than quota/rate limits (`driveUnwritable`) on a space file or the sync
+manifest replaces it with a fresh file in the folder, leaving the old file
+untouched; a replaced space file is remembered in `backup.drive.declined`
+so it is not rediscovered as a remote change, and the newest manifest is
+the authority. `listDriveFiles` requests `capabilities(canEdit)` so known
+read-only files are replaced (and role-tagging skipped) without a doomed
+PATCH; failed role tags (404/403) never abort sync because the manifest is
+the active/backup-only authority. An unreadable space download (403/404)
+is skipped like a damaged file, preserving local notes; 401/429/5xx still
+abort. Per-space upload failures (quota, unwritable folder) let the other
+spaces sync, then report the failure without committing a manifest that
+claims the missing uploads; space uploads that landed are persisted first.
+Regression test: "Drive sync replaces unwritable files and keeps syncing
+writable spaces" (mocked Drive, append-only in `tests/arbor.test.cjs`).
