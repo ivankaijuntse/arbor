@@ -3258,3 +3258,172 @@ test('closing Share cancels pending encryption and uncompressed protected links 
   await page.waitForSelector('body.previewing');
   assert.equal(await page.inputValue('#spaceName'), 'First inquiry');
 });
+
+test('Google Drive sync replaces unwritable files and skips unwritable role tags', async t => {
+  const space = { id: 'match', name: 'Local match', created: 1, updated: 1, rootId: 'root',
+    oppositions: [], nodes: { root: { id: 'root', title: 'local', text: '', parents: [],
+      children: [], x: 0, y: 0, created: 1 } } };
+  const context = await profile(t);
+  const backupSource = readFileSync(join(rootDir, 'js/backup.js'), 'utf8')
+    .replace(/const GOOGLE_DRIVE_CLIENT_ID = '[^']*';/, "const GOOGLE_DRIVE_CLIENT_ID = 'test-client-id';");
+  await context.route('**/js/backup.js', route =>
+    route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: backupSource }));
+  await context.route('https://accounts.google.com/gsi/client', route =>
+    route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: `
+      window.google = { accounts: { oauth2: { initTokenClient: config => ({
+        requestAccessToken: () => config.callback({ access_token: 'test-token', expires_in: 3600 }),
+      }) } } };` }));
+  await context.addInitScript(() => {
+    window.__drive = { files: {}, calls: [], seq: 10, failPatch: [] };
+    const reply = (status, data) => new Response(JSON.stringify(data),
+      { status, headers: { 'Content-Type': 'application/json' } });
+    const unwritable = () => reply(403, { error: {
+      message: 'The user does not have sufficient permissions for this file.',
+      errors: [{ reason: 'insufficientFilePermissions' }] } });
+    const realFetch = window.fetch.bind(window);
+    window.fetch = async (url, options = {}) => {
+      if (!String(url).startsWith('https://www.googleapis.com/')) return realFetch(url, options);
+      const drive = window.__drive, method = options.method || 'GET';
+      const parsed = new URL(url);
+      drive.calls.push({ method, url: String(url) });
+      if (method === 'GET' && parsed.pathname === '/drive/v3/files') {
+        const q = parsed.searchParams.get('q') || '';
+        const files = Object.values(drive.files).filter(f => !f.trashed &&
+          (q.includes('application/vnd.google-apps.folder')
+            ? f.mimeType === 'application/vnd.google-apps.folder' && f.appProperties?.arborBackupFolder === '1'
+            : f.parents?.includes(q.match(/'([^']+)' in parents/)?.[1]) &&
+              (f.appProperties?.arborBackupFile === '1' || f.appProperties?.arborSyncManifest === '1')))
+          .map(({ bodyBytes, ...f }) => f);
+        return reply(200, { files });
+      }
+      const filePath = parsed.pathname.match(/^\/drive\/v3\/files\/([^/]+)$/);
+      if (method === 'GET' && filePath && parsed.searchParams.get('alt') === 'media') {
+        const f = drive.files[decodeURIComponent(filePath[1])];
+        if (!f) return reply(404, { error: { message: 'gone' } });
+        return new Response(new Uint8Array(f.bodyBytes || []),
+          { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
+      }
+      if (method === 'PATCH' && filePath) {
+        const f = drive.files[decodeURIComponent(filePath[1])];
+        if (!f) return reply(404, { error: { message: 'gone' } });
+        if (f.capabilities?.canEdit === false || drive.failPatch.includes(f.id)) return unwritable();
+        const meta = JSON.parse(await new Blob([options.body]).text());
+        f.appProperties = { ...f.appProperties, ...meta.appProperties };
+        f.modifiedTime = new Date(Date.UTC(2026, 11, 18, 3, 0, ++drive.seq)).toISOString();
+        f.md5Checksum = 'md5-' + drive.seq;
+        return reply(200, { id: f.id, name: f.name, modifiedTime: f.modifiedTime,
+          size: f.size, md5Checksum: f.md5Checksum, appProperties: f.appProperties });
+      }
+      if (parsed.pathname.startsWith('/upload/drive/v3/files')) {
+        const bodyText = await new Blob([options.body]).text();
+        const meta = JSON.parse(bodyText.split('\r\n\r\n')[1].split('\r\n--')[0]);
+        const existingId = parsed.pathname.split('/').pop();
+        if (method === 'PATCH' &&
+            (drive.files[existingId]?.capabilities?.canEdit === false ||
+             drive.failPatch.includes(existingId))) return unwritable();
+        if (method === 'PATCH' && !drive.files[existingId])
+          return reply(404, { error: { message: 'gone' } });
+        const id = method === 'PATCH' ? existingId : 'drive-file-' + (++drive.seq);
+        drive.files[id] = { ...drive.files[id], id, name: meta.name,
+          bodyBytes: meta.appProperties?.arborSyncManifest
+            ? [...new TextEncoder().encode(bodyText.split('\r\n\r\n')[2].split('\r\n--')[0])]
+            : drive.files[id]?.bodyBytes,
+          parents: meta.parents || drive.files[id]?.parents,
+          appProperties: meta.appProperties || drive.files[id]?.appProperties, trashed: false,
+          modifiedTime: new Date(Date.UTC(2026, 11, 18, 3, 0, drive.seq)).toISOString(),
+          size: String(bodyText.length), md5Checksum: 'md5-' + drive.seq };
+        const f = drive.files[id];
+        return reply(200, { id, name: meta.name, modifiedTime: f.modifiedTime,
+          size: f.size, md5Checksum: f.md5Checksum, appProperties: f.appProperties });
+      }
+      return reply(404, { error: { message: 'unknown endpoint' } });
+    };
+  });
+  const page = await context.newPage();
+  await page.goto(url + 'fixture');
+  await page.evaluate(({ k, s }) => {
+    localStorage.setItem(k, JSON.stringify({ spaces: { match: s }, order: ['match'],
+      currentId: 'match', views: {}, helpHidden: true, backup: {} }));
+  }, { k: key, s: space });
+  await page.goto(url);
+  await editable(page);
+  await page.evaluate(async s => {
+    const bytes = await Arbor.SpaceCodec.fileBytes(
+      { ...s, settings: { theme: 'light', autoTidy: false } });
+    const base = { parents: ['cloud-folder'], createdTime: '2026-12-18T00:00:00Z',
+      capabilities: { canEdit: false } };
+    window.__drive.files['cloud-folder'] = { id: 'cloud-folder', name: 'Arbor',
+      mimeType: 'application/vnd.google-apps.folder',
+      appProperties: { arborBackupFolder: '1' }, createdTime: '2026-12-18T00:00:00Z' };
+    window.__drive.files['cloud-match'] = { ...base, id: 'cloud-match',
+      name: 'Local match.arbor', modifiedTime: '2026-12-18T00:10:00Z',
+      size: String(bytes.length), md5Checksum: 'md5-match', bodyBytes: [...bytes],
+      appProperties: { arborBackupFile: '1', arborSpaceId: 'match', arborRole: 'active' } };
+    window.__drive.files['cloud-match-dup'] = { ...base, id: 'cloud-match-dup',
+      name: 'Local match copy.arbor', modifiedTime: '2026-12-18T00:05:00Z',
+      size: String(bytes.length), md5Checksum: 'md5-dup', bodyBytes: [...bytes],
+      appProperties: { arborBackupFile: '1', arborSpaceId: 'match', arborRole: 'active' } };
+    const manifest = { format: 'arbor-drive-sync', version: 1, updatedAt: 1,
+      deviceId: 'other', active: ['match'], folders: [], spaceFolders: {},
+      tombstones: {}, backupOnly: [] };
+    window.__drive.files['cloud-manifest'] = { ...base, id: 'cloud-manifest',
+      name: 'Arbor sync.json', modifiedTime: '2026-12-18T00:10:00Z',
+      size: '10', md5Checksum: 'md5-manifest',
+      bodyBytes: [...new TextEncoder().encode(JSON.stringify(manifest))],
+      appProperties: { arborSyncManifest: '1' } };
+  }, space);
+
+  // capabilities(canEdit)=false: active + manifest files are replaced in
+  // the folder, the unwritable duplicate's role tag is skipped and
+  // reported once, and the sync still completes.
+  await backupMenu(page, 'Google Drive');
+  await page.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+  await page.waitForFunction(() =>
+    document.querySelector('#toast').textContent.includes('unwritable file'));
+  let state = await page.evaluate(k => ({
+    drive: window.__drive, saved: JSON.parse(localStorage.getItem(k)).backup.drive,
+    toast: document.querySelector('#toast').textContent }), key);
+  assert.match(state.toast, /left unchanged\. Your spaces still synced\./);
+  assert.notEqual(state.saved.files.match.id, 'cloud-match');
+  assert.notEqual(state.saved.manifestId, 'cloud-manifest');
+  assert.deepEqual(state.saved.unwritable, ['cloud-match-dup']);
+  assert.ok(state.drive.calls.every(c => c.method !== 'PATCH' ||
+    !/cloud-match|cloud-manifest/.test(c.url)), 'no PATCH to an unwritable file');
+  assert.ok(state.drive.calls.some(c => c.url.includes('capabilities')));
+  const replacedSpace = state.saved.files.match.id;
+  const replacedManifest = state.saved.manifestId;
+
+  // No capabilities this time: a 403 insufficientFilePermissions on the
+  // space PATCH falls back to a replacement file instead of failing.
+  await page.evaluate(ids => { window.__drive.failPatch = ids; },
+    [replacedSpace, replacedManifest]);
+  await page.click(root);
+  await page.fill('#noteText', 'edited after unwritable');
+  await page.waitForFunction(({ k, old }) =>
+    JSON.parse(localStorage.getItem(k)).backup.drive.files.match.id !== old,
+    { k: key, old: replacedSpace });
+  await page.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+
+  // A manifest change then hits the same 403 on the manifest PATCH and
+  // likewise replaces it; the newest manifest lists both spaces.
+  await menu(page, /New space/);
+  await page.waitForFunction(({ k, old }) =>
+    JSON.parse(localStorage.getItem(k)).backup.drive.manifestId !== old,
+    { k: key, old: replacedManifest });
+  await page.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+  state = await page.evaluate(k => ({
+    drive: window.__drive, saved: JSON.parse(localStorage.getItem(k)).backup.drive }), key);
+  const manifests = Object.values(state.drive.files)
+    .filter(f => f.appProperties?.arborSyncManifest === '1')
+    .sort((a, b) => b.modifiedTime.localeCompare(a.modifiedTime));
+  assert.equal(manifests[0].id, state.saved.manifestId);
+  assert.equal(JSON.parse(new TextDecoder().decode(
+    new Uint8Array(manifests[0].bodyBytes))).active.length, 2);
+  // Replaced files become unwritable duplicates on the next sync and are
+  // likewise skipped (and reported once each).
+  assert.deepEqual([...state.saved.unwritable].sort(),
+    ['cloud-match', 'cloud-match-dup', replacedSpace].sort());
+});

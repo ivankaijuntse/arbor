@@ -840,9 +840,27 @@ async function driveFetch(path, options = {}) {
   if (!response.ok) {
     const error = new Error(data?.error?.message || 'Google Drive returned ' + response.status + '.');
     error.status = response.status;
+    error.reason = data?.error?.errors?.[0]?.reason || data?.error?.status || '';
     throw error;
   }
   return data;
+}
+/* A file in the Arbor folder can be unwritable for this account (shared
+   read-only, owned by someone else) even though the folder accepts new
+   files. That must not abort the whole sync: active/manifest files are
+   replaced with a fresh file in the folder, and role-tagging an
+   unwritable backup/duplicate file is skipped. Quota/rate-limit 403s
+   are not unwritable files and still abort. */
+const driveCanEdit = file => file?.capabilities?.canEdit !== false;
+const driveUnwritable = e => e?.status === 403 &&
+  !/rateLimit|quota|dailyLimit/i.test(e.reason || '') &&
+  !/rate limit|quota/i.test(e.message || '');
+function driveFolderReadOnly() {
+  const error = new Error('the Arbor folder in Google Drive is read-only for this account, ' +
+    'so Arbor cannot write to it. Ask the folder owner for edit access, or stop Google ' +
+    'Drive backup and connect again to use a folder you can edit. Local notes are unchanged.');
+  error.status = 403;
+  return error;
 }
 function driveMeta(file) {
   const meta = { id: file.id, name: file.name };
@@ -1025,7 +1043,7 @@ async function listDriveFiles(folderId) {
   do {
     const found = await driveFetch('/drive/v3/files?' + new URLSearchParams({
       q: query, orderBy: 'createdTime', pageSize: '1000', spaces: 'drive',
-      fields: 'nextPageToken,files(id,name,createdTime,modifiedTime,size,md5Checksum,appProperties)',
+      fields: 'nextPageToken,files(id,name,createdTime,modifiedTime,size,md5Checksum,appProperties,capabilities(canEdit))',
       ...(pageToken ? { pageToken } : {}),
     }));
     files.push(...(found.files || []));
@@ -1443,6 +1461,14 @@ function buildDriveConfig(prep, desired) {
     manifest: prep.manifest || prep.prev?.manifest || null,
     tombstones: { ...desired.tombstones }, backupOnly: [...desired.backupOnly] };
   if (Object.keys(declined).length) config.declined = declined;
+  // Unwritable files already reported once, still present in the folder:
+  // keep skipping their role tags without re-reporting every sync.
+  const present = new Set([prep.manifestFile?.id,
+    ...prep.entries.map(e => e.file?.id), ...prep.backupEntries.map(e => e.file?.id),
+    ...prep.duplicates.map(d => d.file?.id), ...prep.invalid.map(e => e.file?.id)]);
+  const unwritable = (Array.isArray(prep.prev?.unwritable) ? prep.prev.unwritable : [])
+    .filter(id => present.has(id));
+  if (unwritable.length) config.unwritable = unwritable;
   return config;
 }
 
@@ -1504,8 +1530,15 @@ async function uploadDriveState(prep, desired) {
   driveFailed = false;
   drivePending = true;
   updateBackupStatus();
-  let wrote = false;
+  let wrote = false, newlySkipped = 0;
   const entryById = new Map(prep.entries.map(e => [e.spaceId, e]));
+  const fileById = new Map([prep.manifestFile, ...prep.entries.map(e => e.file),
+    ...prep.backupEntries.map(e => e.file), ...prep.duplicates.map(d => d.file),
+    ...prep.invalid.map(e => e.file)].filter(Boolean).map(f => [f.id, f]));
+  const noteSkipped = file => {
+    config.unwritable = config.unwritable || [];
+    if (!config.unwritable.includes(file.id)) { config.unwritable.push(file.id); newlySkipped++; }
+  };
   for (const id of desired.active) {
     const s = store.spaces[id];
     if (!s) continue;   // damaged/missing cloud-only active space, retained in the manifest
@@ -1522,6 +1555,10 @@ async function uploadDriveState(prep, desired) {
         .find(fid => config.declined[fid].spaceId === id);
       if (declinedId) fileId = declinedId;
     }
+    // An unwritable active file is replaced by a fresh file in the
+    // folder (the old one stays as a backup-only duplicate) instead of
+    // failing every sync on its PATCH.
+    if (fileId && !driveCanEdit(fileById.get(fileId))) fileId = null;
     if (fileId && config.files[id]?.name === name &&
         (driveWritten.get(id) === json ||
          (entry && !entry.differing && config.files[id]?.hash === driveSpaceHash(s)))) {
@@ -1533,8 +1570,16 @@ async function uploadDriveState(prep, desired) {
     try {
       uploaded = await uploadDriveFile(id, name, bytes, fileId, 'active');
     } catch (e) {
-      if (e.status !== 404 || !fileId) throw e;
-      uploaded = await uploadDriveFile(id, name, bytes, null, 'active');
+      if (!fileId || (e.status !== 404 && !driveUnwritable(e))) {
+        if (!fileId && driveUnwritable(e)) throw driveFolderReadOnly();
+        throw e;
+      }
+      try {
+        uploaded = await uploadDriveFile(id, name, bytes, null, 'active');
+      } catch (e2) {
+        if (driveUnwritable(e2)) throw driveFolderReadOnly();
+        throw e2;
+      }
     }
     if (driveState !== 'on') return false;   // stopped while uploading
     config.files[id] = { ...driveMeta({ ...uploaded, name: uploaded.name || name }),
@@ -1545,11 +1590,16 @@ async function uploadDriveState(prep, desired) {
   }
   const tag = async (file, spaceId, role) => {
     if (!file || file.appProperties?.arborRole === role) return;
+    // Role tags are bookkeeping: an unwritable backup/duplicate file
+    // keeps its old tag and is skipped, never blocking the sync. The
+    // manifest, not the tag, decides active vs backup-only.
+    if (!driveCanEdit(file)) { noteSkipped(file); return; }
     let updated;
     try {
       updated = await patchDriveRole(file, spaceId, role);
     } catch (e) {
       if (e.status === 404 && role === 'backup') return;   // already gone in Drive
+      if (driveUnwritable(e)) { noteSkipped(file); return; }
       throw e;
     }
     const meta = { ...driveMeta({ ...updated, name: updated.name || file.name }), role };
@@ -1569,13 +1619,25 @@ async function uploadDriveState(prep, desired) {
     if (desired.backupOnly.includes(e.spaceId)) await tag(e.file, e.spaceId, 'backup');
     else if (desired.active.includes(e.spaceId)) await tag(e.file, e.spaceId, 'active');
   }
-  if (!prep.manifest || !manifestSameSemantic(desired.manifest, prep.manifest)) {
+  if (!prep.manifest || !manifestSameSemantic(desired.manifest, prep.manifest) ||
+      !driveCanEdit(prep.manifestFile)) {
+    // An unwritable manifest is replaced by a fresh one (newest wins on
+    // the next list) rather than failing the commit point.
+    const manifestId = driveCanEdit(fileById.get(config.manifestId)) ? config.manifestId : null;
     let uploaded;
     try {
-      uploaded = await uploadDriveManifest(desired.manifest, config.manifestId);
+      uploaded = await uploadDriveManifest(desired.manifest, manifestId);
     } catch (e) {
-      if (e.status !== 404 || !config.manifestId) throw e;
-      uploaded = await uploadDriveManifest(desired.manifest, null);
+      if (!manifestId || (e.status !== 404 && !driveUnwritable(e))) {
+        if (!manifestId && driveUnwritable(e)) throw driveFolderReadOnly();
+        throw e;
+      }
+      try {
+        uploaded = await uploadDriveManifest(desired.manifest, null);
+      } catch (e2) {
+        if (driveUnwritable(e2)) throw driveFolderReadOnly();
+        throw e2;
+      }
     }
     config.manifestId = uploaded.id;
     config.manifestMeta = driveMeta({ ...uploaded, name: uploaded.name || DRIVE_MANIFEST_NAME });
@@ -1589,6 +1651,11 @@ async function uploadDriveState(prep, desired) {
   config.tombstones = { ...desired.tombstones };
   delete config.snoozed;
   if (config.declined && !Object.keys(config.declined).length) delete config.declined;
+  if (config.unwritable && !config.unwritable.length) delete config.unwritable;
+  if (newlySkipped) toast('Google Drive sync continued: ' + newlySkipped +
+    (newlySkipped === 1 ? ' unwritable file' : ' unwritable files') +
+    ' in the Arbor folder ' + (newlySkipped === 1 ? 'was' : 'were') +
+    ' left unchanged. Your spaces still synced.');
   driveFailed = false;
   drivePending = false;
   if (wrote) config.last = store.backup.last = Date.now();

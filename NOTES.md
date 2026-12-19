@@ -1415,3 +1415,24 @@ to a real backup folder.
 
 For a layout test with a shared link, use **Save a copy** before running Tidy.
 For delivery and the owner's standing merge preference, follow [AGENTS.md](AGENTS.md).
+
+- **2026-12-19** — Google Drive unwritable files no longer abort sync
+  (`js/backup.js`, board #92, tier B). Root cause: any single Drive file
+  PATCH failure (403 on a read-only/shared file in the Arbor folder)
+  threw out of `uploadDriveState` before the manifest commit, so one
+  unwritable file failed the whole sync. `listDriveFiles` now requests
+  `capabilities(canEdit)`; an unwritable active space file or manifest
+  is replaced by a fresh file in the folder (old file stays as a
+  backup-only duplicate; newest manifest wins), a 403
+  `insufficientFilePermissions` on a space/manifest PATCH falls back to
+  the same replacement, and role-tagging an unwritable backup/duplicate
+  file is skipped (the manifest, not the tag, decides active vs
+  backup-only), reported once per file via toast and remembered in
+  `backup.drive.unwritable` so later syncs stay quiet. Quota/rate-limit
+  403s still abort. If creating the replacement also gets a permission
+  403, the error now says the Arbor folder is read-only for this
+  account and local notes are unchanged, instead of a raw Drive message.
+  Pinned by the appended Drive test in `tests/arbor.test.cjs`
+  (capabilities path, runtime-403 space and manifest paths); the two
+  pre-existing Drive tests also pass locally. Owner live retest against
+  the real Drive folder still pending.
