@@ -1453,3 +1453,18 @@ download-403 file is replaced, unwritable tag reported once, read-only
 folder named" (mocked Drive, append-only). Owner live retest of Drive
 sync against the real folder after PR #84 remains owner-side and pending;
 it does not block these code follow-ups.
+
+**Drive 403 diagnostics (2026-12-19, board #128).** Owner live retest: the
+read-only-folder 403 persisted for a fresh Arbor-created folder on the same
+account, so the generic message alone was undiagnosable.
+`driveFolderReadOnly(cause)` now appends Drive's actual reason/message
+(`(Drive said: <reason>: <message>)`, whitespace-collapsed, capped) and
+preserves `reason`/`folderReadOnly` on the error; all four create-403 call
+sites pass the caught error. Space/manifest download failures go through
+`driveHttpError`, which likewise keeps the real message/reason instead of
+only the status number. Capability-check logic is unchanged here (board
+#127 owns it). Regression test: "Drive 403 creating a file in a fresh
+app-created folder surfaces the real reason" (mocked Drive: fresh folder
+reporting `canAddChildren`/`canEdit`/`isAppAuthorized`, first create 403s
+with `insufficientFilePermissions`; toast carries reason+message, local
+notes unchanged; append-only in `tests/arbor.test.cjs`).
