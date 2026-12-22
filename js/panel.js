@@ -190,7 +190,7 @@ function fillPanel() {
   if (titleEl.value !== n.title) titleEl.value = n.title;
   if (textEl.value !== n.text) textEl.value = n.text;
   titleEl.readOnly = textEl.readOnly = readOnly();
-  textEl.placeholder = readOnly() ? 'No text.' : 'Develop the thought…';
+  textEl.placeholder = readOnly() ? 'No text.' : 'Write your note…';
   autosize(titleEl);
   refreshPanel();
 }

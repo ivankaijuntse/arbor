@@ -47,7 +47,7 @@ function decodeStore(text) {
              raw.panelPos && isFinite(raw.panelPos.x) && isFinite(raw.panelPos.y) ? { x: +raw.panelPos.x, y: +raw.panelPos.y } : null };
 }
 function emptyStore() {
-  const s = newSpace('First inquiry');
+  const s = newSpace('First space');
   return { spaces: { [s.id]: s }, order: [s.id], folders: [], spaceFolders: {}, collapsedFolders: {}, currentId: s.id, views: {}, helpHidden: false, theme: null, spaceThemes: {}, autoTidy: {}, panelPos: null, panelSizes: {}, backup: {} };
 }
 function loadStore() {

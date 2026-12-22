@@ -659,8 +659,9 @@ and any remaining work. Keep the reference sections below current.
 
 ## What Arbor is
 
-Arbor is a philosophy notes app where notes grow like a tree. Each note is a round **bubble**
-on an endless canvas that shows only its title. Clicking a bubble opens a **panel** with the
+Arbor is a local-first notes app for visualizing notes and how they connect: each note
+is a node — a round **bubble** on an endless canvas that shows only its title — and lines
+link related notes so the structure is visible at a glance. Clicking a bubble opens a **panel** with the
 note's text. Notes branch from other notes, and the lines between them are plain lines, on
 purpose (the owner asked for no arrows or curves).
 
@@ -1009,8 +1010,9 @@ purpose (the owner asked for no arrows or curves).
   The [homepage repository](https://github.com/ivankaijuntse/ivankaijuntse.github.io)
   holds a separate copy in `images/arbor.svg`. When changing the tree, check the card
   for consistency. The homepage favicon is its own monogram, independent of Arbor.
-- **Example space:** an epistemology tree ("Safety condition" stems from both Reliabilism and
-  Virtue epistemology, which oppose each other). It loads with `freshTidy()`
+- **Example space:** a neutral connected-notes example, "Plan a community garden"
+  ("Planting plan" stems from both "Grow for yield" and "Grow for wildlife", which oppose
+  each other). It loads with `freshTidy()`
   (the button only shows in an empty space), so turning Auto tidy on
   afterwards does not move its notes.
 - **Autocorrect:** Arbor relies on the **device's own autocorrect** (`autocorrect="on"`,
@@ -1568,3 +1570,25 @@ regression test pins first-visit show/walk/dismiss-persist/replay and
 the returning-user no-show. Local suite not run in the builder worker
 (execution-risk restriction on the cloned tree); CI Chrome regression
 tests are the check of record.
+
+
+**Notes-visualization reframe, no philosophy connotation (2026-12-22, board #270).**
+Owner dispatch: Arbor is framed as visualizing notes and how they connect
+(notes as nodes, links/branches, structure at a glance), not as a
+philosophy app. Wording/example content only — no behavior, sync, or
+save-format change; existing user data untouched. Changed: page title
+and new meta description, empty-state heading, note placeholder
+(`index.html`, `js/panel.js`), tutorial welcome/Present wording
+(`js/tutorial.js`), default names for newly created spaces only
+("First space"/"New space" in `js/store.js`, `js/spaces.js`,
+`js/backup.js`; existing spaces keep their names), the example space
+(`js/spaces.js`: same 13-note topology — one shared child of two
+opposing notes — now "Plan a community garden"), README headline/
+intro/example/Present wording, AGENTS.md scope line, and this file's
+"What Arbor is" and Example space reference sections. Tests updated for
+the example titles, Markdown export opposition line, default space
+name, and the protected-backup plaintext check. "Oppose/opposition"
+stays as the generic name for the contrasting-link feature (internal
+`oppositions` save field unchanged); branch/bubble/tree logo stay as
+the Arbor brand metaphor. Historical Recent work entries above keep
+their original wording. Checks: see the PR/board RESULT for CI.
