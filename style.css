@@ -468,11 +468,60 @@ body.file-over #dropHint { display: grid; }
   #pickBar { top: 66px; right: 10px; }
 }
 
-/* First-visit walkthrough (js/tutorial.js); a native dialog like the others. */
-#tutorialDialog { width: min(470px, calc(100% - 24px)); padding: 20px; color: var(--ink); background: var(--paper); }
+/* Feature-showcase tutorial (js/tutorial.js); a native dialog like the others.
+   Demo scenes are sandbox artwork inside the dialog, never user notes. */
+#tutorialDialog { width: min(520px, calc(100% - 24px)); padding: 18px 20px; color: var(--ink); background: var(--paper); }
 #tutorialDialog::backdrop { background: var(--backdrop); }
-#tutorialDialog h2 { font: 400 24px var(--serif); margin: 4px 0 8px; }
-#tutorialText { margin: 0 0 16px; font-size: 14px; line-height: 1.6; color: var(--ink-soft); }
-.tutorial-actions { align-items: center; }
+#tutorialDialog h2 { font: 400 24px var(--serif); margin: 10px 0 4px; }
+#tutorialText { margin: 0 0 12px; font-size: 14px; line-height: 1.5; color: var(--ink-soft); min-height: 42px; }
+.tutorial-progress { height: 4px; border-radius: 2px; background: var(--rule); margin: 8px 0 12px; overflow: hidden; }
+#tutorialProgress { height: 100%; background: var(--accent); border-radius: 2px; transition: width .3s ease; }
+#tutorialStage { position: relative; border: 1px solid var(--rule); border-radius: 12px; overflow: hidden;
+  background: radial-gradient(circle, var(--grid-dot) 1px, transparent 1.3px) 0 0 / 18px 18px, var(--paper-2); }
+#tutorialStage svg { display: block; width: 100%; height: auto; }
+.tutorial-cue { display: inline-block; margin-top: 10px; padding: 3px 10px; border: 1px solid var(--accent);
+  border-radius: 999px; color: var(--accent); font-size: 12px; font-weight: 600; }
+#tutorialDots { display: flex; gap: 6px; justify-content: center; margin: 4px 0 12px; flex-wrap: wrap; }
+.tutorial-dot { width: 22px; height: 22px; padding: 0; border: 0; background: none; cursor: pointer; position: relative; }
+.tutorial-dot::after { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: var(--rule); }
+.tutorial-dot.current::after { background: var(--accent); inset: 5px; }
+.tutorial-dot:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 50%; }
+.tutorial-actions { align-items: center; flex-wrap: wrap; }
 .tutorial-actions .spacer { flex: 1; }
 #tutorialSkip[hidden] { display: none; }   /* .btn display would override [hidden] */
+.demo-bubble ellipse { fill: var(--bubble); stroke: var(--ink); stroke-width: 1.4; }
+.demo-bubble text, .demo-card text { font: 14px var(--serif); fill: var(--ink); text-anchor: middle; dominant-baseline: central; }
+.demo-root ellipse { fill: var(--root-fill); stroke: var(--root); stroke-width: 2.4; }
+.demo-line { stroke: var(--line); stroke-width: 1.8; stroke-linecap: round; }
+.demo-opposition { stroke: var(--opposition); stroke-width: 2.4; stroke-dasharray: 7 6; }
+.demo-faded { opacity: .35; }
+.demo-match ellipse { stroke: var(--accent); stroke-width: 2.8; fill: var(--drop-fill); }
+.demo-ring, .demo-focus { fill: none; stroke: var(--accent); stroke-width: 2; }
+.demo-badge circle { fill: var(--root); }
+.demo-badge text { fill: var(--paper); font: 600 11px var(--sans); text-anchor: middle; dominant-baseline: central; }
+.demo-panel rect, .demo-card rect { fill: var(--card); stroke: var(--rule); }
+.demo-panel line { stroke: var(--ink-soft); stroke-width: 3; stroke-linecap: round; opacity: .6; }
+.demo-search circle, .demo-lock rect, .demo-lock path, .demo-cloud path { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.demo-search line { stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; }
+.demo-lock circle { fill: var(--accent); }
+.demo-arrow { font-size: 26px; fill: var(--accent); text-anchor: middle; }
+.demo-chips text, .demo-link { font: 600 13px var(--sans); fill: var(--ink-soft); text-anchor: middle; }
+@keyframes demo-pop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: scale(1); } }
+@keyframes demo-draw { from { stroke-dashoffset: 220; } to { stroke-dashoffset: 0; } }
+@keyframes demo-pulse { 0% { opacity: 1; transform: scale(.7); } 100% { opacity: 0; transform: scale(1.9); } }
+@keyframes demo-tidy-a { from { transform: translate(-38px, -26px) rotate(-7deg); } to { transform: none; } }
+@keyframes demo-tidy-b { from { transform: translate(42px, -18px) rotate(6deg); } to { transform: none; } }
+.demo-pop { transform-box: fill-box; transform-origin: center; animation: demo-pop .55s ease both; }
+.demo-draw { stroke-dasharray: 220; animation: demo-draw .8s ease both; }
+.demo-opposition.demo-draw { stroke-dasharray: 7 6; animation: none; }
+.demo-ring { transform-box: fill-box; transform-origin: center; animation: demo-pulse 1.2s ease-out infinite; }
+.demo-focus { stroke-dasharray: 5 5; opacity: .8; }
+.demo-tidy-a { animation: demo-tidy-a .9s ease both; }
+.demo-tidy-b { animation: demo-tidy-b .9s ease both; }
+@media (prefers-reduced-motion: reduce) {
+  #tutorialStage *, #tutorialProgress { animation: none !important; transition: none; }
+}
+@media (max-width: 760px) {
+  #tutorialDialog { padding: 14px; }
+  #tutorialText { min-height: 0; }
+}

@@ -1592,3 +1592,27 @@ stays as the generic name for the contrasting-link feature (internal
 `oppositions` save field unchanged); branch/bubble/tree logo stay as
 the Arbor brand metaphor. Historical Recent work entries above keep
 their original wording. Checks: see the PR/board RESULT for CI.
+
+**Interactive feature-showcase tutorial (2026-12-22, board #281).**
+`js/tutorial.js` now shows ten short showcase steps instead of eight
+text walls: create, branch/connect, oppose, collapse/focus, Tidy/Auto
+tidy, spaces/import, search, Present/export/statistics, share, and
+backup/history/trash — each major feature exactly once, caption at
+most 140 characters, matching the notes-visualization framing (no
+philosophy wording). Each step renders an animated sandbox demo scene
+(SVG bubbles/lines/cards built from static markup in `TUTORIAL_DEMOS`,
+styled in `style.css`, `prefers-reduced-motion` disables animation)
+plus a cue chip naming the real control, a progress bar, and clickable
+progress dots. Back/Next/Skip, arrow keys, Esc/backdrop, focus on
+Next, `aria-live` caption, and the 760px phone layout are preserved;
+first-visit auto-show gating (`arbor.tutorial.v1` + `hasSaved`,
+preview/recovery excluded) and spaces-menu **Tutorial** replay are
+unchanged. Demos are artwork inside the dialog only: no demo notes
+are created and no user notes, store, save, or backup code is touched,
+so nothing needs cleanup on finish/skip. The regression test walks
+all ten steps (buttons, arrows, dots) asserting feature order/
+uniqueness, demo + cue presence, the 140-character cap, no philosophy
+wording, and an unchanged store. Local suite not run in the builder
+worker (execution-risk restriction on the cloned tree, no real-browser
+visual check); CI Chrome regression tests are the check of record and
+the integrator should visually check desktop + phone widths.

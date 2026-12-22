@@ -297,10 +297,14 @@
 <script src="js/search.js"></script>
 <script src="js/spaces.js"></script>
 
-<dialog class="card" id="tutorialDialog" aria-labelledby="tutorialTitle">
+<dialog class="card" id="tutorialDialog" aria-labelledby="tutorialTitle" aria-describedby="tutorialText">
   <div class="eyebrow" id="tutorialCount"></div>
+  <div class="tutorial-progress" aria-hidden="true"><div id="tutorialProgress"></div></div>
+  <div id="tutorialStage" role="img" aria-label="Animated demo of this feature"></div>
+  <div class="tutorial-cue" id="tutorialCue"></div>
   <h2 id="tutorialTitle"></h2>
-  <p id="tutorialText"></p>
+  <p id="tutorialText" aria-live="polite"></p>
+  <div id="tutorialDots" role="group" aria-label="Tutorial steps"></div>
   <div class="pass-actions tutorial-actions">
     <button class="btn" id="tutorialSkip">Skip</button>
     <span class="spacer"></span>
