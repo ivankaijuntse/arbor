@@ -3727,23 +3727,54 @@ test('left-clicking a connection opens the same menu as right-clicking it', asyn
   assert.equal(await page.inputValue('#noteTitle'), 'b');
 });
 
-test('first visit shows the walkthrough once; dismiss persists, spaces menu replays, returning users are not interrupted', async t => {
+test('first visit shows the feature showcase once; dismiss persists, spaces menu replays, returning users are not interrupted', async t => {
   const context = await profile(t, { tutorial: true });
   const page = await context.newPage();
   await page.goto(url);
   await editable(page);
   await page.waitForSelector('#tutorialDialog[open]');
-  assert.match(await page.textContent('#tutorialCount'), /1 of 8/);
-  assert.match(await page.textContent('#tutorialTitle'), /Welcome to Arbor/);
+  assert.match(await page.textContent('#tutorialCount'), /1 of 10/);
+  assert.match(await page.textContent('#tutorialTitle'), /Notes are bubbles/);
   // Back is disabled on the first step; Next walks, Back returns.
   assert.equal(await page.isDisabled('#tutorialBack'), true);
   await page.click('#tutorialNext');
   assert.match(await page.textContent('#tutorialTitle'), /Branch and connect/);
   await page.click('#tutorialBack');
-  assert.match(await page.textContent('#tutorialTitle'), /Welcome to Arbor/);
-  // Walk to the end: the last step offers Done, not Skip/Next.
-  for (let i = 0; i < 7; i++) await page.click('#tutorialNext');
-  assert.match(await page.textContent('#tutorialCount'), /8 of 8/);
+  assert.match(await page.textContent('#tutorialTitle'), /Notes are bubbles/);
+  // Showcase, not text walls: every step has an animated demo scene,
+  // a cue chip, a progress dot, one feature exactly once, a caption
+  // of at most 140 characters, and no philosophy wording. Walking it
+  // (buttons, arrow keys, dots) writes no notes/store data.
+  const storeBefore = await page.evaluate(k => localStorage.getItem(k), key);
+  const seen = [];
+  for (let i = 0; i < 10; i++) {
+    seen.push(await page.evaluate(() => ({
+      feature: document.querySelector('#tutorialStage').dataset.feature,
+      demo: !!document.querySelector('#tutorialStage svg'),
+      cue: document.querySelector('#tutorialCue').textContent,
+      text: document.querySelector('#tutorialText').textContent,
+      dots: document.querySelectorAll('#tutorialDots .tutorial-dot').length,
+      current: document.querySelectorAll('#tutorialDots .tutorial-dot.current').length,
+    })));
+    if (i < 9) await page.keyboard.press('ArrowRight');
+  }
+  assert.deepEqual(seen.map(x => x.feature),
+    ['create', 'branch-connect', 'oppose', 'collapse-focus', 'tidy',
+     'spaces-import', 'search', 'present-export', 'share', 'backup']);
+  for (const step of seen) {
+    assert.equal(step.demo, true);
+    assert.ok(step.cue.length > 0 && step.cue.length <= 40, step.cue);
+    assert.ok(step.text.length <= 140, step.feature + ': ' + step.text.length);
+    assert.doesNotMatch(step.text, /philosoph/i);
+    assert.equal(step.dots, 10);
+    assert.equal(step.current, 1);
+  }
+  assert.equal(await page.evaluate(k => localStorage.getItem(k), key), storeBefore);
+  // ArrowLeft and a progress dot navigate too; return to the end.
+  await page.keyboard.press('ArrowLeft');
+  assert.match(await page.textContent('#tutorialCount'), /9 of 10/);
+  await page.click('#tutorialDots .tutorial-dot[data-step="9"]');
+  assert.match(await page.textContent('#tutorialCount'), /10 of 10/);
   assert.equal(await page.textContent('#tutorialNext'), 'Done');
   assert.equal(await page.isVisible('#tutorialSkip'), false);
   await page.click('#tutorialNext');
