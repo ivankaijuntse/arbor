@@ -434,7 +434,11 @@ it); right-clicking the line opens the same menu.
 
 ## Tutorial
 
-The first time you open Arbor in a browser, a short walkthrough covers
-notes, branches, opposition, Tidy, spaces, search, sharing and backups.
-Skip it or step through it; it will not appear again on its own.
+The first time you open Arbor in a browser, a short animated showcase
+demonstrates each feature in turn — creating and branching notes,
+opposition, collapse/focus, Tidy and Auto tidy, spaces and import,
+search, Present and export, sharing, and backup — one short caption
+per demo scene. The demos are artwork inside the dialog; they never
+touch your notes. Skip it, step through it with Back/Next, the arrow
+keys or the progress dots, and it will not appear again on its own.
 Choose **Tutorial** in the spaces menu to replay it any time.
