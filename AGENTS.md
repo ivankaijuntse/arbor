@@ -12,7 +12,7 @@ delivery checks.
 
 ## Scope
 
-[Arbor](https://ivankaijuntse.github.io/arbor/) is a local-first philosophy notes app.
+[Arbor](https://ivankaijuntse.github.io/arbor/) is a local-first notes app for visualizing notes and how they connect (notes as nodes, links and branches between them, structure at a glance).
 The application is plain files at the root of this repository: `index.html`
 (markup), `style.css`, and `js/*.js` loaded in order by classic script tags.
 Keep it dependency-free vanilla JavaScript with no build step. The JS files

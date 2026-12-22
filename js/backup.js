@@ -1827,7 +1827,7 @@ async function applyDriveAdopt(prep, desired) {
   }
   store.order = prep.projected.order.filter(id => store.spaces[id]);
   if (!store.order.length) {
-    const s = newSpace('First inquiry');
+    const s = newSpace('First space');
     store.spaces[s.id] = s;
     store.order.push(s.id);
     desired.active.push(s.id);

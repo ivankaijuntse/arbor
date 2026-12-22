@@ -11,7 +11,7 @@
 const TUTORIAL_KEY = 'arbor.tutorial.v1';
 const TUTORIAL_STEPS = [
   ['Welcome to Arbor',
-   'Arbor is a tree of thought: each note is a bubble on an open canvas that shows only its title. Click empty space to plant a note, click a bubble to read and write its text in the panel, or start from the example tree. Drag empty space to pan, scroll to zoom, and use Fit to see everything.'],
+   'Arbor visualizes your notes and how they connect: each note is a bubble (a node) on an open canvas that shows only its title, and lines link related notes so you can see the structure. Click empty space to add a note, click a bubble to read and write its text in the panel, or start from the example space. Drag empty space to pan, scroll to zoom, and use Fit to see everything.'],
   ['Branch and connect',
    'Open a note and choose \uFF0B Branch to grow a new note from it. To connect notes you already have, right-drag (or Alt+drag) one bubble onto another \u2014 the dragged note becomes a branch of the other, and doing it again gives it several parents. Middle-drag across lines to cut them, and right-click (long-press on touch) a bubble or line for more actions.'],
   ['Oppose, collapse, focus',
@@ -21,7 +21,7 @@ const TUTORIAL_STEPS = [
   ['Spaces, search, import',
    'Spaces keep separate trees: switch, rename, create and file them into folders from the menu by the space name. Search (magnifying glass or Ctrl+K) finds titles and text across spaces. Import documents in that menu turns a folder of documents into a new space, one note per document, analyzed locally in your browser.'],
   ['Present and export',
-   'Present, in the spaces menu, walks through the argument one note at a time with the arrow keys. Export as saves the space as a Markdown outline, an SVG, or a PNG. Space statistics counts notes, branches, oppositions, depth and words, with a tidiness score.'],
+   'Present, in the spaces menu, walks through your notes one at a time with the arrow keys. Export as saves the space as a Markdown outline, an SVG, or a PNG. Space statistics counts notes, branches, oppositions, depth and words, with a tidiness score.'],
   ['Share a space',
    'Share, in the top bar, packs the whole space into a link or a file \u2014 nothing is stored on a server. Whoever opens it sees a read-only preview and can save their own copy. You can protect a link or file with a password; send the password separately, because Arbor can\u2019t recover it.'],
   ['Your data stays yours',

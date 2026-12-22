@@ -1,9 +1,11 @@
 # Arbor
 
-**A notes app for philosophy where ideas grow like a tree.**
+**Visualize your notes and how they connect.**
 
-Each note is a bubble on an open canvas. A note can branch from another, and one note can
-stem from several. The canvas shows only titles; click a bubble to read and write its text.
+Each note is a node — a bubble on an open canvas — and lines link related notes, so you
+can see the structure of a project, a plan, or anything else you are working on. A note
+can branch from another, and one note can stem from several. The canvas shows only
+titles; click a bubble to read and write its text.
 
 **Open it:** https://ivankaijuntse.github.io/arbor/
 
@@ -75,9 +77,9 @@ more branch lines or opposition ties. Crossed lines turn dotted red. Release to 
 without deleting the notes. Press **Esc** before releasing to cancel, or **Ctrl+Z** after
 releasing to undo the whole stroke.
 
-**Or start from an example** opens an example epistemology tree you can explore or
-delete. Reliabilism and Virtue epistemology oppose each other in it, and the Safety
-condition stems from both.
+**Or start from an example** opens an example space — planning a community garden —
+you can explore or delete. "Grow for yield" and "Grow for wildlife" oppose each other
+in it, and the "Planting plan" note stems from both.
 
 ## Controls
 
@@ -211,8 +213,8 @@ temporary. **Save a copy** keeps the original shared state.
   arranges around it) or give it a color. Right-click a line to describe why
   the notes are connected or opposed; the description shows on hover and in
   exports. Pins, colors and descriptions travel in links, files and backups.
-- **Present** in the spaces menu: a one-note-at-a-time walk through the
-  argument (arrow keys).
+- **Present** in the spaces menu: a one-note-at-a-time walk through your
+  notes (arrow keys).
 - **Export as** in the spaces menu opens a second menu: Markdown (an outline with note text,
   tie descriptions and oppositions), SVG, or PNG (twice size, themed, with
   colors and pins).
