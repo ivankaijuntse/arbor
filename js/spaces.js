@@ -51,16 +51,13 @@ function openSpacesMenu() {
     ...(preview ? [] : [{ text: 'Recently Deleted', run: openTrash }]),
     { text: 'Space statistics', run: openStats },
     { text: 'Present', run: startPresent },
-    { text: 'Tutorial', run: openTutorial },
     { text: 'Export as', hint: '›', run: () => showMenu([
       { label: 'Export as' },
       { text: 'Markdown', hint: '.md', run: () => downloadBlob(new Blob([exportMarkdown()], { type: 'text/markdown' }), exportBase() + '.md') },
       { text: 'SVG', hint: '.svg', run: () => { const svg = exportSvg(); if (svg) downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), exportBase() + '.svg'); else toast('Add a note first.'); } },
       { text: 'PNG', hint: '.png', run: () => exportPng().catch(() => toast('Could not export this space as PNG.')) },
     ], r.left, r.bottom + 6) },
-    '-',
-    ...backupMenuItems(),
-    ...(readOnly() ? [] : [{ text: 'Delete this space', danger: true, run: deleteSpace }]),
+    ...(readOnly() ? [] : ['-', { text: 'Delete this space', danger: true, run: deleteSpace }]),
   ], r.left, r.bottom + 6);
 }
 $('#spacesBtn').onclick = () => {
@@ -973,7 +970,6 @@ document.addEventListener('keydown', e => {
   }
   else if (mod && e.key.toLowerCase() === 'v') { e.preventDefault(); paste(); }
   else if (!mod && e.key.toLowerCase() === 'f') fit();
-  else if (!mod && e.key.toLowerCase() === 't' && selectedId) tidy(selectedId);
   else if (!mod && (e.key === '+' || e.key === '=')) zoomAt(visibleWidth() / 2, innerHeight / 2, 1.25);
   else if (!mod && e.key === '-') zoomAt(visibleWidth() / 2, innerHeight / 2, 0.8);
 });
