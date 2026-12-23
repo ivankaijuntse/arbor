@@ -457,10 +457,10 @@ it); right-clicking the line opens the same menu.
 ## Tutorial
 
 The first time you open Arbor in a browser, a short animated showcase
-demonstrates each feature in turn — creating and branching notes,
-opposition, collapse/focus, Tidy and Auto tidy, spaces and import,
-search, Present and export, sharing, and backup — one short caption
-per demo scene. The demos are artwork inside the dialog; they never
+demonstrates the everyday features in turn — creating and branching
+notes, opposition, Tidy and Auto tidy, spaces and import, search,
+export, sharing, and backup — one short caption per demo scene.
+Advanced-mode features are not showcased. The demos are artwork inside the dialog; they never
 touch your notes. Skip it, step through it with Back/Next, the arrow
 keys or the progress dots, and it will not appear again on its own.
 Open **Controls** (bottom left; it starts closed) and choose **Replay tutorial**

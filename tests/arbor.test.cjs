@@ -3969,7 +3969,7 @@ test('first visit shows the feature showcase once; dismiss persists, controls re
   await page.goto(url);
   await editable(page);
   await page.waitForSelector('#tutorialDialog[open]');
-  assert.match(await page.textContent('#tutorialCount'), /1 of 10/);
+  assert.match(await page.textContent('#tutorialCount'), /1 of 9/);
   assert.match(await page.textContent('#tutorialTitle'), /Notes are bubbles/);
   // Back is disabled on the first step; Next walks, Back returns.
   assert.equal(await page.isDisabled('#tutorialBack'), true);
@@ -3983,7 +3983,7 @@ test('first visit shows the feature showcase once; dismiss persists, controls re
   // (buttons, arrow keys, dots) writes no notes/store data.
   const storeBefore = await page.evaluate(k => localStorage.getItem(k), key);
   const seen = [];
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 9; i++) {
     seen.push(await page.evaluate(() => ({
       feature: document.querySelector('#tutorialStage').dataset.feature,
       demo: !!document.querySelector('#tutorialStage svg'),
@@ -3992,25 +3992,28 @@ test('first visit shows the feature showcase once; dismiss persists, controls re
       dots: document.querySelectorAll('#tutorialDots .tutorial-dot').length,
       current: document.querySelectorAll('#tutorialDots .tutorial-dot.current').length,
     })));
-    if (i < 9) await page.keyboard.press('ArrowRight');
+    if (i < 8) await page.keyboard.press('ArrowRight');
   }
   assert.deepEqual(seen.map(x => x.feature),
-    ['create', 'branch-connect', 'oppose', 'collapse-focus', 'tidy',
-     'spaces-import', 'search', 'present-export', 'share', 'backup']);
+    ['create', 'branch-connect', 'oppose', 'tidy',
+     'spaces-import', 'search', 'export', 'share', 'backup']);
   for (const step of seen) {
     assert.equal(step.demo, true);
     assert.ok(step.cue.length > 0 && step.cue.length <= 40, step.cue);
     assert.ok(step.text.length <= 140, step.feature + ': ' + step.text.length);
     assert.doesNotMatch(step.text, /philosoph/i);
-    assert.equal(step.dots, 10);
+    // Non-advanced features only: no collapse/focus/present/password/
+    // Recently Deleted showcase (board #345).
+    assert.doesNotMatch(step.text + ' ' + step.cue, /collapse|focus|present|password|recently deleted|advanced/i);
+    assert.equal(step.dots, 9);
     assert.equal(step.current, 1);
   }
   assert.equal(await page.evaluate(k => localStorage.getItem(k), key), storeBefore);
   // ArrowLeft and a progress dot navigate too; return to the end.
   await page.keyboard.press('ArrowLeft');
-  assert.match(await page.textContent('#tutorialCount'), /9 of 10/);
-  await page.click('#tutorialDots .tutorial-dot[data-step="9"]');
-  assert.match(await page.textContent('#tutorialCount'), /10 of 10/);
+  assert.match(await page.textContent('#tutorialCount'), /8 of 9/);
+  await page.click('#tutorialDots .tutorial-dot[data-step="8"]');
+  assert.match(await page.textContent('#tutorialCount'), /9 of 9/);
   assert.equal(await page.textContent('#tutorialNext'), 'Done');
   assert.equal(await page.isVisible('#tutorialSkip'), false);
   await page.click('#tutorialNext');

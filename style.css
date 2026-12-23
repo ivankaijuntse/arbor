@@ -513,15 +513,11 @@ body.file-over #dropHint { display: grid; }
 .demo-opposition { stroke: var(--opposition); stroke-width: 2.4; stroke-dasharray: 7 6; }
 .demo-faded { opacity: .35; }
 .demo-match ellipse { stroke: var(--accent); stroke-width: 2.8; fill: var(--drop-fill); }
-.demo-ring, .demo-focus { fill: none; stroke: var(--accent); stroke-width: 2; }
-.demo-badge circle { fill: var(--root); }
-.demo-badge text { fill: var(--paper); font: 600 11px var(--sans); text-anchor: middle; dominant-baseline: central; }
+.demo-ring { fill: none; stroke: var(--accent); stroke-width: 2; }
 .demo-panel rect, .demo-card rect { fill: var(--card); stroke: var(--rule); }
 .demo-panel line { stroke: var(--ink-soft); stroke-width: 3; stroke-linecap: round; opacity: .6; }
-.demo-search circle, .demo-lock rect, .demo-lock path, .demo-cloud path { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.demo-search circle, .demo-cloud path { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .demo-search line { stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; }
-.demo-lock circle { fill: var(--accent); }
-.demo-arrow { font-size: 26px; fill: var(--accent); text-anchor: middle; }
 .demo-chips text, .demo-link { font: 600 13px var(--sans); fill: var(--ink-soft); text-anchor: middle; }
 @keyframes demo-pop { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: scale(1); } }
 @keyframes demo-draw { from { stroke-dashoffset: 220; } to { stroke-dashoffset: 0; } }
@@ -532,7 +528,6 @@ body.file-over #dropHint { display: grid; }
 .demo-draw { stroke-dasharray: 220; animation: demo-draw .8s ease both; }
 .demo-opposition.demo-draw { stroke-dasharray: 7 6; animation: none; }
 .demo-ring { transform-box: fill-box; transform-origin: center; animation: demo-pulse 1.2s ease-out infinite; }
-.demo-focus { stroke-dasharray: 5 5; opacity: .8; }
 .demo-tidy-a { animation: demo-tidy-a .9s ease both; }
 .demo-tidy-b { animation: demo-tidy-b .9s ease both; }
 @media (prefers-reduced-motion: reduce) {
