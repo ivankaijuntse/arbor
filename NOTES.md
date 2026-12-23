@@ -1842,7 +1842,8 @@ icon) to https://github.com/ivankaijuntse/arbor, `target="_blank"
 rel="noopener"`. It shifts left of the docked note panel on desktop
 (like `#viewbar`), yields its corner to `#pickBar` while picking and
 hides while opposing, and on phones the topbar (including the rename
-field) shrinks to leave the corner clear. Theme colours come from
+field) shrinks to leave the corner clear — at ≤480px the brand and
+Share go icon-only so Share stays clickable at 320px. Theme colours come from
 the existing variables, so dark mode follows. No app behavior, data
 or save change. Pinned by an appended regression test (href/target/
 rel, top-right geometry, clear of topbar and docked panel, phone

@@ -470,7 +470,7 @@ body.file-over #dropHint { display: grid; }
   #topbar { max-width: calc(100% - 132px); padding-left: 9px; gap: 3px; }   /* leave the top-right corner to #repoLink */
   #repoLink { padding: 8px 10px; }
   #searchPanel { max-height: min(46dvh, calc(100dvh - 84px)); }
-  #spaceName { width: 150px; min-width: 0; font-size: 16px; }
+  #spaceName { width: 150px; min-width: 0; flex: 1 1 auto; font-size: 16px; }
   #spaceName:not(:focus) { text-overflow: ellipsis; }
   /* Use the toolbar itself so renaming never covers a second row of notes. */
   #topbar:has(#renameField:focus-within #spaceName:read-write) { width: calc(100% - 132px); gap: 6px; }
@@ -489,6 +489,12 @@ body.file-over #dropHint { display: grid; }
   #previewBar > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   body.previewing #toast { top: 18px; }
   #pickBar { top: 66px; right: 10px; }
+}
+@media (max-width: 480px) {
+  /* Topbar + top-right repo link must both fit: brand and Share go
+     icon-only (Share keeps its title/aria via the button itself). */
+  .brand, .brand + .divider { display: none; }
+  #shareBtn { font-size: 0; padding: 6px 8px; }
 }
 
 /* Feature-showcase tutorial (js/tutorial.js); a native dialog like the others.

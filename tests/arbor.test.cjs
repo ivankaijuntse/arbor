@@ -4178,7 +4178,17 @@ test('GitHub repo link sits top-right, clear of the topbar and docked panel', as
   // Phone width: still top-right, still clear of the (shrunk) topbar.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.keyboard.press('Escape');
+  await page.waitForTimeout(350);   // right transition back to the corner
   b = await boxes();
   assert.ok(b.innerWidth - b.link.right <= 20, 'mobile top-right');
   assert.ok(b.link.left >= b.topbar.right, 'mobile clear of topbar');
+  // Narrowest phones: Share stays clickable, not under the link.
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.waitForTimeout(350);
+  b = await boxes();
+  assert.ok(b.link.left >= b.topbar.right, '320px clear of topbar');
+  assert.equal(await page.evaluate(() => {
+    const r = document.querySelector('#shareBtn').getBoundingClientRect();
+    return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).closest('#shareBtn')?.id;
+  }), 'shareBtn');
 });
