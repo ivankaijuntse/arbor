@@ -1713,6 +1713,17 @@ no-prompt-on-open note. Checks: `node --check` on all app scripts and the
 test file; full Chrome suite is CI (not run in the builder worker), and
 the reviewer should visually check the card at desktop + phone widths.
 
+**Connect prompt yields while opposing (2026-12-22, board #333).**
+Follow-up to the tier B second review on board #331: `#connectPrompt`
+and `#opposePrompt` share the bottom-center anchor and z-index 6, so a
+visible startup connect prompt covered the oppose prompt and its Cancel
+button. `style.css` now hides `#connectPrompt` while `body.opposing`
+(alongside the help card/toggle); the prompt is not dismissed, so it
+reappears when opposing ends. Pinned by a regression test that shows the
+connect prompt, starts opposing from the example root, and asserts the
+oppose prompt is visible, the connect prompt is not, and cancelling
+restores it. Checks: see PR/board RESULT.
+
 **Downloadable icon files (2026-12-22, board #323).** Owner dispatch
 for a downloadable Arbor icon (likely a Google OAuth consent screen,
 which needs a square PNG). Source asset: the existing inline favicon

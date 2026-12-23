@@ -120,7 +120,7 @@ body.opposing .node:hover .body, .node.oppose-source .body { stroke: var(--oppos
   align-items: center; gap: 8px;
 }
 body.opposing #opposePrompt { display: flex; }
-body.opposing #help, body.opposing #helpToggle { display: none !important; }
+body.opposing #help, body.opposing #helpToggle, body.opposing #connectPrompt { display: none !important; }
 #temp line { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 5; }
 #temp line.opposition { stroke: var(--opposition); stroke-width: 2.3; stroke-dasharray: 7 6; }
 .node.drop-oppose .body { stroke: var(--opposition); stroke-width: 3; fill: var(--drop-fill); }
