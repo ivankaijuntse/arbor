@@ -841,7 +841,7 @@ test('an opposition tie alone attaches a note, and the example shows one', async
   const examplePage = await example(t);
   const titles = await examplePage.evaluate(() => Arbor.space.oppositions.map(pair =>
     pair.map(id => Arbor.space.nodes[id].title).sort()));
-  assert.deepEqual(titles, [['Grow for wildlife', 'Grow for yield']]);
+  assert.deepEqual(titles, [['Reliabilism', 'Virtue epistemology']]);
   assert.equal(await examplePage.locator('.edge.opposition').count(), 1);
 });
 
@@ -2168,7 +2168,7 @@ test('exports as Markdown, SVG and PNG', async t => {
   assert.match(file.suggestedFilename(), /\.md$/);
   const md = readFileSync(await file.path(), 'utf8');
   assert.match(md, /^# /);
-  assert.match(md, /Grow for yield.*opposes.*Grow for wildlife/);
+  assert.match(md, /Reliabilism.*opposes.*Virtue epistemology/);
   download = page.waitForEvent('download');
   await menu(page, 'Export as');
   await page.getByRole('menuitem', { name: /SVG/ }).click();
@@ -2249,7 +2249,7 @@ test('protected backup downloads encrypted and restores after unlock', async t =
   assert.equal(file.suggestedFilename(), 'Protected backup.arbor');
   const buffer = readFileSync(await file.path());
   assert.equal(String.fromCharCode(buffer[5]), 'P');
-  assert.ok(!buffer.includes('community garden'));
+  assert.ok(!buffer.includes('knowledge'));
   const recipient = await profile(t);
   const copy = await recipient.newPage();
   await copy.goto(url);

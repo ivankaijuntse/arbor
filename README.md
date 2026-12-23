@@ -77,9 +77,9 @@ more branch lines or opposition ties. Crossed lines turn dotted red. Release to 
 without deleting the notes. Press **Esc** before releasing to cancel, or **Ctrl+Z** after
 releasing to undo the whole stroke.
 
-**Or start from an example** opens an example space — planning a community garden —
-you can explore or delete. "Grow for yield" and "Grow for wildlife" oppose each other
-in it, and the "Planting plan" note stems from both.
+**Or start from an example** opens an example space you can explore or
+delete. Reliabilism and Virtue epistemology oppose each other in it, and the Safety
+condition stems from both.
 
 ## Controls
 

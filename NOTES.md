@@ -1010,9 +1010,8 @@ purpose (the owner asked for no arrows or curves).
   The [homepage repository](https://github.com/ivankaijuntse/ivankaijuntse.github.io)
   holds a separate copy in `images/arbor.svg`. When changing the tree, check the card
   for consistency. The homepage favicon is its own monogram, independent of Arbor.
-- **Example space:** a neutral connected-notes example, "Plan a community garden"
-  ("Planting plan" stems from both "Grow for yield" and "Grow for wildlife", which oppose
-  each other). It loads with `freshTidy()`
+- **Example space:** an epistemology tree ("Safety condition" stems from both Reliabilism and
+  Virtue epistemology, which oppose each other). It loads with `freshTidy()`
   (the button only shows in an empty space), so turning Auto tidy on
   afterwards does not move its notes.
 - **Autocorrect:** Arbor relies on the **device's own autocorrect** (`autocorrect="on"`,
@@ -1616,3 +1615,18 @@ wording, and an unchanged store. Local suite not run in the builder
 worker (execution-risk restriction on the cloned tree, no real-browser
 visual check); CI Chrome regression tests are the check of record and
 the integrator should visually check desktop + phone widths.
+
+**Example tree restored, wording reframe kept (2026-12-22, board #317).**
+Undo of the example-content part of board #270 / PR #93 only: the
+first-run example in `js/spaces.js` is again the pre-#93 epistemology
+tree ("What is knowledge?", 13 notes, Safety condition stemming from
+both Reliabilism and Virtue epistemology, which oppose each other),
+restored verbatim. All #270 app-facing wording stays: notes-
+visualization title/meta/empty-state/placeholder/tutorial/README
+headline, "First space"/"New space" default names. Judgment: the
+example's topic is sample content the owner asked to have back, not
+app framing, so it returns as-is while framing text stays neutral.
+README example paragraph, the Example space reference above, and the
+three example-dependent tests (opposition titles, Markdown export
+line, protected-backup plaintext check) follow the restored example.
+No behavior, sync, or save-format change. Checks: see PR/board RESULT.
