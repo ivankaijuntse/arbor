@@ -19,20 +19,18 @@ const TUTORIAL_STEPS = [
     text: 'Use ＋ Branch, or right-drag one bubble onto another. Repeat to give a note several parents.' },
   { feature: 'oppose', title: 'Show opposition', demo: 'oppose', cue: 'Ctrl + right-drag',
     text: 'Ctrl + right-drag draws a dashed red opposition tie. Click any line to describe or remove it.' },
-  { feature: 'collapse-focus', title: 'Collapse and focus', demo: 'collapse', cue: 'Collapse · Focus',
-    text: 'In Advanced mode (spaces menu), collapse hides branches behind a count and Focus spotlights connections.' },
   { feature: 'tidy', title: 'Tidy, automatically', demo: 'tidy', cue: 'Tidy · Auto tidy switch',
     text: 'Tidy arranges branches neatly. Turn on Auto tidy and the layout settles after every change.' },
   { feature: 'spaces-import', title: 'Spaces and import', demo: 'spaces', cue: 'Spaces menu',
     text: 'Spaces keep separate trees, filed in folders. Import documents to turn files into notes.' },
   { feature: 'search', title: 'Search everything', demo: 'search', cue: 'Ctrl+K',
     text: 'Press Ctrl+K to search titles and text across every space, then jump straight to a match.' },
-  { feature: 'present-export', title: 'Present and export', demo: 'present', cue: 'Present · Export as',
-    text: 'In Advanced mode, Present walks notes one by one and statistics score tidiness. Export as Markdown, SVG or PNG.' },
+  { feature: 'export', title: 'Export a space', demo: 'export', cue: 'Export as',
+    text: 'Export a space as Markdown, SVG or PNG from the spaces menu.' },
   { feature: 'share', title: 'Share a space', demo: 'share', cue: 'Share, top bar',
-    text: 'Share packs a space into a link or file — password protection in Advanced mode, never server-stored.' },
+    text: 'Share packs a space into a link or file you can send — never stored on a server.' },
   { feature: 'backup', title: 'Your data stays yours', demo: 'backup', cue: 'Back up · History',
-    text: 'Notes save in this browser. Back up to a folder or Google Drive; restore from history or Recently Deleted (Advanced mode).' },
+    text: 'Notes save in this browser. Back up to a folder or Google Drive, or restore an earlier version from history.' },
 ];
 let tutorialStep = 0;
 
@@ -58,10 +56,6 @@ const TUTORIAL_DEMOS = {
     demoBubble(300, 116, 'Shared', 'demo-pop'),
   oppose: demoLine(130, 75, 290, 75, 'demo-opposition demo-draw') +
     demoBubble(118, 75, 'For yield', 'demo-root') + demoBubble(302, 75, 'For wildlife', 'demo-pop'),
-  collapse: demoLine(170, 60, 300, 38, 'demo-faded') + demoLine(170, 75, 300, 112, 'demo-faded') +
-    '<circle class="demo-focus" cx="150" cy="68" r="58"/>' + demoBubble(150, 68, 'Garden', 'demo-root') +
-    '<g class="demo-badge"><circle cx="192" cy="50" r="13"/><text x="192" y="50">+3</text></g>' +
-    demoBubble(330, 38, 'Beds', 'demo-faded') + demoBubble(330, 112, 'Water', 'demo-faded'),
   tidy: demoLine(210, 40, 130, 108, 'demo-draw') + demoLine(210, 40, 290, 108, 'demo-draw') +
     demoBubble(210, 36, 'Plan', 'demo-root') +
     demoBubble(130, 116, 'Beds', 'demo-tidy-a') + demoBubble(290, 116, 'Water', 'demo-tidy-b'),
@@ -71,12 +65,10 @@ const TUTORIAL_DEMOS = {
   search: demoBubble(120, 52, 'Tomatoes', 'demo-faded') + demoBubble(300, 52, 'Watering', 'demo-match') +
     demoBubble(210, 116, 'Compost', 'demo-faded') +
     '<g class="demo-search"><circle cx="338" cy="44" r="17"/><line x1="350" y1="57" x2="366" y2="74"/></g>',
-  present: demoBubble(210, 62, 'Planting plan', 'demo-root demo-pop') +
-    '<text class="demo-arrow" x="92" y="68">←</text><text class="demo-arrow" x="318" y="68">→</text>' +
+  export: demoBubble(210, 62, 'Planting plan', 'demo-root demo-pop') +
     '<g class="demo-chips"><text x="150" y="126">.md</text><text x="210" y="126">.svg</text><text x="270" y="126">.png</text></g>',
   share: demoBubble(120, 75, 'My space', 'demo-root') + demoLine(168, 75, 252, 75, 'demo-draw') +
-    '<g class="demo-lock"><rect x="268" y="62" width="44" height="36" rx="6"/>' +
-    '<path d="M278 62v-8a12 12 0 0 1 24 0v8"/><circle cx="290" cy="80" r="4"/></g>' +
+    '<g class="demo-card demo-pop"><rect x="252" y="52" width="96" height="46" rx="8"/><text x="300" y="75">Link</text></g>' +
     '<text class="demo-link" x="210" y="122">arbor link</text>',
   backup: demoBubble(120, 75, 'My notes', 'demo-root') + demoLine(168, 75, 248, 75, 'demo-draw') +
     '<g class="demo-cloud"><path d="M262 92a18 18 0 0 1 2-36 24 24 0 0 1 44-6 17 17 0 0 1 6 42z"/>' +

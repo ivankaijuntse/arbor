@@ -21,6 +21,24 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-23** — Tutorial showcases only non-advanced features
+  (board #345, owner dispatch): the showcase drops from ten steps to
+  nine — the Collapse/Focus step is removed, Present/statistics leave
+  the export step (now just **Export a space**), password protection
+  leaves the share step (lock artwork replaced with a link card), and
+  Recently Deleted leaves the backup step. Orphaned demo CSS
+  (`.demo-focus`, `.demo-badge`, `.demo-lock`, `.demo-arrow`) deleted
+  from `style.css`. The features themselves are unchanged and still
+  gated by Advanced mode; only tutorial code/copy (`js/tutorial.js`),
+  the README Tutorial section and the Advanced-mode reference above
+  changed. The tutorial regression test pins the nine-step list and
+  asserts no collapse/focus/present/password/Recently
+  Deleted/advanced wording in any caption or cue. Checked: scripts
+  parse; walked the tutorial end-to-end in headless Chromium at
+  1280×800 and 390×844 (9 steps, Done closes, no console errors);
+  the full Chrome suite needs CI (no Chrome in the builder
+  workspace), so CI is the check of record for the suite.
+
 - **2026-12-23** — Privacy policy contact email filled in (PR #109,
   board #343): the owner replaced the `[owner contact email — to be
   added]` placeholder in `privacy.html`'s Contact section with
@@ -805,6 +823,12 @@ purpose (the owner asked for no arrows or curves).
   seeded stores default on. New regression test pins fresh-off defaults,
   all eight gates off/on, collapsed-flag preservation, middle-drag
   pan-vs-cut, and persistence across reload.
+- The tutorial showcase (`js/tutorial.js`, board #345) only demonstrates
+  non-advanced features: no collapse/focus step, and the export, share
+  and backup steps carry no Present/statistics, password-protection or
+  Recently Deleted wording or artwork. The tutorial regression test
+  pins the nine-step list and asserts no advanced-feature wording in
+  any caption or cue.
 
 **Layout**
 - Notes stay where you put them. Layout is **optional**.
