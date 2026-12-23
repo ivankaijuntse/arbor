@@ -21,6 +21,20 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-23** — Privacy policy contact email filled in (PR #109,
+  board #343): the owner replaced the `[owner contact email — to be
+  added]` placeholder in `privacy.html`'s Contact section with
+  **support.arbornotes@gmail.com**, alongside the existing link to
+  GitHub issues. This closes the placeholder step the board #338 entry
+  below flagged as required before submitting the page for Google
+  OAuth brand verification; it changes no app code, data handling, or
+  privacy claims, and does not itself submit anything for
+  verification — the Search Console homepage-ownership step and the
+  verification submission remain owner-side. The HTML comment above
+  the Contact paragraph still tells the owner to replace the
+  placeholder and is now stale; remove it in a later touch of
+  `privacy.html` (left alone here: docs-only change).
+
 - **2026-12-23** — Privacy policy page for Google OAuth brand verification
   (board #338): new standalone `privacy.html` (no scripts, own restrictive
   CSP, Arbor palette, dark via `prefers-color-scheme`) at
@@ -706,7 +720,7 @@ purpose (the owner asked for no arrows or curves).
 - Live site: https://ivankaijuntse.github.io/arbor/ (GitHub Pages, served from `main`, root folder)
 - Repo: https://github.com/ivankaijuntse/arbor
 - No build step, no dependencies, no server. Markup is in **`index.html`**, styles in **`style.css`**, and vanilla JS in **`js/*.js`** (classic scripts loaded in order, one shared top-level scope).
-- Privacy policy: **`privacy.html`** (standalone, no scripts), linked from the Controls panel; keep its claims in sync with `js/backup.js` data handling (board #338).
+- Privacy policy: **`privacy.html`** (standalone, no scripts), linked from the Controls panel; contact is support.arbornotes@gmail.com (PR #109) or GitHub issues. Keep its claims in sync with `js/backup.js` data handling (board #338).
 
 ## Features (what the user sees)
 
