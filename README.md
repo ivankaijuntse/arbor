@@ -331,7 +331,10 @@ folder in your Google Drive.
 - They don't sync between devices or browsers unless you turn on Google
   Drive backup below, which also syncs spaces, folders and deletions
   between devices signed in to the same Google account.
-- **Automatic backup:** click **Back up** in the top bar and choose a destination. Both can run at once.
+- **Automatic backup:** click **Back up** in the top bar and choose a destination. Both can run at once. When Arbor
+  starts, a small card also offers to connect each destination that is not
+  connected yet (including a paused one); **Not now** dismisses it and Arbor
+  remembers that choice, and the card never blocks using the app.
   - **Computer folder** (Chrome or Edge on a computer): pick a folder. A folder
     inside OneDrive or Google Drive also syncs it to the cloud.
   - **Google Drive:** sign in to Google and Arbor saves every space to an

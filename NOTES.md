@@ -992,11 +992,20 @@ purpose (the owner asked for no arrows or curves).
   "Backing up", or a warning "Backup paused"/"Backup failed" naming the
   destination. Clicking it opens the Back up menu. Icon only at phone width;
   hidden in previews and during recovery.
-- **No prompt on open:** earlier versions toasted **Choose folder** on every
-  open at the owner's request; on 2026-12-15 the owner asked for something
-  less intrusive, so the top-bar status replaced the toasts and the bottom
-  "Backed up" pill. Pausing is silent too; only a missing folder or a failed
-  write still toasts.
+- **Startup connect prompt** (`#connectPrompt`, `refreshConnectPrompt` in
+  `js/backup.js`, decided once in `initBackup`): a non-modal card at the
+  bottom of the screen offers to connect each destination not connected at
+  startup — folder off/paused/error (only where the browser can pick a
+  folder; paused offers **Resume**) and Drive off/paused (**Reconnect**;
+  a configured Drive always starts paused, memory-only token). Rows drop
+  as destinations connect; a mid-session pause/stop never pops the card
+  up. **Not now** records a per-destination dismissal timestamp in
+  localStorage `arbor.backupPrompt.v1` (device preference, outside the
+  store) so it does not nag every load; connecting a destination clears
+  its dismissal, so a later disconnect prompts again. Hidden in previews,
+  while watching, and during recovery; never blocks the app. This
+  supersedes the 2026-12-15 "no prompt on open" decision (owner dispatch
+  2026-12-22, board #320); the top-bar status remains as before.
 - **Reminder:** with neither automatic destination set up, the top bar
   offers **Download backup** after 7 days without a backup, if there are notes.
 
@@ -1672,3 +1681,28 @@ README example paragraph, the Example space reference above, and the
 three example-dependent tests (opposition titles, Markdown export
 line, protected-backup plaintext check) follow the restored example.
 No behavior, sync, or save-format change. Checks: see PR/board RESULT.
+
+**Startup backup-connect prompt (2026-12-22, board #320).** Owner dispatch:
+on login/startup, prompt to connect the computer folder and Google Drive
+when either is not connected. Implemented as the non-modal `#connectPrompt`
+card (`index.html`, `style.css`, `js/backup.js`): decided once in
+`initBackup` from the destinations missing at startup (folder
+off/paused/error where `canPickFolder`, Drive off/paused — a configured
+Drive always starts paused because its token is memory-only), one row per
+missing destination with Choose folder/Resume or Connect/Reconnect wired
+to the existing `chooseBackupFolder`/`resumeBackup`/`connectDrive` flows,
+rows dropping as each connects and the card hiding when both are
+connected. **Not now** remembers dismissal per destination in localStorage
+`arbor.backupPrompt.v1`; connecting clears that destination's dismissal so
+a later disconnect prompts again, while a mid-session pause/stop never
+pops the card up. Hidden in preview/watching/recovery and never blocks
+the app. No sync, save-format, or data-loss path changed: the prompt only
+calls the existing connect flows. Tier B (auth/sync-adjacent). Tests:
+`profile()` seeds the dismissal by default (like the tutorial) and the new
+startup-prompt test covers neither connected, folder-only then
+both-connected via the prompt (mocked Drive), dismissed across a reload,
+and paused-Drive-only / paused-folder-only rows. README Automatic backup
+and the NOTES Backup reference updated; this supersedes the 2026-12-15
+no-prompt-on-open note. Checks: `node --check` on all app scripts and the
+test file; full Chrome suite is CI (not run in the builder worker), and
+the reviewer should visually check the card at desktop + phone widths.

@@ -18,7 +18,13 @@
    user gesture. Every browser also gets "Download all spaces": one
    "Arbor backup <date>.arbor" holding all spaces, which "Open a file"
    restores. With neither automatic destination set up, a reminder
-   appears after a week without a backup.
+   appears after a week without a backup. On startup a non-modal card
+   prompts to connect each destination that is not connected (folder
+   permission not granted counts as not connected, as does a paused
+   Drive); "Not now" remembers the dismissal per destination in
+   localStorage (`arbor.backupPrompt.v1`) so it does not nag every
+   load, and connecting a destination clears its dismissal so a later
+   disconnect prompts again. The card never blocks using the app.
    store.backup = { folder, files: { spaceId: fileName }, last, since,
                     drive?: { folderId, last, deviceId, manifestId, manifestMeta,
                               manifest (last known), tombstones: { spaceId: deletedAt },
@@ -46,6 +52,8 @@ const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 var backupDir = null, backupState = 'off', backupTimer = null, backupBusy = false, backupFailed = false, backupPending = false;   // var: save() may run before this point
 var driveState = 'off', driveToken = null, driveTokenExpiry = 0, driveFailed = false, drivePending = false, driveExpiryTimer = null, drivePollTimer = null;   // var: syncStore may run before this point
 var backupReminder = false;   // weekly download reminder, shown in the top bar
+const CONNECT_PROMPT_KEY = 'arbor.backupPrompt.v1';   // { folder?: ts, drive?: ts } dismissals
+let connectPrompt = null;   // Set of destinations missing at startup, or null
 const backupWritten = new Map();   // spaceId -> file contents written this visit
 const driveWritten = new Map();   // same, for Google Drive
 let gisPromise = null;
@@ -588,6 +596,7 @@ function updateBackupStatus() {
   const folderOn = backupState === 'on', driveOn = driveState === 'on';
   if (driveState === 'connecting') {
     show('☁', 'Connecting', 'Checking Google Drive for changes before backing up.');
+    refreshConnectPrompt();
     return;
   }
   const destinations = [folderOn && `“${store.backup.folder}”`, driveOn && 'Google Drive'].filter(Boolean).join(' and ');
@@ -610,7 +619,64 @@ function updateBackupStatus() {
   } else {
     show('☁', 'Back up', 'Your notes live only in this browser. Click to back them up automatically to a computer folder or Google Drive.');
   }
+  refreshConnectPrompt();
 }
+/* ---------- Startup connect prompt ----------
+   Decided once in initBackup from the destinations missing at startup;
+   refresh only removes rows as destinations connect, so a mid-session
+   pause or stop never pops the card up. Dismissal is remembered per
+   destination; connecting clears it, so the next disconnect prompts
+   again instead of staying silenced forever. */
+function connectPromptDismissed() {
+  try { return JSON.parse(localStorage.getItem(CONNECT_PROMPT_KEY)) || {}; } catch (e) { return {}; }
+}
+function saveConnectPromptDismissed(dismissed) {
+  try { localStorage.setItem(CONNECT_PROMPT_KEY, JSON.stringify(dismissed)); } catch (e) { /* prompt may return next load */ }
+}
+function refreshConnectPrompt() {
+  const el = $('#connectPrompt');
+  if (!el) return;
+  const dismissed = connectPromptDismissed();
+  let cleared = false;
+  for (const [dest, on] of [['folder', backupState === 'on'], ['drive', driveState === 'on']]) {
+    if (on && dismissed[dest]) { delete dismissed[dest]; cleared = true; }
+  }
+  if (cleared) saveConnectPromptDismissed(dismissed);
+  if (connectPrompt) {
+    if (backupState === 'on') connectPrompt.delete('folder');
+    if (driveState === 'on') connectPrompt.delete('drive');
+    if (!connectPrompt.size) connectPrompt = null;
+  }
+  if (!connectPrompt || preview || watching || recovery) { el.hidden = true; return; }
+  $('#connectFolderRow').hidden = !connectPrompt.has('folder');
+  if (connectPrompt.has('folder')) {
+    $('#connectFolderText').textContent = backupState === 'paused'
+      ? `Computer folder “${store.backup.folder}” is paused`
+      : backupState === 'error' ? 'Computer folder is gone' : 'Computer folder not connected';
+    $('#connectFolderBtn').textContent = backupState === 'paused' ? 'Resume' : 'Choose folder';
+  }
+  $('#connectDriveRow').hidden = !connectPrompt.has('drive');
+  if (connectPrompt.has('drive')) {
+    $('#connectDriveText').textContent = driveState === 'paused' || driveState === 'connecting'
+      ? 'Google Drive is paused' : 'Google Drive not connected';
+    const btn = $('#connectDriveBtn');
+    btn.textContent = driveState === 'connecting' ? 'Connecting…' : driveState === 'paused' ? 'Reconnect' : 'Connect';
+    btn.disabled = driveState === 'connecting';
+  }
+  el.hidden = false;
+}
+$('#connectFolderBtn').onclick = () => {
+  if (backupState === 'paused') resumeBackup(); else chooseBackupFolder();
+};
+$('#connectDriveBtn').onclick = () => connectDrive();
+$('#connectPromptDismiss').onclick = () => {
+  if (!connectPrompt) return;
+  const dismissed = connectPromptDismissed();
+  for (const dest of connectPrompt) dismissed[dest] = Date.now();
+  saveConnectPromptDismissed(dismissed);
+  connectPrompt = null;
+  refreshConnectPrompt();
+};
 $('#backupStatus').onclick = () => {
   const r = $('#backupStatus').getBoundingClientRect();
   openBackupMenu(r.left, r.bottom + 6);
@@ -2275,6 +2341,20 @@ async function initBackup() {
       saveNow();
       backupReminder = true;
     }
+  }
+  // Startup prompt for each destination that is not connected now and
+  // was not dismissed. A folder this browser cannot pick is not offered;
+  // a configured Drive always starts paused (memory-only token), so it
+  // prompts to reconnect until dismissed or connected. Watching is not
+  // gated here: loadSpaceView watches briefly while the editor lock is
+  // acquired, and refreshConnectPrompt (called from setWatching) keeps
+  // the card hidden until this tab can edit.
+  if (!preview && !recovery) {
+    const dismissed = connectPromptDismissed();
+    connectPrompt = new Set();
+    if (canPickFolder && backupState !== 'on' && !dismissed.folder) connectPrompt.add('folder');
+    if (GOOGLE_DRIVE_CLIENT_ID && driveState !== 'on' && !dismissed.drive) connectPrompt.add('drive');
+    if (!connectPrompt.size) connectPrompt = null;
   }
   updateBackupStatus();
   if (backupState === 'on') runBackup();

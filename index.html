@@ -112,6 +112,22 @@
   <button class="btn" id="cancelOppose">Cancel</button>
 </div>
 
+<div class="card edit-only" id="connectPrompt" role="status" hidden>
+  <div class="connect-prompt-head">
+    <b>Back up your notes</b>
+    <button class="btn" id="connectPromptDismiss">Not now</button>
+  </div>
+  <p>Connect a backup so your notes also live outside this browser. You can keep using Arbor either way.</p>
+  <div class="connect-row" id="connectFolderRow">
+    <span id="connectFolderText">Computer folder not connected</span>
+    <button class="btn solid" id="connectFolderBtn">Choose folder</button>
+  </div>
+  <div class="connect-row" id="connectDriveRow">
+    <span id="connectDriveText">Google Drive not connected</span>
+    <button class="btn solid" id="connectDriveBtn">Connect</button>
+  </div>
+</div>
+
 <aside id="panel" class="card" aria-label="Note">
   <div class="panel-head">
     <span class="eyebrow" id="noteKind">Note</span>
