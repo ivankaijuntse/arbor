@@ -42,7 +42,7 @@ svg.addEventListener('pointerdown', e => {
     id: nodeEl ? nodeEl.dataset.id : null,
     edge: edgeEl ? { p: edgeEl.dataset.p, c: edgeEl.dataset.c, opposition: edgeEl.classList.contains('opposition') } : null,
   };
-  if (button === 1 && !readOnly()) {
+  if (button === 1 && advancedOn() && !readOnly()) {
     gesture.mode = 'cut';
     gesture.cuts = new Set();
     gesture.last = toWorld(e.clientX, e.clientY);
@@ -339,16 +339,14 @@ function nodeMenu(id, x, y) {
   const copy = { text: 'Copy', hint: 'Ctrl+C', run: () => {
     copyNotes([id]); toast('Copied the note. Paste with Ctrl+V where the pointer is.');
   } };
-  const items = [
-    { text: 'Open', run: () => select(id) },
-    { text: 'Focus', run: () => {
-      if (picked.size) setPicked([]);
-      select(id);
-      focusTools.hidden = false;
-      syncFocus();
-    } },
-  ];
-  if (n.children.length) items.push({ text: collapsed(id) ? 'Expand branches' : 'Collapse branches', run: () => toggleBranches(id) });
+  const items = [{ text: 'Open', run: () => select(id) }];
+  if (advancedOn()) items.push({ text: 'Focus', run: () => {
+    if (picked.size) setPicked([]);
+    select(id);
+    focusTools.hidden = false;
+    syncFocus();
+  } });
+  if (advancedOn() && n.children.length) items.push({ text: collapsed(id) ? 'Expand branches' : 'Collapse branches', run: () => toggleBranches(id) });
   if (readOnly()) { showMenu([...items, copy], x, y); return; }
   showMenu([
     ...items,

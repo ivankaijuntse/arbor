@@ -746,6 +746,34 @@ purpose (the owner asked for no arrows or curves).
   these rules. (`dragIds(id, shift)` in `js/store.js`: plain drag returns
   the note/selection set; Shift expands it.)
 
+**Advanced mode** (board #321, 2026-12-22)
+- `store.advanced` (persisted local setting, merged field-scoped in
+  `syncStore`, followed across tabs via `applyAdvanced()` in
+  `js/spaces.js`; toggle is the spaces-menu **Advanced mode** item with an
+  on/off hint). Default: `emptyStore()` starts `advanced: false` (new
+  profile off); `decodeStore` treats a missing field as on, so existing
+  users keep current behavior. `advancedOn()` lives in `js/store.js`.
+- Off gates exactly eight features, entry points only, no data change:
+  collapse (`collapsed()` in `js/render.js` returns false while off, so
+  branches render expanded and badges vanish but `node.collapsed` is
+  untouched; panel/menu collapse actions hidden), middle-drag cut
+  (`js/canvas.js` only starts `cut` when on, otherwise middle-drag pans),
+  Focus (`#focusBtn`/`#focusTools` hidden by CSS `body:not(.advanced)`,
+  `syncFocus` inactive, menu item omitted), Present and Space statistics
+  and Recently Deleted (spaces-menu items omitted; `startPresent` /
+  `openStats` / `openTrash` guard), Download protected backup (backup-menu
+  item omitted; `downloadProtectedBackup` guards), and password-protected
+  share (`.protect-option` hidden, `resetShareMode` forces the checkbox
+  off, encrypt button guards). Turning off mid-use closes the stats /
+  trash / protected-backup dialogs, stops presenting and cutting, and
+  exits focus. Opening protected links/files/backups, trash retention
+  (`pruneTrash`) and plain share/backup are never gated. Help-card
+  collapse/middle-drag lines carry `.advanced-only`.
+- Tests: fresh-profile tests of gated features call `enableAdvanced(page)`;
+  seeded stores default on. New regression test pins fresh-off defaults,
+  all eight gates off/on, collapsed-flag preservation, middle-drag
+  pan-vs-cut, and persistence across reload.
+
 **Layout**
 - Notes stay where you put them. Layout is **optional**.
 - **Tidy** (panel button or right-click; no keyboard hotkey since 2026-12-22) keeps the selected note fixed.
@@ -1115,7 +1143,8 @@ space = { id, name, created, updated, rootId, oppositions: [[id, id], ...],
 store = { spaces: {id: space}, order: [id], folders: [{id, name}],
           spaceFolders: {spaceId: folderId}, collapsedFolders: {folderId: true},
           currentId, views: {spaceId: {x,y,k}},
-          helpHidden, theme: 'dark'|'light'|null, spaceThemes: {spaceId: 'dark'|'light'},
+          helpHidden, advanced: bool (missing in old stores = true),
+          theme: 'dark'|'light'|null, spaceThemes: {spaceId: 'dark'|'light'},
           autoTidy: {spaceId: true}, panelPos: 'right'|{x,y}|null,
           panelSizes: {dock?, width?, height?, top?, sheet?},
           backup: { folder, files: {spaceId: fileName}, last, since,
@@ -1706,3 +1735,16 @@ and the NOTES Backup reference updated; this supersedes the 2026-12-15
 no-prompt-on-open note. Checks: `node --check` on all app scripts and the
 test file; full Chrome suite is CI (not run in the builder worker), and
 the reviewer should visually check the card at desktop + phone widths.
+
+**Advanced mode toggle (2026-12-22, board #321).** Spaces-menu
+**Advanced mode** on/off item gating collapse, middle-drag cut, focus,
+presenting, space statistics, Recently Deleted, protected-backup
+download and password-protected share; details in the Features
+reference above. Default choice: off for a brand-new profile, on for a
+saved store predating the setting (current behavior preserved for
+existing users, including their collapsed branches). No save-format,
+sync or data change: `store.advanced` is a local UI setting merged
+field-scoped across tabs, and toggling never touches collapsed flags,
+trash contents or protected files. Local suite not run in the builder
+worker (execution-risk restriction on the cloned tree); CI Chrome
+regression tests are the check of record.

@@ -148,7 +148,7 @@ function focusNotes(id) {
 
 function syncFocus() {
   if (!selectedId || !N(selectedId)) focusTools.hidden = true;
-  const active = !focusTools.hidden && searchPanel.hidden;
+  const active = advancedOn() && !focusTools.hidden && searchPanel.hidden;
   $('#focusBtn').setAttribute('aria-pressed', String(!focusTools.hidden));
   if (!active && !focusedIds) return;
   focusedIds = active ? focusNotes(selectedId) : null;
@@ -162,6 +162,7 @@ function syncFocus() {
   $('#fitBtn').title = active ? 'Fit focused notes (F)' : 'Fit everything in view (F)';
 }
 $('#focusBtn').onclick = () => {
+  if (!advancedOn()) return;
   focusTools.hidden = !focusTools.hidden;
   syncFocus();
 };
@@ -241,7 +242,7 @@ function refreshPanel() {
     toggle.textContent = collapsed(n.id) ? 'Expand branches' : 'Collapse branches';
     toggle.setAttribute('aria-expanded', String(!collapsed(n.id)));
     toggle.onclick = () => toggleBranches(n.id);
-    h.append(heading, toggle);
+    h.append(heading, ...(advancedOn() ? [toggle] : []));
     const ul = document.createElement('ul');
     ul.hidden = collapsed(n.id);
     for (const c of n.children) {
