@@ -54,6 +54,19 @@ test('app files parse, load in order and match the content security policy', () 
   for (const src of srcs) new Script(readFileSync(join(rootDir, src), 'utf8'));
 });
 
+test('privacy policy page exists, is linked from the app and states the Drive terms', () => {
+  // Google OAuth brand verification needs a public privacy page linked from
+  // the app home page; pin the link and the load-bearing claims.
+  assert.ok(html.includes('<a href="privacy.html"'), 'index.html links privacy.html');
+  const privacy = readFileSync(join(rootDir, 'privacy.html'), 'utf8');
+  assert.match(privacy, /Arbor Privacy Policy/);
+  assert.match(privacy, /Effective date:/);
+  assert.match(privacy, /drive\.file/);
+  assert.match(privacy, /myaccount\.google\.com\/permissions/);
+  assert.match(privacy, /Limited Use/);
+  assert.equal(privacy.toLowerCase().split('<script').length, 1, 'No scripts on the privacy page');
+});
+
 // Each context has its own storage. Only the handoff test shares one between tabs.
 async function profile(t, options = {}) {
   const { tutorial = false, backupPrompt = false, ...contextOptions } = options;
