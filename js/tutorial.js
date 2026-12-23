@@ -20,7 +20,7 @@ const TUTORIAL_STEPS = [
   { feature: 'oppose', title: 'Show opposition', demo: 'oppose', cue: 'Ctrl + right-drag',
     text: 'Ctrl + right-drag draws a dashed red opposition tie. Click any line to describe or remove it.' },
   { feature: 'collapse-focus', title: 'Collapse and focus', demo: 'collapse', cue: 'Collapse · Focus',
-    text: 'Collapse hides branches behind a count. Focus spotlights a note and its connections.' },
+    text: 'In Advanced mode (spaces menu), collapse hides branches behind a count and Focus spotlights connections.' },
   { feature: 'tidy', title: 'Tidy, automatically', demo: 'tidy', cue: 'Tidy · Auto tidy switch',
     text: 'Tidy arranges branches neatly. Turn on Auto tidy and the layout settles after every change.' },
   { feature: 'spaces-import', title: 'Spaces and import', demo: 'spaces', cue: 'Spaces menu',
@@ -28,11 +28,11 @@ const TUTORIAL_STEPS = [
   { feature: 'search', title: 'Search everything', demo: 'search', cue: 'Ctrl+K',
     text: 'Press Ctrl+K to search titles and text across every space, then jump straight to a match.' },
   { feature: 'present-export', title: 'Present and export', demo: 'present', cue: 'Present · Export as',
-    text: 'Present walks notes one by one. Export as Markdown, SVG or PNG; statistics score tidiness.' },
+    text: 'In Advanced mode, Present walks notes one by one and statistics score tidiness. Export as Markdown, SVG or PNG.' },
   { feature: 'share', title: 'Share a space', demo: 'share', cue: 'Share, top bar',
-    text: 'Share packs a space into a link or file — optionally password-protected, never server-stored.' },
+    text: 'Share packs a space into a link or file — password protection in Advanced mode, never server-stored.' },
   { feature: 'backup', title: 'Your data stays yours', demo: 'backup', cue: 'Back up · History',
-    text: 'Notes save in this browser. Back up to a folder or Google Drive; restore from history or trash.' },
+    text: 'Notes save in this browser. Back up to a folder or Google Drive; restore from history or Recently Deleted (Advanced mode).' },
 ];
 let tutorialStep = 0;
 

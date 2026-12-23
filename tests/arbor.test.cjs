@@ -108,6 +108,17 @@ async function menu(page, name) {
   await page.getByRole('menuitem', { name }).click();
 }
 
+// Advanced mode is off in a fresh profile (board #321); tests of gated
+// features turn it on first. Seeded stores predate the setting and
+// default on, so layoutExample pages need no help.
+async function enableAdvanced(page) {
+  await page.click('#spacesBtn');
+  const item = page.getByRole('menuitem', { name: /Advanced mode/ });
+  if ((await item.textContent()).includes('off')) await item.click();
+  else await page.keyboard.press('Escape');
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).advanced === true, key);
+}
+
 async function backupMenu(page, name) {
   await page.click('#backupStatus');
   await page.getByRole('menuitem', { name }).click();
@@ -292,6 +303,7 @@ test('version history restores a separate space and preserves the current one', 
 
 test('Recently Deleted restores a note and its branch after a reload', async t => {
   const page = await example(t);
+  await enableAdvanced(page);
   await page.click(root);
   await page.click('#addBranch');
   await page.fill('#noteTitle', 'Test branch');
@@ -1215,6 +1227,7 @@ test('one Back up entry offers computer folder and Google Drive, running both', 
   const label = () => page.locator('#backupStatus .backup-label').textContent();
   await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Back up');
 
+  await enableAdvanced(page);
   // Back up lives only in the top bar; the spaces menu has no duplicate
   // entry, and both destinations and the downloads live in its submenu.
   await page.click('#spacesBtn');
@@ -2088,6 +2101,7 @@ test('folders organize spaces in the menu, persist, and ride along in backups', 
 
 test('tidiness score and space statistics describe the layout', async t => {
   const page = await example(t);
+  await enableAdvanced(page);
   const stats = await page.evaluate(() => Arbor.spaceStats());
   assert.equal(stats.notes, 13);
   assert.equal(stats.oppositions, 1);
@@ -2385,6 +2399,7 @@ test('exports as Markdown, SVG and PNG', async t => {
 
 test('presentation mode', async t => {
   const page = await example(t);
+  await enableAdvanced(page);
   await menu(page, 'Present');
   await page.waitForSelector('#presentBar:not([hidden])');
   assert.match(await page.locator('#presentCount').textContent(), /1 \/ 13/);
@@ -2438,6 +2453,7 @@ test('deep trees pack and normalize without recursion; backup restore asks first
 
 test('protected backup downloads encrypted and restores after unlock', async t => {
   const page = await example(t);
+  await enableAdvanced(page);
   const download = page.waitForEvent('download');
   await backupMenu(page, 'Download protected backup');
   await page.waitForSelector('#protectBackupDialog[open]');
@@ -3243,6 +3259,7 @@ test('files and links preserve folds across previews, saved copies and reloads',
       await page.setInputFiles('#fileInput', { name: 'fold.arbor.json', mimeType: 'application/json', buffer: file });
     } else await page.goto(link);
     await page.waitForSelector('body.previewing');
+    await enableAdvanced(page);   // fresh recipient: folds render expanded while Advanced is off
     assert.equal(await page.locator('.node:visible').count(), 2);
     assert.deepEqual(await pack(page), source);
     await page.click('.node.root .branch-count');
@@ -3285,6 +3302,7 @@ test('nested collapses survive uncompressed links and restoring a backup', async
   await copy.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces.s, key);
   await menu(copy, 'Layout');
   await editable(copy);
+  await enableAdvanced(copy);
   assert.equal(await copy.locator('.node:visible').count(), 2);
   await copy.click('.node.root .branch-count');
   assert.equal(await copy.locator('.node:visible').count(), 6);
@@ -3353,6 +3371,7 @@ test('password protection round-trips links and files with settings and hidden b
     await page.waitForSelector('body.previewing');
     assert.deepEqual(await pack(page), source);
     assert.ok(!await page.evaluate(() => JSON.stringify(localStorage).includes('Private inquiry')));
+    await enableAdvanced(page);   // fresh recipient: protected re-share is Advanced-gated
     await page.click('#shareBtn');
     assert.ok(await page.isChecked('#protectShare'));
     assert.equal(await page.inputValue('#shareLink'), '');
@@ -3367,6 +3386,7 @@ test('password protection round-trips links and files with settings and hidden b
 
 test('tampered encrypted links and cancelled unlocks leave local notes editable', async t => {
   const page = await example(t);
+  await enableAdvanced(page);
   const original = await page.evaluate(() => Arbor.space.id);
   const link = await protect(page);
   const bytes = Buffer.from(link.split('#s=e')[1], 'base64url');
@@ -3391,6 +3411,7 @@ test('tampered encrypted links and cancelled unlocks leave local notes editable'
 
 test('password validation and missing Web Crypto never fall back to plain sharing', async t => {
   const page = await example(t);
+  await enableAdvanced(page);
   await page.click('#themeBtn');
   await page.setViewportSize({ width: 320, height: 640 });
   await page.click('#shareBtn');
@@ -3417,6 +3438,7 @@ test('password validation and missing Web Crypto never fall back to plain sharin
 
 test('protected files remain available when the space exceeds link limits', async t => {
   const page = await example(t);
+  await enableAdvanced(page);
   await page.evaluate(() => {
     const nodes = Arbor.space.nodes;
     for (let i = 0; i < 5001; i++) {
@@ -3435,6 +3457,7 @@ test('protected files remain available when the space exceeds link limits', asyn
 
 test('closing Share cancels pending encryption and uncompressed protected links still open', async t => {
   const page = await example(t);
+  await enableAdvanced(page);
   await page.evaluate(() => {
     window.CompressionStream = undefined;
     const original = crypto.subtle.encrypt.bind(crypto.subtle);
@@ -4030,3 +4053,4 @@ test('startup connect prompt yields to the oppose prompt while opposing', async 
   await page.click('#cancelOppose');
   assert.equal(await page.locator('#connectPrompt').isVisible(), true);
 });
+

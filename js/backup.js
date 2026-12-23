@@ -249,6 +249,7 @@ function changeTrashItem(key, action) {
 $('#trashClose').onclick = () => trashDialog.close();
 trashDialog.addEventListener('close', () => trashList.replaceChildren());
 async function openTrash() {
+  if (!advancedOn()) return;
   trashList.textContent = 'Loading…';
   if (!trashDialog.open) trashDialog.showModal();
   try {
@@ -341,6 +342,7 @@ async function recordVersion(prior, next, force = false) {
 const statsDialog = $('#statsDialog');
 $('#statsClose').onclick = () => statsDialog.close();
 function openStats() {
+  if (!advancedOn()) return;
   const st = spaceStats();
   $('#statsSpace').textContent = space.name;
   const rows = [
@@ -2160,6 +2162,7 @@ function backupObject() {
   return obj;
 }
 function downloadProtectedBackup() {
+  if (!advancedOn()) return;
   const dialog = $('#protectBackupDialog');
   $('#backupPassword').value = $('#backupPassword2').value = '';
   $('#protectBackupStatus').textContent = '';
@@ -2310,9 +2313,8 @@ function openBackupMenu(x, y) {
     { text: 'Reconnect Google Drive', hint: 'paused', run: connectDrive },
     { text: 'Stop Google Drive backup', run: stopDriveBackup });
   else items.push({ text: 'Google Drive', hint: 'connect', run: connectDrive });
-  items.push('-',
-    { text: 'Download all spaces', run: downloadAllSpaces },
-    { text: 'Download protected backup', run: downloadProtectedBackup });
+  items.push('-', { text: 'Download all spaces', run: downloadAllSpaces });
+  if (advancedOn()) items.push({ text: 'Download protected backup', run: downloadProtectedBackup });
   showMenu(items, x, y);
 }
 async function initBackup() {
