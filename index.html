@@ -90,11 +90,11 @@
   <button class="btn icon close" id="helpClose" aria-label="Hide help">×</button>
   <b>Click</b> empty space — close the open note, or create one if none is open<br>
   <b>Click</b> a bubble — open its text<br>
-  <b>Collapse</b> in a note — hide branches · click the count to expand<br>
+  <span class="advanced-only"><b>Collapse</b> in a note — hide branches · click the count to expand<br></span>
   <kbd>Ctrl</kbd>+<kbd>K</kbd> — search notes across spaces<br>
   <b>Right-drag</b> a bubble onto another — make it a branch of that one <span style="opacity:.75">(or <kbd>Alt</kbd>+drag; do it again to give a note several parents)</span><br>
   <b>Click</b> a line, or <b>right-click</b> a bubble or line — more actions<br>
-  <b>Middle-drag</b> across lines — cut on release <span style="opacity:.75">(<kbd>Esc</kbd> cancels)</span><br>
+  <span class="advanced-only"><b>Middle-drag</b> across lines — cut on release <span style="opacity:.75">(<kbd>Esc</kbd> cancels)</span><br></span>
   <kbd>Ctrl</kbd>+<b>right-drag</b> between bubbles — show opposition <span style="opacity:.75">(or choose <b>Oppose…</b> in a note)</span><br>
   <b>Drag</b> a bubble to move just it <span style="opacity:.75">(<kbd>Shift</kbd>+drag: with its branches)</span>. Shared notes follow only when all parents move.<br>
   <b>Tidy</b> — arrange branches and opposing notes, separate overlapping roots <span style="opacity:.75">(panel or right-click)</span><br>
@@ -103,6 +103,7 @@
   <b>Drag</b> the note panel's top bar — move it anywhere<br>
   <b>Drag</b> a panel edge to resize · double-click to reset<br>
   <b>Drag</b> space — pan · <b>Scroll</b> — zoom<br>
+  <b>Advanced mode</b> in the spaces menu — collapse, focus, presenting, statistics, Recently Deleted, password protection<br>
   <button class="btn" id="tutorialBtn">Replay tutorial</button>
 </div>
 <button class="btn card edit-only" id="helpToggle" title="Show controls">Controls</button>
@@ -191,7 +192,7 @@
   <div id="shareDialog" class="card">
     <button class="btn icon close" id="shareClose" aria-label="Close">×</button>
     <h3 id="shareTitle">Share this space</h3>
-    <label class="protect-option"><input id="protectShare" type="checkbox" autocomplete="off">Protect with a password</label>
+    <label class="protect-option advanced-only"><input id="protectShare" type="checkbox" autocomplete="off">Protect with a password</label>
     <p id="plainNotice">Anyone with the link or file can read and copy every note in this space. The snapshot is unencrypted and can’t be revoked. Later edits stay on your device.</p>
     <p id="protectedNotice" hidden>Send the password separately. Arbor can’t recover it. Anyone with the password can save a copy. Local copies and backups stay unencrypted.</p>
     <p id="shareSettings"></p>

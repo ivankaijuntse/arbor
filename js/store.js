@@ -38,6 +38,7 @@ function decodeStore(text) {
   for (const id of folderIds) if (raw.collapsedFolders?.[id]) collapsedFolders[id] = true;
   return { spaces, order, folders, spaceFolders, collapsedFolders, currentId: Object.hasOwn(spaces, raw.currentId) ? raw.currentId : order[0],
            views: record(raw.views) ? raw.views : {}, helpHidden: raw.helpHidden !== false, spaceThemes,
+           advanced: raw.advanced !== false,
            theme: raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : null,
            autoTidy: record(raw.autoTidy) ? raw.autoTidy : {}, backup: record(raw.backup) ? raw.backup : {},
            panelSizes: Object.fromEntries(['dock', 'width', 'height', 'sheet', 'top']
@@ -48,7 +49,7 @@ function decodeStore(text) {
 }
 function emptyStore() {
   const s = newSpace('First space');
-  return { spaces: { [s.id]: s }, order: [s.id], folders: [], spaceFolders: {}, collapsedFolders: {}, currentId: s.id, views: {}, helpHidden: true, theme: null, spaceThemes: {}, autoTidy: {}, panelPos: null, panelSizes: {}, backup: {} };
+  return { spaces: { [s.id]: s }, order: [s.id], folders: [], spaceFolders: {}, collapsedFolders: {}, currentId: s.id, views: {}, helpHidden: true, theme: null, spaceThemes: {}, autoTidy: {}, panelPos: null, panelSizes: {}, backup: {}, advanced: false };
 }
 function loadStore() {
   let text;
@@ -165,7 +166,7 @@ function syncStore() {
         remote.folders = ordered;
       } else remote.folders = [...remoteF.values()];
     }
-    for (const key of ['currentId', 'theme', 'helpHidden', 'panelPos', 'backup']) {
+    for (const key of ['currentId', 'theme', 'helpHidden', 'panelPos', 'backup', 'advanced']) {
       merge(before, store, remote, key);
     }
     for (const key of new Set([...Object.keys(before.panelSizes), ...Object.keys(store.panelSizes)])) {
@@ -229,9 +230,11 @@ function syncStore() {
       if (backupState !== 'on' && driveState !== 'on') clearTimeout(backupTimer);
     }
     const panelChanged = changed(store.panelPos, remote.panelPos) || changed(store.panelSizes, remote.panelSizes);
+    const advancedBefore = store.advanced;
     store = remote;
     baseline = JSON.stringify(store);
     if (backupChanged && typeof updateBackupStatus === 'function') updateBackupStatus();
+    if (store.advanced !== advancedBefore && typeof applyAdvanced === 'function') applyAdvanced();
     if (panelChanged && !preview) {
       cancelPanelDrag?.();
       placePanel();
@@ -276,6 +279,12 @@ let space = store.spaces[store.currentId];
 let preview = false;           // true while viewing a shared link (read-only, not stored)
 let watching = false;
 const readOnly = () => preview || watching || !!recovery || starting;
+/* Advanced mode (board #321): a persisted local setting gating collapse,
+   middle-drag cut, focus, presenting, space statistics, Recently Deleted,
+   protected-backup download and password-protected share. Off hides or
+   disables those entry points only; underlying data (collapsed flags,
+   trash, protected files) is untouched and returns when turned back on. */
+const advancedOn = () => !!store.advanced;
 const view = { x: innerWidth / 2, y: innerHeight / 2, k: 1 };
 let selectedId = null;
 let opposeSource = null;       // waiting for the second bubble

@@ -6,11 +6,11 @@
 /* ---------- Collapsible branches ---------- */
 // Read-only tabs and previews can explore a fold without editing the snapshot.
 const viewFolds = new Map();
-const collapsed = id => viewFolds.get(id) ?? !!N(id).collapsed;
+const collapsed = id => advancedOn() && (viewFolds.get(id) ?? !!N(id).collapsed);
 const foldHidden = new Set();
 
 function toggleBranches(id) {
-  if (!N(id)?.children.length || recovery || starting) return;
+  if (!advancedOn() || !N(id)?.children.length || recovery || starting) return;
   const close = !collapsed(id);
   if (close && selectedId && selectedId !== id && isAncestor(id, selectedId)) closePanel();
   if (!N(id)?.children.length) return;
