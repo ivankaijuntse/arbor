@@ -4149,3 +4149,46 @@ test('advanced mode gates eight features without deleting their data', async t =
   await page.mouse.up({ button: 'middle' });
   assert.deepEqual(await page.evaluate(() => Arbor.space.nodes.c.parents), []);
 });
+
+test('GitHub repo link sits top-right, clear of the topbar and docked panel', async t => {
+  const context = await profile(t);
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(url);
+  await editable(page);
+  const link = page.locator('#repoLink');
+  assert.equal(await link.getAttribute('href'), 'https://github.com/ivankaijuntse/arbor');
+  assert.equal(await link.getAttribute('target'), '_blank');
+  assert.match(await link.getAttribute('rel'), /noopener/);
+  const boxes = () => page.evaluate(() => {
+    const r = s => { const b = document.querySelector(s).getBoundingClientRect();
+      return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; };
+    return { link: r('#repoLink'), topbar: r('#topbar'), panel: r('#panel'), innerWidth };
+  });
+  let b = await boxes();
+  assert.ok(b.link.top <= 20 && b.innerWidth - b.link.right <= 20, 'top-right corner');
+  assert.ok(b.link.left >= b.topbar.right, 'clear of topbar');
+  // Opening a note docks the panel over the corner; the link shifts
+  // left of it instead of hiding underneath.
+  await page.mouse.click(400, 400);
+  await page.waitForSelector('body.panel-open');
+  await page.waitForTimeout(350);   // right transition
+  b = await boxes();
+  assert.ok(b.link.right <= b.panel.left, 'clear of docked panel');
+  // Phone width: still top-right, still clear of the (shrunk) topbar.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(350);   // right transition back to the corner
+  b = await boxes();
+  assert.ok(b.innerWidth - b.link.right <= 20, 'mobile top-right');
+  assert.ok(b.link.top >= b.topbar.bottom, 'mobile below topbar');
+  // Narrowest phones: Share stays clickable, not under the link.
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.waitForTimeout(350);
+  b = await boxes();
+  assert.ok(b.link.top >= b.topbar.bottom, '320px below topbar');
+  assert.equal(await page.evaluate(() => {
+    const r = document.querySelector('#shareBtn').getBoundingClientRect();
+    return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).closest('#shareBtn')?.id;
+  }), 'shareBtn');
+});
