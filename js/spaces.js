@@ -48,9 +48,9 @@ function openSpacesMenu() {
       { text: 'Files', hint: 'choose several', run: () => { docFilesInput.value = ''; docFilesInput.click(); } },
     ], r.left, r.bottom + 6) }]),
     ...(preview ? [] : [{ text: 'Version history', run: openHistory }]),
-    ...(preview ? [] : [{ text: 'Recently Deleted', run: openTrash }]),
-    { text: 'Space statistics', run: openStats },
-    { text: 'Present', run: startPresent },
+    ...(!preview && advancedOn() ? [{ text: 'Recently Deleted', run: openTrash }] : []),
+    ...(advancedOn() ? [{ text: 'Space statistics', run: openStats }, { text: 'Present', run: startPresent }] : []),
+    { text: 'Advanced mode', hint: advancedOn() ? 'on' : 'off', run: toggleAdvanced },
     { text: 'Export as', hint: '›', run: () => showMenu([
       { label: 'Export as' },
       { text: 'Markdown', hint: '.md', run: () => downloadBlob(new Blob([exportMarkdown()], { type: 'text/markdown' }), exportBase() + '.md') },
@@ -138,7 +138,7 @@ $('#shareBtn').onclick = () => {
   const settings = shareSnapshot.settings;
   $('#shareSettings').textContent = `Included in both · ${settings.theme === 'dark' ? 'Dark' : 'Light'} mode · Auto tidy ${settings.autoTidy ? 'on' : 'off'}`;
   if (hasCollapsed(space)) $('#shareSettings').textContent += ' · Recipients can expand collapsed branches and read all hidden notes.';
-  protectShare.checked = protectedPreview;
+  protectShare.checked = advancedOn() && protectedPreview;
   resetShareMode();
 };
 function clearShareFields() {
@@ -151,6 +151,7 @@ function clearShareFields() {
   $('#sharePassword').disabled = $('#confirmPassword').disabled = $('#encryptBtn').disabled = false;
 }
 function resetShareMode() {
+  if (!advancedOn()) protectShare.checked = false;
   clearShareFields();
   $('#plainNotice').hidden = protectShare.checked;
   $('#protectedNotice').hidden = $('#sharePasswords').hidden = !protectShare.checked;
@@ -164,6 +165,7 @@ function showShareDialog() {
 }
 protectShare.onchange = resetShareMode;
 $('#encryptBtn').onclick = () => {
+  if (!advancedOn()) return;
   const password = $('#sharePassword').value;
   if (!password.trim()) {
     $('#protectStatus').textContent = 'Enter a password.';
@@ -974,6 +976,39 @@ document.addEventListener('keydown', e => {
   else if (!mod && e.key === '-') zoomAt(visibleWidth() / 2, innerHeight / 2, 0.8);
 });
 
+/* Advanced mode toggle (board #321). Turning it off closes any gated
+   surface already open and re-renders folds expanded, without touching
+   collapsed flags, trash contents or protected files. It is a local UI
+   setting, so it persists even from a read-only preview (the store
+   merge is field-scoped and never writes the preview space). */
+function applyAdvanced(refresh = true) {
+  document.body.classList.toggle('advanced', advancedOn());
+  if (!advancedOn()) {
+    cancelCut();
+    if (typeof presenting !== 'undefined' && presenting) stopPresent();
+    focusTools.hidden = true;
+    for (const id of ['#statsDialog', '#trashDialog', '#protectBackupDialog']) {
+      const d = $(id);
+      if (d.open) d.close();
+    }
+    if (protectShare.checked) {
+      protectShare.checked = false;
+      if (shareBackdrop.open) resetShareMode();
+    }
+  }
+  if (!refresh) return;   // boot: loadSpaceView renders next
+  syncDom();
+  syncFocus();
+  if (selectedId && N(selectedId)) refreshPanel();
+}
+function toggleAdvanced() {
+  store.advanced = !advancedOn();
+  applyAdvanced();
+  toast(store.advanced
+    ? 'Advanced mode is on: collapse, focus, presenting, statistics, Recently Deleted and password protection are available.'
+    : 'Advanced mode is off. Your notes, collapsed branches and deleted items are unchanged.');
+  saveNow();
+}
 function setHelp(hidden) {
   store.helpHidden = hidden;
   $('#help').style.display = hidden ? 'none' : '';

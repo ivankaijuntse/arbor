@@ -72,6 +72,7 @@ async function boot() {
   if (recovery) return showRecovery();
   pruneTrash().catch(() => {});
   setHelp(true);   // controls start closed on every load; the Controls button opens them
+  applyAdvanced(false);
   if (location.hash.startsWith(SpaceCodec.LINK_PREFIX)) {
     openSharedLink(location.hash).then(ok => { if (!ok) loadSpaceView(); });
   } else {
