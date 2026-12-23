@@ -27,6 +27,7 @@ $('#themeBtn').onclick = () => {
 
 $('#helpClose').onclick = () => setHelp(true);
 $('#helpToggle').onclick = () => setHelp(false);
+$('#tutorialBtn').onclick = openTutorial;
 
 let toastTimer;
 function toast(msg, action) {   // action: { label, run } adds a button and keeps the message up longer
@@ -70,7 +71,7 @@ async function boot() {
   document.body.inert = false;
   if (recovery) return showRecovery();
   pruneTrash().catch(() => {});
-  setHelp(store.helpHidden);
+  setHelp(true);   // controls start closed on every load; the Controls button opens them
   if (location.hash.startsWith(SpaceCodec.LINK_PREFIX)) {
     openSharedLink(location.hash).then(ok => { if (!ok) loadSpaceView(); });
   } else {

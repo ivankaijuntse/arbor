@@ -2249,12 +2249,6 @@ function openBackupMenu(x, y) {
     { text: 'Download protected backup', run: downloadProtectedBackup });
   showMenu(items, x, y);
 }
-function backupMenuItems() {
-  return [{ text: 'Back up', hint: '›', run: () => {
-    const r = $('#topbar').getBoundingClientRect();
-    openBackupMenu(r.left, r.bottom + 6);
-  } }];
-}
 async function initBackup() {
   if (!store.backup.since) { store.backup.since = Date.now(); saveNow(); }
   if (canPickFolder && store.backup.folder) {

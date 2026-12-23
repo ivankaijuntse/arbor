@@ -37,7 +37,7 @@ function decodeStore(text) {
   const collapsedFolders = {};
   for (const id of folderIds) if (raw.collapsedFolders?.[id]) collapsedFolders[id] = true;
   return { spaces, order, folders, spaceFolders, collapsedFolders, currentId: Object.hasOwn(spaces, raw.currentId) ? raw.currentId : order[0],
-           views: record(raw.views) ? raw.views : {}, helpHidden: !!raw.helpHidden, spaceThemes,
+           views: record(raw.views) ? raw.views : {}, helpHidden: raw.helpHidden !== false, spaceThemes,
            theme: raw.theme === 'dark' || raw.theme === 'light' ? raw.theme : null,
            autoTidy: record(raw.autoTidy) ? raw.autoTidy : {}, backup: record(raw.backup) ? raw.backup : {},
            panelSizes: Object.fromEntries(['dock', 'width', 'height', 'sheet', 'top']
@@ -48,7 +48,7 @@ function decodeStore(text) {
 }
 function emptyStore() {
   const s = newSpace('First space');
-  return { spaces: { [s.id]: s }, order: [s.id], folders: [], spaceFolders: {}, collapsedFolders: {}, currentId: s.id, views: {}, helpHidden: false, theme: null, spaceThemes: {}, autoTidy: {}, panelPos: null, panelSizes: {}, backup: {} };
+  return { spaces: { [s.id]: s }, order: [s.id], folders: [], spaceFolders: {}, collapsedFolders: {}, currentId: s.id, views: {}, helpHidden: true, theme: null, spaceThemes: {}, autoTidy: {}, panelPos: null, panelSizes: {}, backup: {} };
 }
 function loadStore() {
   let text;

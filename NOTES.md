@@ -21,6 +21,27 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-22** — UI chrome declutter (board #319), owner dispatch:
+  (1) Tidy has no keyboard hotkey — the `t` binding (`js/spaces.js`),
+  the help-panel/panel-button/right-click-menu `T` mentions
+  (`index.html`, `js/canvas.js`) and README are removed; panel and
+  right-click Tidy are unchanged. (2) The Controls help panel starts
+  closed on every load (`setHelp(true)` in `js/boot.js`;
+  `helpHidden` now defaults true in `js/store.js`, field kept for
+  store compatibility) — the **Controls** button opens it for the
+  session. (3) **Replay tutorial** (`#tutorialBtn` in the Controls
+  panel, wired in `js/boot.js` to `openTutorial`) replaces the
+  spaces-menu **Tutorial** item; note the Controls panel is hidden
+  at phone widths, so replay is desktop-only unless that changes.
+  (4) The spaces menu no longer duplicates **Back up**
+  (`backupMenuItems` deleted from `js/backup.js`); the top-bar
+  **Back up** button and `openBackupMenu` are unchanged, so backup
+  functionality is untouched. Tests: `t`-press tidy cases now click
+  `#tidyBtn` (one pins that `t` alone moves nothing), the backup
+  helper goes through `#backupStatus` and asserts no spaces-menu
+  **Back up**, and the tutorial test asserts Controls start closed,
+  no spaces-menu **Tutorial**, and replay from the panel.
+
 - **2026-12-18** — Integrator-policy CI check
   (`tests/integrator-policy.cjs`, run by `npm --prefix tests test` after
   the stale-snapshot guard, reusing its `refs/guard/*` refs; skips outside
@@ -727,7 +748,7 @@ purpose (the owner asked for no arrows or curves).
 
 **Layout**
 - Notes stay where you put them. Layout is **optional**.
-- **Tidy** (panel button, right-click, or the T key) keeps the selected note fixed.
+- **Tidy** (panel button or right-click; no keyboard hotkey since 2026-12-22) keeps the selected note fixed.
   It places linked groups first and distributes ordinary branches in the open
   angles. A crowded branch can turn or extend as a unit to clear nearby bubbles.
   A final local pass can move branches or exchange nearby junctions to
@@ -839,7 +860,7 @@ purpose (the owner asked for no arrows or curves).
   “Save a copy” applies both settings to the new ID. The theme button then changes just
   that copy. Older shares use the local default and start with Auto tidy off.
 
-**Backup** (spaces menu)
+**Backup** (top bar)
 - **Version history** keeps the state before the first qualifying edit on each
   of seven local days, plus the ten latest states spaced at least 15 minutes
   apart. Only changed spaces with previous note content qualify. The two lists
@@ -862,7 +883,7 @@ purpose (the owner asked for no arrows or curves).
   or initialize folder backups while `recovery` is set. `replaceDamaged` checks
   that the primary record is unchanged under the store lock and asks for consent
   before replacing it. Keep recovery data local and separate from `backupDir`.
-- **Back up** (top bar, or the spaces menu) opens one menu with two
+- **Back up** (top bar only; no spaces-menu duplicate since 2026-12-22) opens one menu with two
   independent automatic destinations, either or both at once, plus the two
   downloads below. Each shows its state there (change/resume/stop for the
   computer folder, connect/reconnect/stop for Google Drive).
@@ -1014,9 +1035,8 @@ purpose (the owner asked for no arrows or curves).
   The [homepage repository](https://github.com/ivankaijuntse/ivankaijuntse.github.io)
   holds a separate copy in `images/arbor.svg`. When changing the tree, check the card
   for consistency. The homepage favicon is its own monogram, independent of Arbor.
-- **Example space:** a neutral connected-notes example, "Plan a community garden"
-  ("Planting plan" stems from both "Grow for yield" and "Grow for wildlife", which oppose
-  each other). It loads with `freshTidy()`
+- **Example space:** an epistemology tree ("Safety condition" stems from both Reliabilism and
+  Virtue epistemology, which oppose each other). It loads with `freshTidy()`
   (the button only shows in an empty space), so turning Auto tidy on
   afterwards does not move its notes.
 - **Autocorrect:** Arbor relies on the **device's own autocorrect** (`autocorrect="on"`,
@@ -1567,8 +1587,8 @@ the browser has neither the `arbor.tutorial.v1` localStorage record nor
 a saved store at load (`hasSaved` from `loadStore`): a returning
 browser is marked seen instead of interrupted, and shared-link
 previews and recovery are never covered. Skip/Done/Esc/backdrop all
-record the key; the spaces menu **Tutorial** item (`openTutorial`)
-replays it. It touches no notes or store data. Test harness:
+record the key; **Replay tutorial** in the Controls panel (`#tutorialBtn`,
+`openTutorial`; moved from the spaces menu 2026-12-22) replays it. It touches no notes or store data. Test harness:
 `profile(t)` marks the tutorial seen by default so the dialog does not
 cover other tests; `{ tutorial: true }` opts out, and the appended
 regression test pins first-visit show/walk/dismiss-persist/replay and
@@ -1611,8 +1631,8 @@ plus a cue chip naming the real control, a progress bar, and clickable
 progress dots. Back/Next/Skip, arrow keys, Esc/backdrop, focus on
 Next, `aria-live` caption, and the 760px phone layout are preserved;
 first-visit auto-show gating (`arbor.tutorial.v1` + `hasSaved`,
-preview/recovery excluded) and spaces-menu **Tutorial** replay are
-unchanged. Demos are artwork inside the dialog only: no demo notes
+preview/recovery excluded) are unchanged; replay later moved to the
+Controls panel (2026-12-22). Demos are artwork inside the dialog only: no demo notes
 are created and no user notes, store, save, or backup code is touched,
 so nothing needs cleanup on finish/skip. The regression test walks
 all ten steps (buttons, arrows, dots) asserting feature order/
@@ -1637,3 +1657,18 @@ plain vs Shift on a parent with shared/downstream joins, a collapsed
 common ancestor, an explicit selection, and plain-drag line endpoints.
 Local suite not run in the builder worker (execution-risk restriction on
 the cloned tree); CI Chrome regression tests are the check of record.
+
+**Example tree restored, wording reframe kept (2026-12-22, board #317).**
+Undo of the example-content part of board #270 / PR #93 only: the
+first-run example in `js/spaces.js` is again the pre-#93 epistemology
+tree ("What is knowledge?", 13 notes, Safety condition stemming from
+both Reliabilism and Virtue epistemology, which oppose each other),
+restored verbatim. All #270 app-facing wording stays: notes-
+visualization title/meta/empty-state/placeholder/tutorial/README
+headline, "First space"/"New space" default names. Judgment: the
+example's topic is sample content the owner asked to have back, not
+app framing, so it returns as-is while framing text stays neutral.
+README example paragraph, the Example space reference above, and the
+three example-dependent tests (opposition titles, Markdown export
+line, protected-backup plaintext check) follow the restored example.
+No behavior, sync, or save-format change. Checks: see PR/board RESULT.

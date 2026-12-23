@@ -51,16 +51,13 @@ function openSpacesMenu() {
     ...(preview ? [] : [{ text: 'Recently Deleted', run: openTrash }]),
     { text: 'Space statistics', run: openStats },
     { text: 'Present', run: startPresent },
-    { text: 'Tutorial', run: openTutorial },
     { text: 'Export as', hint: '›', run: () => showMenu([
       { label: 'Export as' },
       { text: 'Markdown', hint: '.md', run: () => downloadBlob(new Blob([exportMarkdown()], { type: 'text/markdown' }), exportBase() + '.md') },
       { text: 'SVG', hint: '.svg', run: () => { const svg = exportSvg(); if (svg) downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), exportBase() + '.svg'); else toast('Add a note first.'); } },
       { text: 'PNG', hint: '.png', run: () => exportPng().catch(() => toast('Could not export this space as PNG.')) },
     ], r.left, r.bottom + 6) },
-    '-',
-    ...backupMenuItems(),
-    ...(readOnly() ? [] : [{ text: 'Delete this space', danger: true, run: deleteSpace }]),
+    ...(readOnly() ? [] : ['-', { text: 'Delete this space', danger: true, run: deleteSpace }]),
   ], r.left, r.bottom + 6);
 }
 $('#spacesBtn').onclick = () => {
@@ -911,21 +908,21 @@ $('#loadExample').onclick = () => {
     for (const p of parents) N(p).children.push(n.id);
     return n.id;
   };
-  const root = add('Plan a community garden', 'An example space. Each note is a node; lines show how notes branch from and connect to each other. Edit, move or delete any of it — it is yours.');
+  const root = add('What is knowledge?', 'The guiding question. What separates knowing that p from merely believing it, or from guessing correctly?');
   space.rootId = root;
-  const site = add('Choose a site', 'Start with the place: the notes below branch from this one, so the structure of the plan is visible at a glance.', root);
-  const conditions = add('Check the conditions', 'What the site is like decides what will grow there. Notes can branch as far as the detail needs.', site);
-  add('Soil test', 'Check drainage and nutrients before planting; amend the soil if the test says it needs it.', conditions);
-  const yield_ = add('Grow for yield', 'Prioritise beds of vegetables and herbs people will actually harvest and eat.', conditions);
-  const wildlife = add('Grow for wildlife', 'Prioritise flowers and undisturbed corners that feed pollinators and shelter insects.', conditions);
-  add('Planting plan', 'This note stems from both priorities above — a note can have several parents. Beds for harvest, borders for wildlife.', yield_, wildlife);
-  space.oppositions.push([yield_, wildlife]);   // two priorities pulling against each other
-  add('Water access', 'A tap, rain barrels, or a rota for watering in dry weeks — decide before the first planting.', site);
-  add('Who does what', 'Volunteers, roles and a simple rota: who waters, who weeds, who keeps the tools.', root);
-  add('Budget and tools', 'Seeds, compost and shared tools, and what they cost. Link receipts or lists here.', root);
-  const timeline = add('Season timeline', 'The year at a glance, branching into the jobs each season brings.', root);
-  add('Spring planting', 'Sow indoors first, then move seedlings out once the frost risk has passed.', timeline);
-  add('Harvest and share', 'Pick little and often, and share the surplus with neighbours and volunteers.', timeline);
+  const jtb = add('Justified true belief', 'The classical analysis: S knows that p if and only if p is true, S believes p, and S is justified in believing p.', root);
+  const g = add('Gettier cases', 'Counterexamples in which someone has a justified true belief that is true only by luck. Intuitively, that is not knowledge.', jtb);
+  add('No false lemmas', 'Add a fourth condition: the justification must not rest on any false belief.', g);
+  const rel = add('Reliabilism', 'Swap internal justification for belief formed by a reliable process.', g);
+  const vir = add('Virtue epistemology', 'Knowledge is true belief whose truth comes from the believer’s cognitive competence.', g);
+  add('Safety condition', 'A belief is safe if it could not easily have been false. Both reliabilists and virtue theorists lean on some such modal condition.', rel, vir);
+  space.oppositions.push([rel, vir]);   // rival accounts of the same condition
+  add('Infallibilism', 'Raise the bar: justification must guarantee truth. The worry is that this leaves us knowing almost nothing.', jtb);
+  add('Knowledge first', 'Perhaps knowledge cannot be analysed at all. Treat it as basic, and explain belief and evidence in terms of it.', root);
+  add('Pragmatist account', 'Knowledge as warranted assertibility: whatever survives inquiry and guides successful action.', root);
+  const sk = add('Skepticism', 'We cannot rule out radical deception, so perhaps we know nothing about the external world.', root);
+  add('“Here is one hand”', 'Moore: I am more certain that I have hands than I am of any premise in the skeptic’s argument.', sk);
+  add('Contextualism', '“Knows” shifts with conversational standards. The skeptic raises the standards without refuting everyday knowledge.', sk);
   // The example button only shows in an empty space, so lay the example
   // out the way Auto tidy would: turning Auto tidy on must not move it.
   freshTidy();
@@ -973,7 +970,6 @@ document.addEventListener('keydown', e => {
   }
   else if (mod && e.key.toLowerCase() === 'v') { e.preventDefault(); paste(); }
   else if (!mod && e.key.toLowerCase() === 'f') fit();
-  else if (!mod && e.key.toLowerCase() === 't' && selectedId) tidy(selectedId);
   else if (!mod && (e.key === '+' || e.key === '=')) zoomAt(visibleWidth() / 2, innerHeight / 2, 1.25);
   else if (!mod && e.key === '-') zoomAt(visibleWidth() / 2, innerHeight / 2, 0.8);
 });

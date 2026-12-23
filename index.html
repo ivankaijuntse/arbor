@@ -97,12 +97,13 @@
   <b>Middle-drag</b> across lines — cut on release <span style="opacity:.75">(<kbd>Esc</kbd> cancels)</span><br>
   <kbd>Ctrl</kbd>+<b>right-drag</b> between bubbles — show opposition <span style="opacity:.75">(or choose <b>Oppose…</b> in a note)</span><br>
   <b>Drag</b> a bubble to move just it <span style="opacity:.75">(<kbd>Shift</kbd>+drag: with its branches)</span>. Shared notes follow only when all parents move.<br>
-  <b>Tidy</b> — arrange branches and opposing notes, separate overlapping roots <span style="opacity:.75">(panel, right-click or <kbd>T</kbd>)</span><br>
+  <b>Tidy</b> — arrange branches and opposing notes, separate overlapping roots <span style="opacity:.75">(panel or right-click)</span><br>
   <b>Shift+drag</b> space — select several <span style="opacity:.75">(<kbd>Shift</kbd>+click: one more)</span><br>
   <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> — copy, paste unconnected copies at the pointer<br>
   <b>Drag</b> the note panel's top bar — move it anywhere<br>
   <b>Drag</b> a panel edge to resize · double-click to reset<br>
-  <b>Drag</b> space — pan · <b>Scroll</b> — zoom
+  <b>Drag</b> space — pan · <b>Scroll</b> — zoom<br>
+  <button class="btn" id="tutorialBtn">Replay tutorial</button>
 </div>
 <button class="btn card edit-only" id="helpToggle" title="Show controls">Controls</button>
 
@@ -142,7 +143,7 @@
     <div class="panel-foot">
       <button class="btn edit-only" id="addBranch" title="Create a new note stemming from this one">＋ Branch</button>
       <button class="btn edit-only" id="opposeBtn" title="Show mutual opposition with another note (Ctrl + right-drag)">Oppose…</button>
-      <button class="btn edit-only" id="tidyBtn" title="Arrange branches and opposing notes, separate overlapping roots (T)">Tidy</button>
+      <button class="btn edit-only" id="tidyBtn" title="Arrange branches and opposing notes, separate overlapping roots">Tidy</button>
       <button class="btn edit-only" id="detachBtn" title="Cut this note (and its branches) from its parent">Detach</button>
       <span class="spacer"></span>
       <button class="btn danger edit-only" id="deleteBtn" title="Delete this note (Del). Its branches move up to its parent.">Delete</button>

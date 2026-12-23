@@ -80,9 +80,9 @@ more branch lines or opposition ties. Crossed lines turn dotted red. Release to 
 without deleting the notes. Press **Esc** before releasing to cancel, or **Ctrl+Z** after
 releasing to undo the whole stroke.
 
-**Or start from an example** opens an example space — planning a community garden —
-you can explore or delete. "Grow for yield" and "Grow for wildlife" oppose each other
-in it, and the "Planting plan" note stems from both.
+**Or start from an example** opens an example space you can explore or
+delete. Reliabilism and Virtue epistemology oppose each other in it, and the Safety
+condition stems from both.
 
 ## Controls
 
@@ -99,7 +99,7 @@ in it, and the "Planting plan" note stems from both.
 | Cut branches or opposition ties | Middle-drag across lines and release. Esc cancels. |
 | More actions (unlink, detach, tidy, delete…) | Right-click a bubble or a line; on touch, long-press a bubble |
 | Move a note | Drag it (Shift+drag to move it with its branches) |
-| Arrange branches and opposition ties or separate overlapping roots | Tidy in the panel, right-click menu, or T |
+| Arrange branches and opposition ties or separate overlapping roots | Tidy in the panel or right-click menu |
 | Select several notes | Shift+drag on empty space, or Shift+click |
 | Copy / paste notes | Ctrl+C / Ctrl+V (pasted at the pointer, without links), or **Copy**/**Duplicate** in a bubble's right-click (long-press) menu |
 | Delete | Delete key, Delete in the panel, or **Delete note** in a bubble's right-click (long-press) menu |
@@ -331,8 +331,7 @@ folder in your Google Drive.
 - They don't sync between devices or browsers unless you turn on Google
   Drive backup below, which also syncs spaces, folders and deletions
   between devices signed in to the same Google account.
-- **Automatic backup:** click **Back up** in the top bar (or **Back up** in the
-  spaces menu) and choose a destination. Both can run at once.
+- **Automatic backup:** click **Back up** in the top bar and choose a destination. Both can run at once.
   - **Computer folder** (Chrome or Edge on a computer): pick a folder. A folder
     inside OneDrive or Google Drive also syncs it to the cloud.
   - **Google Drive:** sign in to Google and Arbor saves every space to an
@@ -444,4 +443,5 @@ search, Present and export, sharing, and backup — one short caption
 per demo scene. The demos are artwork inside the dialog; they never
 touch your notes. Skip it, step through it with Back/Next, the arrow
 keys or the progress dots, and it will not appear again on its own.
-Choose **Tutorial** in the spaces menu to replay it any time.
+Open **Controls** (bottom left; it starts closed) and choose **Replay tutorial**
+to replay it any time.

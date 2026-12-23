@@ -192,6 +192,7 @@ body.panel-resizing #viewbar { transition: none; }
 #help b { color: var(--ink); font-weight: 600; }
 #help .close { position: absolute; top: 6px; right: 6px; }
 #helpToggle { position: fixed; left: 14px; bottom: 14px; z-index: 5; display: none; }
+#tutorialBtn { margin-top: 6px; }
 kbd { font: 11px var(--sans); background: var(--paper-2); border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; color: var(--ink); }
 
 #empty { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 1; }
