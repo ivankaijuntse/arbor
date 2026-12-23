@@ -56,15 +56,20 @@ test('app files parse, load in order and match the content security policy', () 
 
 // Each context has its own storage. Only the handoff test shares one between tabs.
 async function profile(t, options = {}) {
-  const { tutorial = false, ...contextOptions } = options;
+  const { tutorial = false, backupPrompt = false, ...contextOptions } = options;
   const context = await browser.newContext({ reducedMotion: 'reduce', colorScheme: 'light', ...contextOptions });
   context.setDefaultTimeout(10000);
   // Most tests are not about onboarding: mark the first-visit tutorial seen
-  // so its dialog does not cover the canvas. { tutorial: true } opts out.
-  await context.addInitScript(showTutorial => {
+  // so its dialog does not cover the canvas, and the startup backup-connect
+  // prompt dismissed so its card does not either. Opt out per test with
+  // { tutorial: true } / { backupPrompt: true }.
+  await context.addInitScript(({ showTutorial, showBackupPrompt }) => {
     window.showDirectoryPicker = undefined;
     if (!showTutorial) try { localStorage.setItem('arbor.tutorial.v1', '1'); } catch {}
-  }, tutorial);
+    if (!showBackupPrompt) try {
+      localStorage.setItem('arbor.backupPrompt.v1', JSON.stringify({ folder: 1, drive: 1 }));
+    } catch {}
+  }, { showTutorial: tutorial, showBackupPrompt: backupPrompt });
   const errors = [];
   context.on('page', page => {
     page.on('pageerror', error => errors.push(error.message));
@@ -926,6 +931,183 @@ test('backup state sits quietly in the top bar instead of toasts', async t => {
   await stale.getByRole('menuitem', { name: 'Download all spaces' }).click();
   await download;
   await stale.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Back up');
+});
+
+test('startup prompt offers each unconnected backup destination until dismissed', async t => {
+  const fakeFolder = context => context.addInitScript(() => {
+    window.__files = {};
+    const dir = {
+      name: 'Backups',
+      queryPermission: async () => 'granted',
+      requestPermission: async () => 'granted',
+      getFileHandle: async name => ({ createWritable: async () => ({
+        write: async data => { window.__files[name] = data; }, close: async () => {},
+      }), move: async to => { window.__files[to] = window.__files[name]; delete window.__files[name]; } }),
+      removeEntry: async () => {},
+    };
+    window.showDirectoryPicker = async () => dir;
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, k) {
+      return put.call(this, k === 'backupDir' ? 'fake-handle' : value, k);
+    };
+  });
+  const seed = async (page, backup, dismissed) => {
+    await page.goto(url + 'fixture');
+    await page.evaluate(({ k, backup, dismissed }) => {
+      const s = { id: 's', name: 'Old', rootId: 'a', oppositions: [],
+        nodes: { a: { id: 'a', title: 'a', text: '', parents: [], children: [], x: 0, y: 0, created: 1 } } };
+      localStorage.setItem(k, JSON.stringify({ spaces: { s }, currentId: 's', order: ['s'], views: {},
+        helpHidden: true, backup }));
+      localStorage.setItem('arbor.backupPrompt.v1', JSON.stringify(dismissed));
+    }, { k: key, backup, dismissed });
+  };
+
+  // Neither connected: both rows show, the app stays usable, and each row
+  // drops as its destination connects (one connected, then both).
+  const context = await profile(t, { backupPrompt: true });
+  await fakeFolder(context);
+  const backupSource = readFileSync(join(rootDir, 'js/backup.js'), 'utf8')
+    .replace(/const GOOGLE_DRIVE_CLIENT_ID = '[^']*';/, "const GOOGLE_DRIVE_CLIENT_ID = 'test-client-id';");
+  await context.route('**/js/backup.js', route =>
+    route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: backupSource }));
+  await context.route('https://accounts.google.com/gsi/client', route =>
+    route.fulfill({ contentType: 'text/javascript; charset=utf-8', body: `
+      window.google = { accounts: { oauth2: { initTokenClient: config => ({
+        requestAccessToken: () => config.callback({ access_token: 'test-token', expires_in: 3600 }),
+      }) } } };` }));
+  await context.addInitScript(() => {
+    window.__drive = { files: {}, seq: 0 };
+    const reply = (status, data) => new Response(JSON.stringify(data),
+      { status, headers: { 'Content-Type': 'application/json' } });
+    const realFetch = window.fetch.bind(window);
+    window.fetch = async (url, options = {}) => {
+      if (!String(url).startsWith('https://www.googleapis.com/')) return realFetch(url, options);
+      const drive = window.__drive, method = options.method || 'GET';
+      const bodyText = options.body ? await new Blob([options.body]).text() : '';
+      const parsed = new URL(url);
+      if (method === 'GET' && parsed.pathname === '/drive/v3/files') {
+        const q = parsed.searchParams.get('q') || '';
+        const files = Object.values(drive.files).filter(f => !f.trashed &&
+          (q.includes('application/vnd.google-apps.folder')
+            ? f.mimeType === 'application/vnd.google-apps.folder' && f.appProperties?.arborBackupFolder === '1'
+            : f.parents?.includes(q.match(/'([^']+)' in parents/)?.[1]) && (f.appProperties?.arborBackupFile === '1' || f.appProperties?.arborSyncManifest === '1')));
+        return reply(200, { files });
+      }
+      if (method === 'POST' && parsed.pathname === '/drive/v3/files') {
+        const meta = JSON.parse(bodyText), id = 'drive-folder-' + (++drive.seq);
+        drive.files[id] = { id, ...meta, createdTime: '2026-12-22T00:00:0' + drive.seq + 'Z' };
+        return reply(200, { id, name: meta.name });
+      }
+      const metaPatch = parsed.pathname.match(/^\/drive\/v3\/files\/([^/]+)$/);
+      if (method === 'GET' && metaPatch && parsed.searchParams.get('alt') === 'media') {
+        const f = drive.files[decodeURIComponent(metaPatch[1])];
+        if (!f) return reply(404, { error: { message: 'gone' } });
+        return new Response(new Uint8Array(f.bodyBytes || []),
+          { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
+      }
+      if (method === 'PATCH' && metaPatch) {
+        const f = drive.files[decodeURIComponent(metaPatch[1])];
+        if (!f) return reply(404, { error: { message: 'gone' } });
+        const meta = JSON.parse(await new Blob([options.body]).text());
+        f.appProperties = { ...f.appProperties, ...meta.appProperties };
+        f.modifiedTime = '2026-12-22T04:00:' + String(++drive.seq % 60).padStart(2, '0') + 'Z';
+        f.md5Checksum = 'md5-' + drive.seq;
+        return reply(200, { id: f.id, name: f.name, modifiedTime: f.modifiedTime,
+          size: f.size, md5Checksum: f.md5Checksum, appProperties: f.appProperties });
+      }
+      if (parsed.pathname.startsWith('/upload/drive/v3/files')) {
+        const meta = JSON.parse(bodyText.split('\r\n\r\n')[1].split('\r\n--')[0]);
+        const existingId = parsed.pathname.split('/').pop();
+        if (method === 'PATCH' && !drive.files[existingId]) return reply(404, { error: { message: 'gone' } });
+        const id = method === 'PATCH' ? existingId : 'drive-file-' + (++drive.seq);
+        drive.files[id] = { ...drive.files[id], id, name: meta.name,
+          bodyBytes: meta.appProperties?.arborSyncManifest
+            ? [...new TextEncoder().encode(bodyText.split('\r\n\r\n')[2].split('\r\n--')[0])]
+            : drive.files[id]?.bodyBytes,
+          parents: meta.parents || drive.files[id]?.parents,
+          appProperties: meta.appProperties || drive.files[id]?.appProperties, trashed: false,
+          modifiedTime: '2026-12-22T01:00:' + String(++drive.seq).padStart(2, '0') + 'Z',
+          size: String(bodyText.length), md5Checksum: 'md5-' + drive.seq };
+        const f = drive.files[id];
+        return reply(200, { id, name: meta.name, modifiedTime: f.modifiedTime,
+          size: f.size, md5Checksum: f.md5Checksum, appProperties: f.appProperties });
+      }
+      return reply(404, { error: { message: 'unknown endpoint' } });
+    };
+  });
+  const page = await context.newPage();
+  await page.goto(url);
+  await editable(page);
+  await page.waitForFunction(() => !document.querySelector('#connectPrompt').hidden);
+  assert.equal(await page.locator('#connectFolderRow').isVisible(), true);
+  assert.equal(await page.locator('#connectDriveRow').isVisible(), true);
+  assert.match(await page.locator('#connectFolderText').textContent(), /not connected/);
+  assert.match(await page.locator('#connectDriveText').textContent(), /not connected/);
+  await page.click('#loadExample');   // the prompt never blocks using the app
+  await page.click('#connectFolderBtn');
+  await page.waitForFunction(() => document.querySelector('#connectFolderRow').hidden &&
+    !document.querySelector('#connectDriveRow').hidden &&
+    !document.querySelector('#connectPrompt').hidden);
+  await page.click('#connectDriveBtn');
+  await page.waitForFunction(() => document.querySelector('#connectPrompt').hidden &&
+    document.querySelector('#backupStatus').title.includes('Google Drive'));
+  assert.deepEqual(await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('arbor.backupPrompt.v1') || '{}')), {});
+
+  // Dismissed: "Not now" is remembered per destination across loads.
+  const dismissedContext = await profile(t, { backupPrompt: true });
+  await fakeFolder(dismissedContext);
+  const dismissedPage = await dismissedContext.newPage();
+  await dismissedPage.goto(url);
+  await editable(dismissedPage);
+  await dismissedPage.waitForFunction(() => !document.querySelector('#connectPrompt').hidden);
+  await dismissedPage.click('#connectPromptDismiss');
+  await dismissedPage.waitForFunction(() => document.querySelector('#connectPrompt').hidden);
+  const storedDismissal = await dismissedPage.evaluate(() =>
+    JSON.parse(localStorage.getItem('arbor.backupPrompt.v1')));
+  assert.ok(storedDismissal.folder && storedDismissal.drive);
+  await dismissedPage.reload();
+  await editable(dismissedPage);
+  await dismissedPage.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Back up');
+  await dismissedPage.waitForTimeout(500);   // initBackup decides after the label
+  assert.equal(await dismissedPage.locator('#connectPrompt').isHidden(), true);
+
+  // One destination paused, the other dismissed: only the paused row shows.
+  // (Drive is always paused at startup: its token is memory-only, so a
+  // both-connected startup cannot happen; both-connected is covered above.)
+  const driveContext = await profile(t, { backupPrompt: true });
+  await fakeFolder(driveContext);
+  const drivePage = await driveContext.newPage();
+  await seed(drivePage, { drive: { folderId: 'drive-folder-1' } }, { folder: 1 });
+  await drivePage.goto(url);
+  await editable(drivePage);
+  await drivePage.waitForFunction(() => !document.querySelector('#connectPrompt').hidden);
+  assert.equal(await drivePage.locator('#connectFolderRow').isHidden(), true);
+  assert.match(await drivePage.locator('#connectDriveText').textContent(), /paused/);
+  assert.equal(await drivePage.locator('#connectDriveBtn').textContent(), 'Reconnect');
+
+  const folderContext = await profile(t, { backupPrompt: true });
+  await fakeFolder(folderContext);
+  const folderPage = await folderContext.newPage();
+  await seed(folderPage, { folder: 'Backups' }, { drive: 1 });
+  await folderPage.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('arbor', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('kv');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('kv', 'readwrite');
+      tx.objectStore('kv').put('fake-handle', 'backupDir');   // no permission: paused
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error);
+    };
+  }));
+  await folderPage.goto(url);
+  await editable(folderPage);
+  await folderPage.waitForFunction(() => !document.querySelector('#connectPrompt').hidden);
+  assert.equal(await folderPage.locator('#connectDriveRow').isHidden(), true);
+  assert.match(await folderPage.locator('#connectFolderText').textContent(), /paused/);
+  assert.equal(await folderPage.locator('#connectFolderBtn').textContent(), 'Resume');
 });
 
 test('one Back up entry offers computer folder and Google Drive, running both', async t => {

@@ -321,6 +321,20 @@ body.panel-floating #panelDock .to-dock { display: block; }
 #backupStatus .backup-icon { color: var(--accent); font-weight: 600; }
 #backupStatus.warn { color: var(--danger); }
 #backupStatus.warn .backup-icon { color: var(--danger); }
+/* Startup connect prompt: non-modal, dismissible, one row per missing
+   destination. Sits above the viewbar, clear of the help card. */
+#connectPrompt {
+  position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 6;
+  width: min(400px, calc(100% - 24px)); padding: 12px 14px; font-size: 13.5px;
+}
+#connectPrompt[hidden], #connectPrompt .connect-row[hidden] { display: none; }
+.connect-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.connect-prompt-head b { font-family: var(--serif); font-size: 16px; }
+#connectPrompt p { margin: 4px 0 10px; color: var(--ink-soft); line-height: 1.45; }
+.connect-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; }
+.connect-row + .connect-row { border-top: 1px solid var(--rule); }
+.connect-row span { min-width: 0; overflow-wrap: anywhere; }
+.connect-row .btn { flex: none; }
 #saveWarning:not([hidden]) {
   position: fixed; top: 68px; left: 14px; z-index: 22; max-width: calc(100% - 28px);
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 10px;

@@ -437,6 +437,9 @@ function setWatching(on) {
     updateUndoButtons();
   }
   if (selectedId) fillPanel();
+  // The startup backup-connect prompt stays hidden while watching and
+  // appears once this tab holds the editor lock (js/backup.js).
+  if (typeof refreshConnectPrompt === 'function') refreshConnectPrompt();
 }
 function leaveSpace() {
   const old = session;
