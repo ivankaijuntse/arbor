@@ -184,6 +184,19 @@ Arbor saves collapsed branches with the space. Undo and Redo also work for
 collapse and expand. Opening or closing branches in a read-only preview is
 temporary. **Save a copy** keeps the original shared state.
 
+## Advanced mode
+
+**Advanced mode** in the spaces menu gates the less everyday features:
+collapsing a note's branches, middle-drag cutting, Focus, Present, Space
+statistics, Recently Deleted, downloading a password-protected backup, and
+protecting a share with a password. It is off in a new browser profile and
+on if your saved spaces predate the setting, so nothing you already use
+disappears. Turning it off only hides those entry points: collapsed
+branches render expanded but stay collapsed in your data, deleted items
+stay in Recently Deleted, and protected links, files and backups still
+open. Turn it back on and everything returns as it was. The choice is
+saved in this browser.
+
 ## More features
 
 - **Spaces** let you keep separate trees. Use the top bar to switch between them or
