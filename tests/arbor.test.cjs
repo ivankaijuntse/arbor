@@ -103,6 +103,17 @@ async function menu(page, name) {
   await page.getByRole('menuitem', { name }).click();
 }
 
+// Advanced mode is off in a fresh profile (board #321); tests of gated
+// features turn it on first. Seeded stores predate the setting and
+// default on, so layoutExample pages need no help.
+async function enableAdvanced(page) {
+  await page.click('#spacesBtn');
+  const item = page.getByRole('menuitem', { name: /Advanced mode/ });
+  if ((await item.textContent()).includes('off')) await item.click();
+  else await page.keyboard.press('Escape');
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).advanced === true, key);
+}
+
 async function backupMenu(page, name) {
   await page.click('#backupStatus');
   await page.getByRole('menuitem', { name }).click();
@@ -287,6 +298,7 @@ test('version history restores a separate space and preserves the current one', 
 
 test('Recently Deleted restores a note and its branch after a reload', async t => {
   const page = await example(t);
+  await enableAdvanced(page);
   await page.click(root);
   await page.click('#addBranch');
   await page.fill('#noteTitle', 'Test branch');
@@ -1033,6 +1045,7 @@ test('one Back up entry offers computer folder and Google Drive, running both', 
   const label = () => page.locator('#backupStatus .backup-label').textContent();
   await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Back up');
 
+  await enableAdvanced(page);
   // Back up lives only in the top bar; the spaces menu has no duplicate
   // entry, and both destinations and the downloads live in its submenu.
   await page.click('#spacesBtn');
@@ -1906,6 +1919,7 @@ test('folders organize spaces in the menu, persist, and ride along in backups', 
 
 test('tidiness score and space statistics describe the layout', async t => {
   const page = await example(t);
+  await enableAdvanced(page);
   const stats = await page.evaluate(() => Arbor.spaceStats());
   assert.equal(stats.notes, 13);
   assert.equal(stats.oppositions, 1);
@@ -2203,6 +2217,7 @@ test('exports as Markdown, SVG and PNG', async t => {
 
 test('presentation mode', async t => {
   const page = await example(t);
+  await enableAdvanced(page);
   await menu(page, 'Present');
   await page.waitForSelector('#presentBar:not([hidden])');
   assert.match(await page.locator('#presentCount').textContent(), /1 \/ 13/);
@@ -2256,6 +2271,7 @@ test('deep trees pack and normalize without recursion; backup restore asks first
 
 test('protected backup downloads encrypted and restores after unlock', async t => {
   const page = await example(t);
+  await enableAdvanced(page);
   const download = page.waitForEvent('download');
   await backupMenu(page, 'Download protected backup');
   await page.waitForSelector('#protectBackupDialog[open]');
@@ -3829,4 +3845,82 @@ test('first visit shows the feature showcase once; dismiss persists, controls re
   await editable(old);
   assert.equal(await old.evaluate(() => document.querySelector('#tutorialDialog').open), false);
   assert.equal(await old.evaluate(() => localStorage.getItem('arbor.tutorial.v1')), '1');
+});
+
+test('advanced mode gates eight features without deleting their data', async t => {
+  // Fresh profile: off by default, gated menu entries absent.
+  const fresh = await example(t);
+  await fresh.click('#spacesBtn');
+  for (const name of ['Recently Deleted', 'Space statistics', 'Present'])
+    assert.equal(await fresh.getByRole('menuitem', { name }).count(), 0, name);
+  assert.match(await fresh.getByRole('menuitem', { name: /Advanced mode/ }).textContent(), /off/);
+  await fresh.keyboard.press('Escape');
+  await fresh.click(root);
+  assert.equal(await fresh.isVisible('#focusBtn'), false);
+
+  // A saved store predating the setting defaults on (current behavior).
+  const page = await layoutExample(t, [
+    ['a', [], 0, 0], ['b', ['a'], -200, 150], ['c', ['a'], 200, 150], ['d', ['b'], -200, 300],
+  ], [], { x: 400, y: 200, k: 1 });
+  const bubble = id => page.locator('.node[data-id="' + id + '"] .body');
+  await bubble('b').click();
+  await page.click('#collapseBtn');
+  assert.equal(await page.isVisible('.node[data-id="d"]'), false);
+  assert.equal(await page.isVisible('#focusBtn'), true);
+
+  // Off: branches render expanded, entry points hide, data stays.
+  await menu(page, /Advanced mode/);
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).advanced === false, key);
+  assert.equal(await page.isVisible('.node[data-id="d"]'), true);
+  assert.equal(await page.locator('.branch-count').count(), 0);
+  assert.equal(await page.locator('#collapseBtn').count(), 0);
+  assert.equal(await page.isVisible('#focusBtn'), false);
+  assert.equal(await page.evaluate(() => Arbor.space.nodes.b.collapsed), true);
+  await page.click('#spacesBtn');
+  for (const name of ['Recently Deleted', 'Space statistics', 'Present'])
+    assert.equal(await page.getByRole('menuitem', { name }).count(), 0, name);
+  await page.keyboard.press('Escape');
+  await page.click('#backupStatus');
+  assert.equal(await page.getByRole('menuitem', { name: 'Download protected backup' }).count(), 0);
+  await page.keyboard.press('Escape');
+  await page.click('#shareBtn');
+  assert.equal(await page.isVisible('.protect-option'), false);
+  await page.click('#shareClose');
+  // Middle-drag pans instead of cutting while off.
+  const midAC = async () => {
+    const a = await bubble('a').boundingBox(), c = await bubble('c').boundingBox();
+    return [(a.x + a.width / 2 + c.x + c.width / 2) / 2, (a.y + a.height / 2 + c.y + c.height / 2) / 2];
+  };
+  let [mx, my] = await midAC();
+  await page.mouse.move(mx, my - 35);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(mx, my + 35);
+  await page.mouse.up({ button: 'middle' });
+  assert.deepEqual(await page.evaluate(() => Arbor.space.nodes.c.parents), ['a']);
+
+  // On again: folds and entry points return; the choice persists.
+  await menu(page, /Advanced mode/);
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).advanced === true, key);
+  assert.equal(await page.isVisible('.node[data-id="d"]'), false);
+  assert.equal(await page.isVisible('#focusBtn'), true);
+  await page.click('#spacesBtn');
+  for (const name of ['Recently Deleted', 'Space statistics', 'Present'])
+    assert.equal(await page.getByRole('menuitem', { name }).count(), 1, name);
+  await page.keyboard.press('Escape');
+  await page.click('#backupStatus');
+  assert.equal(await page.getByRole('menuitem', { name: 'Download protected backup' }).count(), 1);
+  await page.keyboard.press('Escape');
+  await page.click('#shareBtn');
+  assert.equal(await page.isVisible('.protect-option'), true);
+  await page.click('#shareClose');
+  await page.reload();
+  await editable(page);
+  assert.equal(await page.isVisible('.node[data-id="d"]'), false);
+  // Middle-drag cuts again while on.
+  [mx, my] = await midAC();
+  await page.mouse.move(mx, my - 35);
+  await page.mouse.down({ button: 'middle' });
+  await page.mouse.move(mx, my + 35);
+  await page.mouse.up({ button: 'middle' });
+  assert.deepEqual(await page.evaluate(() => Arbor.space.nodes.c.parents), []);
 });
