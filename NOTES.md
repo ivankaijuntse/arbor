@@ -1035,6 +1035,12 @@ purpose (the owner asked for no arrows or curves).
   The [homepage repository](https://github.com/ivankaijuntse/ivankaijuntse.github.io)
   holds a separate copy in `images/arbor.svg`. When changing the tree, check the card
   for consistency. The homepage favicon is its own monogram, independent of Arbor.
+  Downloadable copies live in `assets/`: `icon.svg` is the favicon source
+  verbatim, and `icon-512.png` / `icon-192.png` / `icon-180.png` are
+  renders of it (cream rounded square, transparent corners) for places
+  that need a square PNG, such as an OAuth consent screen. Regenerate
+  them from the SVG geometry if the tree ever changes; the app itself
+  still uses the inline data-URI favicon, not these files.
 - **Example space:** an epistemology tree ("Safety condition" stems from both Reliabilism and
   Virtue epistemology, which oppose each other). It loads with `freshTidy()`
   (the button only shows in an empty space), so turning Auto tidy on
@@ -1672,3 +1678,17 @@ README example paragraph, the Example space reference above, and the
 three example-dependent tests (opposition titles, Markdown export
 line, protected-backup plaintext check) follow the restored example.
 No behavior, sync, or save-format change. Checks: see PR/board RESULT.
+
+**Downloadable icon files (2026-12-22, board #323).** Owner dispatch
+for a downloadable Arbor icon (likely a Google OAuth consent screen,
+which needs a square PNG). Source asset: the existing inline favicon
+SVG in `index.html` — no redesign. Added `assets/icon.svg` (that SVG
+verbatim) and `assets/icon-512.png`, `assets/icon-192.png`,
+`assets/icon-180.png` rendered from its geometry at 2048px and
+downscaled (cream `#f5f0e6` rounded square, dark `#1c1916` tree,
+transparent corners; dimensions and corner/centre pixels verified,
+512 render visually checked). README Files table and the Browser
+icon/logo reference above updated. No app behavior change; the inline
+favicon is unchanged. Local suite not run in the builder worker
+(execution-risk restriction on the cloned tree); CI Chrome regression
+tests are the check of record.

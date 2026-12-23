@@ -420,6 +420,7 @@ Deleted and both backup destinations (Google Drive is mocked, never real). Runni
 | File | What it is |
 |---|---|
 | `index.html` | Markup and script/style loading |
+| `assets/` | Downloadable Arbor icon (`icon.svg`, `icon-512.png`, `icon-192.png`, `icon-180.png`) |
 | `style.css` | All styles |
 | `js/*.js` | The app, split by section and loaded in order (see NOTES.md) |
 | [tests/](tests/) | Chrome regression tests and their dependencies |
