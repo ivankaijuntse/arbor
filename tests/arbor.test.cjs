@@ -4012,3 +4012,21 @@ test('first visit shows the feature showcase once; dismiss persists, controls re
   assert.equal(await old.evaluate(() => document.querySelector('#tutorialDialog').open), false);
   assert.equal(await old.evaluate(() => localStorage.getItem('arbor.tutorial.v1')), '1');
 });
+
+test('startup connect prompt yields to the oppose prompt while opposing', async t => {
+  const context = await profile(t, { backupPrompt: true });
+  const page = await context.newPage();
+  await page.goto(url);
+  await editable(page);
+  await page.waitForFunction(() => !document.querySelector('#connectPrompt').hidden);
+  assert.equal(await page.locator('#connectPrompt').isVisible(), true);
+  await page.click('#loadExample');
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k))?.spaces[Arbor.space.id]?.rootId, key);
+  await page.click(root);
+  await page.click('#opposeBtn');
+  await page.waitForFunction(() => document.body.classList.contains('opposing'));
+  assert.equal(await page.locator('#opposePrompt').isVisible(), true);
+  assert.equal(await page.locator('#connectPrompt').isVisible(), false);
+  await page.click('#cancelOppose');
+  assert.equal(await page.locator('#connectPrompt').isVisible(), true);
+});
