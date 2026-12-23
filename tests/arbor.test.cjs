@@ -531,12 +531,10 @@ test('dragging and title edits refresh only the affected line endpoints', async 
   const other = page.locator('.edge[data-p="b"] .vis');
   const start = Number(await line.getAttribute('x1'));
   const before = await other.evaluate(el => el.outerHTML);
-  await page.keyboard.down('Shift');
   await page.mouse.move(150, 250);
   await page.mouse.down();
   await page.mouse.move(210, 250);
   await page.mouse.up();
-  await page.keyboard.up('Shift');
   await page.waitForFunction(x => +document.querySelector('.edge[data-p="a"] .vis').getAttribute('x1') === x, start + 60);
   await page.click(root);
   await page.fill('#noteTitle', 'An unusually long title for this note');
@@ -601,10 +599,10 @@ function translated(nodes, ids, dx, dy) {
   return copy;
 }
 
-test('dragging one parent leaves the shared branch and downstream joins stationary', async t => {
+test('plain drag moves only the note; Shift-drag moves the branch, shared joins stay until all parents move', async t => {
   const page = await layoutExample(t, sharedRows, [['a', 'tail']], dragView);
   const initial = await readGraph(page);
-  const expected = translated(initial, ['a', 'own'], 84, -40);
+  const expected = translated(initial, ['a'], 84, -40);   // plain drag: children stay
   await dragNote(page, 'a', 84, -40, async () => assert.deepEqual(await readGraph(page), expected));
   assert.deepEqual(await readGraph(page), expected);
   assert.deepEqual(await page.evaluate(() => Arbor.space.oppositions), [['a', 'tail']]);
@@ -616,14 +614,20 @@ test('dragging one parent leaves the shared branch and downstream joins stationa
   await page.reload();
   await editable(page);
   assert.deepEqual(await readGraph(page), expected);
-  await dragNote(page, 'b', 60, 40);
-  assert.deepEqual(await readGraph(page), translated(expected, ['b'], 60, 40));
+  // Shift-drag a: its own branch follows, but join (also b's child) and
+  // deep (own + tail) stay until all their parents move.
+  await page.keyboard.down('Shift');
+  await dragNote(page, 'a', 60, 40);
+  await page.keyboard.up('Shift');
+  assert.deepEqual(await readGraph(page), translated(expected, ['a', 'own'], 60, 40));
   const before = await readGraph(page);
+  await page.keyboard.down('Shift');
   await dragNote(page, 'join', 20, 40);
+  await page.keyboard.up('Shift');
   assert.deepEqual(await readGraph(page), translated(before, ['join', 'tail'], 20, 40));
 });
 
-test('dragging a common ancestor moves hidden and nested shared branches exactly once', async t => {
+test('plain drag leaves a collapsed branch; Shift-dragging a common ancestor moves it exactly once', async t => {
   const page = await layoutExample(t, [
     ['a', [], 250, 150], ['b', ['a'], 150, 300], ['c', ['a'], 500, 250],
     ['d', ['c'], 600, 350], ['join', ['d', 'b', 'a'], 400, 380],
@@ -636,20 +640,30 @@ test('dragging a common ancestor moves hidden and nested shared branches exactly
   assert.equal(await page.locator('.node:visible').count(), 2);
   const initial = await readGraph(page);
   await dragNote(page, 'a', 40, 60);
-  const expected = translated(initial, ['a', 'b', 'c', 'd', 'join', 'nested', 'tail'], 40, 60);
-  assert.deepEqual(await readGraph(page), expected);
+  const alone = translated(initial, ['a'], 40, 60);   // plain drag: hidden branch stays
+  assert.deepEqual(await readGraph(page), alone);
   await page.keyboard.down('Shift');
   await dragNote(page, 'a', -20, 40);
   await page.keyboard.up('Shift');
-  assert.deepEqual(await readGraph(page), translated(expected, ['a'], -20, 40));
+  assert.deepEqual(await readGraph(page),
+    translated(alone, ['a', 'b', 'c', 'd', 'join', 'nested', 'tail'], -20, 40));
 });
 
-test('selecting both parents brings the shared branch without adding unrelated children', async t => {
+test('dragging a selection moves only it; Shift-dragging brings both parents branches and the shared child', async t => {
   const page = await layoutExample(t, sharedRows, [], dragView);
   const initial = await readGraph(page);
   for (const id of ['a', 'b']) await page.click('.node[data-id="' + id + '"] .body', { modifiers: ['Shift'] });
   await dragNote(page, 'b', 40, 48);
-  assert.deepEqual(await readGraph(page), translated(initial, ['a', 'b', 'join', 'tail'], 40, 48));
+  const selected = translated(initial, ['a', 'b'], 40, 48);   // plain drag: selection only
+  assert.deepEqual(await readGraph(page), selected);
+  assert.equal(await page.locator('.node.picked').count(), 2);
+  await page.keyboard.down('Shift');
+  await dragNote(page, 'b', -16, 24);
+  await page.keyboard.up('Shift');
+  // Shift-drag: both branches follow, including own, the shared join and
+  // tail, and deep once own and tail both move.
+  assert.deepEqual(await readGraph(page),
+    translated(selected, ['a', 'b', 'own', 'join', 'tail', 'deep'], -16, 24));
   assert.equal(await page.locator('.node.picked').count(), 2);
 });
 

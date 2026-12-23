@@ -315,22 +315,19 @@ function subtreeIds(id, node = N) {
   return out;
 }
 
-/** Count moving parents once per edge. The last parent can arrive along
-    a longer path, so a shared child must stay eligible until then. */
+/** Shift-drag moves the whole branch; plain drag moves only the note (or
+    the explicit selection). Count moving parents once per edge: the last
+    parent can arrive along a longer path, so a shared child must stay
+    eligible until then, and follows only when all its parents move. */
 function dragIds(id, shift) {
-  const selection = picked.has(id);
-  const moving = new Set(selection ? picked : [id]);
-  if (shift) return moving;
+  const moving = new Set(picked.has(id) ? picked : [id]);
+  if (!shift) return moving;   // plain drag: only the note (or explicit selection)
   const arrivals = new Map();
   for (const parent of moving) {
     for (const child of N(parent).children) {
       if (moving.has(child)) continue;
       const count = N(child).parents.length;
-      // A selection still leaves its unselected, single-parent branches alone.
-      if (count === 1) {
-        if (!selection || !picked.has(parent)) moving.add(child);
-        continue;
-      }
+      if (count === 1) { moving.add(child); continue; }
       const arrived = (arrivals.get(child) || 0) + 1;
       arrivals.set(child, arrived);
       if (arrived === count) moving.add(child);

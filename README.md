@@ -45,12 +45,15 @@ the same layout rules as linked branches.
 
 ### Move a shared branch
 
-If A and B are both parents of C, dragging A alone leaves C and its branches
-in place. Drag a common ancestor of A and B, or Shift-click both parents and
-drag the selection, and C moves with them. All parents must move together,
-even when some branches are collapsed. You can also drag C directly.
+Dragging a bubble moves just that bubble; its branches stay where they are.
+**Shift-drag** moves the whole branch — the bubble and everything stemming
+from it. If A and B are both parents of C, Shift-dragging A alone leaves C
+and its branches in place. Shift-drag a common ancestor of A and B, or
+Shift-click both parents and Shift-drag the selection, and C moves with
+them. All parents must move together, even when some branches are
+collapsed. You can also drag C directly.
 
-**Shift-drag** moves just the bubble or the explicit selection. With
+A plain drag of a selected bubble moves just the explicit selection. With
 **Auto tidy** on, the space re-tidies perfectly at the end of a drag, so a
 dropped branch returns to its tidy place; pin a note to keep it put.
 
@@ -95,7 +98,7 @@ condition stems from both.
 | Show mutual opposition | Ctrl + right-drag, or choose **Oppose…** and select another bubble |
 | Cut branches or opposition ties | Middle-drag across lines and release. Esc cancels. |
 | More actions (unlink, detach, tidy, delete…) | Right-click a bubble or a line; on touch, long-press a bubble |
-| Move a note with its branches | Drag it (hold Shift to move only that note) |
+| Move a note | Drag it (Shift+drag to move it with its branches) |
 | Arrange branches and opposition ties or separate overlapping roots | Tidy in the panel or right-click menu |
 | Select several notes | Shift+drag on empty space, or Shift+click |
 | Copy / paste notes | Ctrl+C / Ctrl+V (pasted at the pointer, without links), or **Copy**/**Duplicate** in a bubble's right-click (long-press) menu |
