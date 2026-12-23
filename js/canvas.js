@@ -358,7 +358,7 @@ function nodeMenu(id, x, y) {
     copy,
     { text: 'Duplicate', run: () => duplicateNotes([id]) },
     '-',
-    { text: 'Tidy', hint: 'T', disabled: !canTidy(id), run: () => tidy(id) },
+    { text: 'Tidy', disabled: !canTidy(id), run: () => tidy(id) },
     { text: n.pinned ? 'Unpin note' : 'Pin note in place', run: () => {
       checkpoint();
       if (n.pinned) delete n.pinned; else n.pinned = true;

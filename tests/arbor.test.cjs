@@ -104,7 +104,7 @@ async function menu(page, name) {
 }
 
 async function backupMenu(page, name) {
-  await menu(page, 'Back up');
+  await page.click('#backupStatus');
   await page.getByRole('menuitem', { name }).click();
 }
 
@@ -703,7 +703,9 @@ test('manual Tidy separates isolated roots locally, keeping the starting root fi
   const initial = await readGraph(page);
   await page.click('.node[data-id="b"] .body');
   await page.click('.node.root .body');
-  await page.keyboard.press('t');
+  await page.keyboard.press('t');   // Tidy has no hotkey
+  assert.deepEqual(await readGraph(page), initial);
+  await page.click('#tidyBtn');
   const after = await readGraph(page);
   assert.deepEqual(after, translated(initial, ['b'], 18, 24));
   assert.ok(await page.isDisabled('#tidyBtn'));
@@ -804,12 +806,12 @@ test('Tidy from an opposing root keeps the starting note and mutual tie intact',
   const page = await layoutExample(t, [['a', [], 250, 300], ['b', [], 294, 300]], [['a', 'b']], dragView);
   const initial = await readGraph(page);
   await page.click('.node[data-id="b"] .body');
-  await page.keyboard.press('t');
+  await page.click('#tidyBtn');
   const after = await readGraph(page);
   assert.deepEqual(after.a, initial.a);
   assert.ok(Math.hypot(after.a.x - after.b.x, after.a.y - after.b.y) >= 80);
   assert.deepEqual(await page.evaluate(() => Arbor.space.oppositions), [['a', 'b']]);
-  await page.keyboard.press('t');
+  await page.click('#tidyBtn');
   assert.deepEqual(await readGraph(page), after);
 });
 
@@ -819,7 +821,7 @@ test('manual Tidy clears a stacked root without covering an unrelated branch', a
   ], [], dragView);
   const initial = await readGraph(page);
   await page.click('.node[data-id="a"] .body');
-  await page.keyboard.press('t');
+  await page.click('#tidyBtn');
   const after = await readGraph(page);
   for (const id of ['a', 'c', 'd']) assert.deepEqual(after[id], initial[id]);
   for (const n of [after.a, after.d]) assert.ok(Math.hypot(after.b.x - n.x, after.b.y - n.y) >= 79.99);
@@ -1017,12 +1019,13 @@ test('one Back up entry offers computer folder and Google Drive, running both', 
   const label = () => page.locator('#backupStatus .backup-label').textContent();
   await page.waitForFunction(() => document.querySelector('#backupStatus .backup-label').textContent === 'Back up');
 
-  // The spaces menu has a single Back up entry; both destinations and the
-  // downloads live in its submenu.
+  // Back up lives only in the top bar; the spaces menu has no duplicate
+  // entry, and both destinations and the downloads live in its submenu.
   await page.click('#spacesBtn');
-  assert.equal(await page.getByRole('menuitem', { name: /^Back up/ }).count(), 1);
+  assert.equal(await page.getByRole('menuitem', { name: /^Back up/ }).count(), 0);
   assert.equal(await page.getByRole('menuitem', { name: 'Download all spaces' }).count(), 0);
-  await page.getByRole('menuitem', { name: /^Back up/ }).click();
+  await page.click('#spacesBtn');
+  await page.click('#backupStatus');
   for (const name of [/Computer folder/, 'Google Drive', 'Download all spaces', 'Download protected backup'])
     assert.equal(await page.getByRole('menuitem', { name }).count(), 1, String(name));
 
@@ -1933,7 +1936,8 @@ test('pins, colors and tie descriptions round-trip and Tidy respects pins', asyn
   assert.deepEqual(before.linkNote, ['supports the root']);
   assert.equal(before.fileVersion, 7);
   assert.deepEqual(before.fileNote, ['supports the root']);
-  await page.keyboard.press('t');
+  await page.click(root);
+  await page.click('#tidyBtn');
   const after = await page.evaluate(title => {
     const n = Object.values(Arbor.space.nodes).find(n => n.title === title);
     return [n.x, n.y];
@@ -2307,12 +2311,12 @@ test('Tidy keeps the starting root in place through an indirect opposition', asy
   ], pairs, dragView);
   const initial = await readGraph(page);
   await page.click('.node[data-id="b"] .body');
-  await page.keyboard.press('t');
+  await page.click('#tidyBtn');
   const after = await readGraph(page);
   assert.deepEqual(after.a, initial.a);
   assert.ok(Math.hypot(after.a.x - after.b.x, after.a.y - after.b.y) >= 80);
   assert.deepEqual(await page.evaluate(() => Arbor.space.oppositions), pairs);
-  await page.keyboard.press('t');
+  await page.click('#tidyBtn');
   assert.deepEqual(await readGraph(page), after);
 });
 
@@ -2424,12 +2428,12 @@ test('manual Tidy can clear a crossing with a fixed tree without moving that tre
   const before = await readGraph(page);
   assert.equal(await crossingCount(page), 1);
   await page.click(root);
-  await page.keyboard.press('t');
+  await page.click('#tidyBtn');
   const after = await readGraph(page);
   assert.equal(await crossingCount(page), 0);
   assertLayoutOnly(before, after);
   for (const id of ['a', 'c', 'd']) assert.deepEqual(after[id], before[id]);
-  await page.keyboard.press('t');
+  await page.click('#tidyBtn');
   assert.deepEqual(await readGraph(page), after);
 });
 
@@ -2456,7 +2460,7 @@ test('Tidy preserves a triangle and divides the remaining arc evenly', async t =
   const read = () => page.evaluate(() => Arbor.space.nodes);
   const initial = await read();
   await page.click(root);
-  await page.keyboard.press('t');
+  await page.click('#tidyBtn');
   const nodes = await read();
   assert.deepEqual(nodes.a, initial.a);
   const angles = nodes.a.children.map(k => Math.atan2(nodes[k].y, nodes[k].x) * 180 / Math.PI)
@@ -2466,7 +2470,7 @@ test('Tidy preserves a triangle and divides the remaining arc evenly', async t =
   await page.click('#undoBtn');
   assert.deepEqual(await read(), initial);
   await page.click('#redoBtn');
-  await page.keyboard.press('t');
+  await page.click('#tidyBtn');
   assert.deepEqual(await read(), nodes);
   assert.deepEqual(await page.evaluate(() => Arbor.space.oppositions), [['b', 'c']]);
 });
@@ -2512,13 +2516,13 @@ test('manual Tidy steers a whole branch around an unrelated note', async t => {
     ['a', [], 0, 0], ['b', ['a'], 120, 0], ['c', ['b'], 240, 0], ['d', [], 0, -216],
   ]);
   await page.click(root);
-  await page.keyboard.press('t');
+  await page.click('#tidyBtn');
   const nodes = await page.evaluate(() => Arbor.space.nodes);
   const { a, b, c, d } = nodes;
   assert.deepEqual([a.x, a.y, d.x, d.y], [0, 0, 0, -216]);
   assert.ok(Math.hypot(c.x - d.x, c.y - d.y) >= 79.99);
   assert.ok(Math.abs(b.x * c.y - b.y * c.x) < 1e-6, 'branch stays straight');
-  await page.keyboard.press('t');
+  await page.click('#tidyBtn');
   assert.deepEqual(await page.evaluate(() => Arbor.space.nodes), nodes);
 });
 
@@ -3727,7 +3731,7 @@ test('left-clicking a connection opens the same menu as right-clicking it', asyn
   assert.equal(await page.inputValue('#noteTitle'), 'b');
 });
 
-test('first visit shows the feature showcase once; dismiss persists, spaces menu replays, returning users are not interrupted', async t => {
+test('first visit shows the feature showcase once; dismiss persists, controls replay, returning users are not interrupted', async t => {
   const context = await profile(t, { tutorial: true });
   const page = await context.newPage();
   await page.goto(url);
@@ -3784,8 +3788,16 @@ test('first visit shows the feature showcase once; dismiss persists, spaces menu
   await page.reload();
   await editable(page);
   assert.equal(await page.evaluate(() => document.querySelector('#tutorialDialog').open), false);
-  // Replay from the spaces menu, then Skip dismisses it again.
-  await menu(page, 'Tutorial');
+  // Controls start closed on load; Tutorial replay lives inside them,
+  // not in the spaces menu. Skip dismisses it again.
+  assert.equal(await page.isVisible('#help'), false);
+  assert.equal(await page.isVisible('#helpToggle'), true);
+  await page.click('#spacesBtn');
+  assert.equal(await page.getByRole('menuitem', { name: 'Tutorial' }).count(), 0);
+  await page.click('#spacesBtn');
+  await page.click('#helpToggle');
+  assert.equal(await page.isVisible('#help'), true);
+  await page.click('#tutorialBtn');
   await page.waitForSelector('#tutorialDialog[open]');
   await page.click('#tutorialSkip');
   assert.equal(await page.evaluate(() => document.querySelector('#tutorialDialog').open), false);
