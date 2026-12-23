@@ -360,6 +360,7 @@ function showPresent() {
   draw();
 }
 function startPresent() {
+  if (!advancedOn()) return;
   const order = presentOrder();
   if (!order.length) { toast('Add a note first.'); return; }
   presenting = { order, at: Math.max(0, order.indexOf(selectedId)), fullscreen: false, camera: { ...view } };
