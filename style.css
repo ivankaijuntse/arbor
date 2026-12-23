@@ -128,6 +128,10 @@ body.opposing #help, body.opposing #helpToggle, body.opposing #connectPrompt { d
 /* ---------- Chrome ---------- */
 .card { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; box-shadow: var(--shadow); backdrop-filter: blur(6px); }
 #topbar { position: fixed; top: 14px; left: 14px; display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 14px; z-index: 5; }
+/* Source-repo link, top-right corner; shifts left of the docked note
+   panel like #viewbar, and yields its corner to the pick bar. */
+#repoLink { position: fixed; top: 14px; right: 14px; z-index: 5; color: var(--ink); background: var(--card); text-decoration: none; padding: 8px 12px; transition: right .25s ease; }
+body.picking #repoLink, body.opposing #repoLink { display: none; }
 .brand { font-family: var(--serif); font-size: 19px; letter-spacing: .02em; margin-right: 8px; display: flex; align-items: center; gap: 7px; }
 .brand svg { width: 20px; height: 20px; flex: none; }
 /* The tree logo, matching the favicon; colours follow the theme. */
@@ -448,6 +452,7 @@ body.file-over #dropHint { display: grid; }
   }
   body.panel-open:not(.panel-floating) #previewBar > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   body.panel-open:not(.panel-floating) #topbar { max-width: calc(100% - var(--dock-width) - 42px); }
+  body.panel-open:not(.panel-floating) #repoLink { right: calc(var(--dock-width, 386px) + 28px); }
   body.panel-open:not(.panel-floating) #spaceName { min-width: 0; }
   body.panel-open.compact-dock:not(.panel-floating) #topbar { gap: 3px; }
   body.panel-open.compact-dock:not(.panel-floating) :is(.brand, .brand + .divider),
@@ -462,12 +467,13 @@ body.file-over #dropHint { display: grid; }
   /* Keep Undo and Redo above the open note sheet. */
   body.panel-open:not(.panel-floating) #viewbar { right: 10px; bottom: calc(var(--sheet-height, 62%) + 22px); }
   #viewbar .divider { margin: 0 2px; }
-  #topbar { max-width: calc(100% - 28px); padding-left: 9px; gap: 3px; }
+  #topbar { max-width: calc(100% - 132px); padding-left: 9px; gap: 3px; }   /* leave the top-right corner to #repoLink */
+  #repoLink { padding: 8px 10px; }
   #searchPanel { max-height: min(46dvh, calc(100dvh - 84px)); }
   #spaceName { width: 150px; min-width: 0; font-size: 16px; }
   #spaceName:not(:focus) { text-overflow: ellipsis; }
   /* Use the toolbar itself so renaming never covers a second row of notes. */
-  #topbar:has(#renameField:focus-within #spaceName:read-write) { width: calc(100% - 28px); gap: 6px; }
+  #topbar:has(#renameField:focus-within #spaceName:read-write) { width: calc(100% - 132px); gap: 6px; }
   #topbar:has(#renameField:focus-within #spaceName:read-write) > :not(#renameField) { display: none; }
   #renameField:focus-within #spaceName:read-write { flex: 1; }
   #renameField:focus-within #spaceName:read-write + #renameDone { display: inline-flex; }
