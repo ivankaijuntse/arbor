@@ -570,7 +570,7 @@ $('#redoBtn').onclick = redo;
 /* =====================================================================
    Canvas gestures
    left click empty -> close or create   left click bubble -> open
-   left drag empty  -> pan             left drag bubble  -> move it and its branches (Shift: alone;
+   left drag empty  -> pan             left drag bubble  -> move only it (Shift: with its branches;
    Shift+drag empty -> select (box)                          a selected bubble: the whole selection)
    Shift+click bubble -> add to / remove from the selection
    right drag bubble -> connect        Ctrl + right drag -> oppose

@@ -718,10 +718,12 @@ purpose (the owner asked for no arrows or curves).
 - Detach cuts a note from its parent. With several parents, it becomes "Detach from all
   parents".
 - Deleting a note moves its branches up to every one of its parents.
-- Dragging a bubble brings its descendants only as all their real parents
-  join the drag. A shared note can still be dragged directly. Shift-drag
-  moves only the bubble or explicit selection. Collapsing a branch does
-  not change these rules.
+- Dragging a bubble moves only that bubble (or the explicit selection);
+  its branches stay put. Shift-drag moves the whole branch, bringing
+  descendants only as all their real parents join the drag. A shared note
+  can still be dragged directly. Collapsing a branch does not change
+  these rules. (`dragIds(id, shift)` in `js/store.js`: plain drag returns
+  the note/selection set; Shift expands it.)
 
 **Layout**
 - Notes stay where you put them. Layout is **optional**.
@@ -772,9 +774,11 @@ purpose (the owner asked for no arrows or curves).
 
 **Selecting several notes**
 - Shift + left-drag on empty space draws a box, and Shift+click adds or removes one note.
-- Dragging selected parents also brings any shared child whose parents all
-  move together, then its eligible descendants. Ordinary unselected children
-  of the selected parents stay put. The selection itself does not expand.
+- Dragging a selected bubble moves only the explicit selection.
+  Shift-dragging it moves the selection's branches too: unselected
+  single-parent descendants follow, and a shared child follows only when
+  all its parents move together, then its eligible descendants. The
+  selection itself does not expand.
 - A bar at the top right offers Duplicate, Copy, Delete and ×.
 - Ctrl+C copies and Ctrl+V pastes at the pointer.
 - **Copies keep no links at all**, not even between the copied notes. The owner asked for this.
@@ -1204,7 +1208,8 @@ drive manifest (Arbor sync.json in Drive) =
   make it conservative).
 
 **Gotchas**
-- `dragIds` counts arriving parents once per real branch. Use the growing
+- `dragIds(id, shift)`: plain drag returns only the note/explicit selection;
+  Shift-drag expands to the branch and counts arriving parents once per real branch. Use the growing
   set to handle paths of different depths and move each note once. Keep
   `subtreeIds` unchanged for Focus and reachability. On release with Auto
   tidy on, `freshTidy` re-seeds from the graph, so where a branch was
@@ -1408,7 +1413,7 @@ to a real backup folder.
 | Editing | Type one character at a time to trigger input events. Undo and redo. Switch notes and click empty space to close without creating a note or moving the canvas. |
 | Connections | Make a branch and an opposition on the same pair. Cut both, cancel once, then release and undo the whole stroke. |
 | Layout | Use a shared child and two competing groups. Repeat Tidy, then toggle Auto tidy twice. Check for alternating layouts and unintended ancestry changes. |
-| Branch dragging | Move one parent, all parents and a common ancestor. Check nested shared notes, collapsed branches, opposition, Auto tidy on release, then Undo and Redo. |
+| Branch dragging | Plain-drag a parent (only it moves), Shift-drag one parent, all parents and a common ancestor. Check nested shared notes, collapsed branches, opposition, Auto tidy on release, then Undo and Redo. |
 | Sharing | Open a link in a clean profile. Check positions and theme, then Save a copy and verify Auto tidy. Repeat with a file. |
 | Protected shares | Try wrong passwords, damaged data, cancel and retry. Verify a large space still offers a protected file. |
 | Rendering | Pan a large graph, resize, zoom, cut a line with both ends out of view, undo, then Fit. Check geometry after editing a title and after a slow Tidy animation. |
@@ -1616,3 +1621,19 @@ wording, and an unchanged store. Local suite not run in the builder
 worker (execution-risk restriction on the cloned tree, no real-browser
 visual check); CI Chrome regression tests are the check of record and
 the integrator should visually check desktop + phone widths.
+
+**Shift-drag moves the whole branch, plain drag only the note (2026-12-22, board #318).**
+Owner dispatch inverting the old semantics (was: drag = branch, Shift =
+alone). `dragIds(id, shift)` in `js/store.js` now returns just the note —
+or the explicit selection when dragging a selected bubble — for a plain
+drag, and expands to the whole branch only under Shift, keeping the
+all-parents-must-move rule for shared notes (single-parent descendants of
+a Shift-dragged selection now follow too). No save-format, sync, or
+ancestry change; connections and collapsed branches behave as before.
+Help card (`index.html`), gesture comment (`js/panel.js`), README
+(shared-branch section + controls table) and the NOTES reference
+sections above updated. Regression tests updated to pin both modes:
+plain vs Shift on a parent with shared/downstream joins, a collapsed
+common ancestor, an explicit selection, and plain-drag line endpoints.
+Local suite not run in the builder worker (execution-risk restriction on
+the cloned tree); CI Chrome regression tests are the check of record.
