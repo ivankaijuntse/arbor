@@ -11,6 +11,8 @@ titles; click a bubble to read and write its text.
 
 It runs entirely in your browser. There's no account or sign-up, and nothing is
 uploaded unless you turn on Google Drive backup.
+See the [privacy policy](privacy.html) for exactly what Arbor accesses,
+where it is stored, and how to delete it or revoke Google access.
 
 ## Getting started
 
@@ -436,6 +438,7 @@ Deleted and both backup destinations (Google Drive is mocked, never real). Runni
 | File | What it is |
 |---|---|
 | `index.html` | Markup and script/style loading |
+| `privacy.html` | Standalone privacy policy page (linked from the Controls panel) |
 | `assets/` | Downloadable Arbor icon (`icon.svg`, `icon-512.png`, `icon-192.png`, `icon-180.png`) |
 | `style.css` | All styles |
 | `js/*.js` | The app, split by section and loaded in order (see NOTES.md) |

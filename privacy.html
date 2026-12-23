@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arbor — Privacy Policy</title>
+<meta name="description" content="Privacy policy for Arbor, a local-first notes app. Your notes stay in your browser unless you turn on backup to a folder you pick or to your own Google Drive.">
+<link rel="icon" type="image/svg+xml" sizes="any" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='7'%20fill='%23f5f0e6'/%3E%3Cpath%20fill='%231c1916'%20d='M14%2027v-5h-3a6%206%200%200%201-2-11.66%207.2%207.2%200%200%201%2014%200A6%206%200%200%201%2021%2022h-3v5z'/%3E%3Cpath%20d='M16%2022V11m0%207-5-4m5%204%205-4'%20fill='none'%20stroke='%23f5f0e6'%20stroke-width='2.2'%20stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --paper: #f5f0e6; --ink: #2b2621; --ink-soft: #5f5549;
+    --accent: #9c3d22; --rule: #ddd3c1; --card: #fffdf8;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #1c1916; --ink: #ebe3d5; --ink-soft: #b3a893;
+      --accent: #e3825f; --rule: #3b352f; --card: #27231f;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.65 var(--sans); }
+  main { max-width: 44rem; margin: 0 auto; padding: 3rem 1.25rem 4rem; }
+  h1 { font: 400 2.2rem/1.2 var(--serif); margin: 0 0 .25rem; }
+  h2 { font: 400 1.35rem/1.3 var(--serif); margin: 2.2rem 0 .5rem; }
+  p, li { color: var(--ink); }
+  .meta { color: var(--ink-soft); margin: 0 0 1.5rem; }
+  .summary { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; padding: 1rem 1.25rem; }
+  .summary p { margin: 0; }
+  a { color: var(--accent); }
+  code { font-size: .92em; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--rule); color: var(--ink-soft); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Arbor Privacy Policy</h1>
+  <p class="meta">Effective date: December 23, 2026 · Last updated: December 23, 2026</p>
+
+  <div class="summary">
+    <p><strong>In short:</strong> Arbor is a local-first notes app that runs entirely in your
+    browser. It has no Arbor account and no Arbor server, and it does not collect your notes.
+    Your notes stay on your device unless you turn on backup — to a folder on your computer
+    that you pick, or to an “Arbor” folder in your own Google Drive.</p>
+  </div>
+
+  <h2>What Arbor is</h2>
+  <p>Arbor (<a href="./">ivankaijuntse.github.io/arbor</a>) is a web app for visualizing notes
+  and how they connect. It is plain HTML, CSS and JavaScript served as static files (hosted on
+  GitHub Pages). There is no backend operated by Arbor: nothing you write is sent to an Arbor
+  server, because there isn’t one.</p>
+
+  <h2>Data Arbor accesses</h2>
+  <ul>
+    <li><strong>Notes you create.</strong> Your spaces, notes, their connections, settings and
+    version history are stored in your browser’s local storage and IndexedDB on your device.
+    Anyone who can use your browser profile can read them.</li>
+    <li><strong>Files you choose.</strong> When you open, import or drop a file or folder of
+    documents, Arbor reads only the files you picked, in your browser, to turn them into notes
+    or restore a backup. If you set up computer-folder backup (Chrome or Edge on a computer),
+    Arbor writes backup files to the folder you pick and reads them back from that folder; the
+    browser remembers that folder choice in IndexedDB on your device.</li>
+    <li><strong>Google Drive files Arbor creates — only if you connect Google Drive backup.</strong>
+    Arbor requests a single Google permission, the <code>drive.file</code> scope. That scope
+    lets Arbor see and change only the folder and files it creates in your Google Drive — the
+    “Arbor” folder in My Drive, the backup file for each of your spaces, and an
+    “Arbor sync.json” file Arbor uses to keep your devices in sync. Arbor cannot see, list or
+    read the rest of your Drive. Arbor does not request your Google profile, email address or
+    contacts; signing in is handled by Google, and Arbor never sees your Google password.</li>
+  </ul>
+
+  <h2>How the data is used</h2>
+  <p>Your data is used only to provide the features you use: showing and editing your notes in
+  your browser, and — only if you turn them on — backing your spaces up and syncing them between
+  your devices through your own Google Drive or a folder you picked. While Google Drive backup
+  is connected, Arbor checks the Arbor folder in your Drive periodically (about every 30
+  seconds, and when you return to the tab) for changes made on your other devices, and asks
+  before overwriting anything if Drive and this device differ.</p>
+  <p>Arbor’s use of information received from Google APIs adheres to the
+  <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API
+  Services User Data Policy</a>, including the Limited Use requirements. Google Drive data
+  accessed through Arbor is used only to provide the backup and sync features described here.</p>
+
+  <h2>Where data is stored</h2>
+  <ul>
+    <li><strong>On your device:</strong> notes, settings, version history and Recently Deleted
+    items live in your browser’s local storage and IndexedDB.</li>
+    <li><strong>In your Google Drive</strong> (only if you connect it): backup copies of your
+    spaces and the sync file, in the Arbor folder in your My Drive.</li>
+    <li><strong>In a folder you pick</strong> (only if you set it up): backup files in that
+    folder on your computer. If that folder is inside a synced service such as OneDrive or
+    Google Drive for desktop, that service copies them under its own terms.</li>
+    <li><strong>Google sign-in token:</strong> the access token Google issues when you connect
+    Drive backup is kept in memory only, lasts about an hour, and is never stored on disk or
+    sent anywhere except to Google’s Drive API. There is no refresh token and no Arbor server
+    holding credentials, so reconnecting after the token expires is something you do yourself
+    from the <strong>Back up</strong> button.</li>
+  </ul>
+
+  <h2>Sharing and selling</h2>
+  <p>Arbor does not sell your data, and does not share it with advertisers, analytics providers
+  or anyone else. Arbor contains no advertising, no analytics and no tracking scripts, and sets
+  no cookies.</p>
+  <p>Sharing happens only when you do it yourself:</p>
+  <ul>
+    <li>A <strong>share link</strong> you create contains the shared space’s data inside the link
+    itself. Anyone who has the link can read that space, unless you password-protect the share.
+    The link is not uploaded to a server.</li>
+    <li><strong>Backup and export files</strong> you download or write to a folder or Drive are
+    readable by anyone with access to those files, unless you use the password-protected backup
+    option. Keep backup folders private.</li>
+    <li>If you connect Google Drive, your backup files are stored by Google under Google’s own
+    privacy policy, in your account. The static Arbor files themselves are served by GitHub
+    Pages; as with any website host, GitHub may process standard request information (such as
+    IP address) to serve the page, under GitHub’s own privacy statement. Arbor receives no
+    analytics or logs from this.</li>
+  </ul>
+
+  <h2>Retention and deletion</h2>
+  <p>Because Arbor has no server, there is no Arbor copy of your data to retain or delete. You
+  control every copy:</p>
+  <ul>
+    <li><strong>On your device:</strong> deleting a note or space moves it to Recently Deleted
+    for 30 days, after which it is removed from the browser. Clearing this site’s data in your
+    browser deletes everything Arbor stored locally.</li>
+    <li><strong>In Google Drive:</strong> stopping Drive backup in Arbor leaves the Arbor folder
+    and its files in your Drive untouched. To remove them, delete the Arbor folder in Google
+    Drive yourself. Deleting a space in Arbor keeps its Drive file as a backup-only copy until
+    you delete it in Drive.</li>
+    <li><strong>Revoking Google access:</strong> you can disconnect Arbor from your Google
+    account at any time at
+    <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.
+    Revoking access stops Arbor from reaching Drive; it does not delete files already in your
+    Drive, which you can delete as above.</li>
+    <li><strong>In a computer folder:</strong> stopping folder backup leaves the files already
+    written in that folder; delete them there if you no longer want them.</li>
+  </ul>
+
+  <h2>Security</h2>
+  <p>The hosted app and this page are served over HTTPS. Arbor’s Content Security Policy limits
+  the app to its own files plus, only when you choose Google Drive backup, Google’s sign-in and
+  Drive services. Your notes are not encrypted in browser storage, so protect your device and
+  browser profile as you would any local files. Password-protected shares and backups are
+  encrypted with the password you set; Arbor cannot recover a forgotten password.</p>
+
+  <h2>Changes to this policy</h2>
+  <p>If Arbor’s data handling changes, this page will be updated and the “Last updated” date
+  above will change. The current version always lives at this address.</p>
+
+  <h2>Contact</h2>
+  <!-- Owner: replace the placeholder below with a contact email before
+       submitting this page for Google verification. -->
+  <p>Questions about this policy or Arbor’s privacy practices:
+  <strong>[owner contact email — to be added]</strong>, or open an issue on the public
+  <a href="https://github.com/ivankaijuntse/arbor/issues">Arbor GitHub repository</a>.</p>
+
+  <footer><a href="./">← Back to Arbor</a></footer>
+</main>
+</body>
+</html>

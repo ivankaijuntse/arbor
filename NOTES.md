@@ -21,6 +21,23 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-23** — Privacy policy page for Google OAuth brand verification
+  (board #338): new standalone `privacy.html` (no scripts, own restrictive
+  CSP, Arbor palette, dark via `prefers-color-scheme`) at
+  https://ivankaijuntse.github.io/arbor/privacy.html once merged, linked
+  from the Controls help panel in `index.html` and from README. Every claim
+  verified against code: only Google scope is `drive.file`
+  (`js/backup.js` `DRIVE_SCOPE`), token memory-only ~1h, notes in
+  localStorage/IndexedDB, folder backup via `showDirectoryPicker`, no
+  analytics/ads/tracking/cookies anywhere in `js/`+`index.html` (only
+  network calls are GIS + Drive API, loaded only when Drive backup is
+  chosen). Includes Limited Use statement, retention/deletion and
+  myaccount.google.com/permissions revocation. Contact email is an owner
+  placeholder to fill before submitting for verification (GitHub issues
+  linked meanwhile). Homepage-ownership Search Console step is owner-side,
+  separate. Pinned by a static regression test (link + load-bearing
+  claims). Tier B (auth/data claims) — integrator review.
+
 - **2026-12-22** — UI chrome declutter (board #319), owner dispatch:
   (1) Tidy has no keyboard hotkey — the `t` binding (`js/spaces.js`),
   the help-panel/panel-button/right-click-menu `T` mentions
@@ -689,6 +706,7 @@ purpose (the owner asked for no arrows or curves).
 - Live site: https://ivankaijuntse.github.io/arbor/ (GitHub Pages, served from `main`, root folder)
 - Repo: https://github.com/ivankaijuntse/arbor
 - No build step, no dependencies, no server. Markup is in **`index.html`**, styles in **`style.css`**, and vanilla JS in **`js/*.js`** (classic scripts loaded in order, one shared top-level scope).
+- Privacy policy: **`privacy.html`** (standalone, no scripts), linked from the Controls panel; keep its claims in sync with `js/backup.js` data handling (board #338).
 
 ## Features (what the user sees)
 
