@@ -21,6 +21,14 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-25** — Apache 2.0 license added (board #563, owner
+  dispatch): new root `LICENSE` with the verbatim Apache License 2.0
+  text (GitHub license template, appendix placeholders unchanged) and
+  a License section at the end of `README.md` linking to it. No code
+  changes. Checked: no prior `LICENSE`/`LICENSE.md` on `main`, no open
+  PR touching these files; CI Chrome regression tests on the PR are
+  the check of record (docs-only change).
+
 - **2026-12-23** — README rewritten for outside readers (board #351,
   owner dispatch): `README.md` is now a short front door (what Arbor
   is, why, live link, getting started, feature summary, status, tech,
