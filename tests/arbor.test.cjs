@@ -1690,7 +1690,7 @@ async function driveSyncPage(t, local) {
         if (!m || Number(m[3]) !== session.total || Number(m[1]) !== session.received)
           return reply(400, { error: { message: 'bad range ' + range } });
         session.ranges.push(range);
-        if (window.__resumable500Once) {
+        if (window.__resumable500Once && session.received > 0) {
           window.__resumable500Once = false;
           return reply(500, { error: { message: 'boom' } });
         }
