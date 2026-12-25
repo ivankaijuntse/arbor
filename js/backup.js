@@ -1615,9 +1615,104 @@ function buildDriveConfig(prep, desired) {
   return config;
 }
 
+/* Space files up to 5 MiB go multipart (Google's recommendation); larger
+   ones use a resumable session: initiate with the metadata, then PUT the
+   bytes in chunks (a multiple of 256 KiB, per Google) to the session URI
+   from the Location header. A 308's Range says how much Drive holds, so
+   an interrupted chunk resumes where Drive left off instead of restarting
+   the file; transient failures (network, 429, 5xx) re-query the session
+   status and retry with backoff, bounded so a dead network fails the
+   sync instead of hanging it. A 404 on the session means it expired:
+   start a fresh session (initiation alone creates nothing). Errors keep
+   driveHttpError's status/reason shape, so the unwritable-file replace
+   and read-only-folder handling above see the same errors as multipart.
+   The manifest stays multipart: it is small and its download is already
+   capped at 5 MiB. The session URI is on www.googleapis.com, already in
+   the CSP connect-src. */
+const DRIVE_MULTIPART_MAX = 5 * 1024 * 1024;
+const DRIVE_RESUMABLE_CHUNK = 8 * 256 * 1024;
+async function driveResumableUpload(metadata, bytes, fileId) {
+  const total = bytes.length;
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  for (let sessionTry = 0; ; sessionTry++) {
+    const init = await fetch('https://www.googleapis.com/upload/drive/v3/files' +
+      (fileId ? '/' + encodeURIComponent(fileId) : '') +
+      '?uploadType=resumable&fields=id,name,modifiedTime,size,md5Checksum,appProperties', {
+      method: fileId ? 'PATCH' : 'POST',
+      headers: { Authorization: 'Bearer ' + driveToken,
+        'Content-Type': 'application/json; charset=UTF-8',
+        'X-Upload-Content-Type': 'application/octet-stream',
+        'X-Upload-Content-Length': String(total) },
+      body: JSON.stringify(metadata),
+    });
+    if (!init.ok) throw await driveHttpError(init);
+    const session = init.headers.get('Location');
+    if (!session) throw new Error('Google Drive did not start a resumable upload.');
+    let offset = 0, failures = 0;
+    // Ask Drive how much of the session it holds (or whether it finished).
+    const resync = async () => {
+      const status = await fetch(session, { method: 'PUT',
+        headers: { Authorization: 'Bearer ' + driveToken,
+          'Content-Length': '0', 'Content-Range': 'bytes */' + total } });
+      if (status.ok) return status.json();
+      if (status.status !== 308) throw await driveHttpError(status);
+      const range = status.headers.get('Range');
+      offset = range ? Number(range.split('-')[1]) + 1 : 0;
+      return null;
+    };
+    while (offset < total) {
+      const end = Math.min(offset + DRIVE_RESUMABLE_CHUNK, total);
+      let response;
+      try {
+        response = await fetch(session, { method: 'PUT',
+          headers: { Authorization: 'Bearer ' + driveToken,
+            'Content-Length': String(end - offset),
+            'Content-Range': `bytes ${offset}-${end - 1}/${total}` },
+          body: bytes.subarray(offset, end) });
+      } catch (e) {
+        if (++failures > 5) throw e;
+        await pause(1000 * 2 ** (failures - 1));
+        try {
+          const done = await resync();
+          if (done) return done;
+        } catch (e2) {
+          if (e2.status === 404 && sessionTry < 1) break;   // expired session
+          if (e2.status) throw e2;
+        }
+        continue;
+      }
+      if (response.ok) return response.json();
+      if (response.status === 308) {
+        const range = response.headers.get('Range');
+        offset = range ? Number(range.split('-')[1]) + 1 : end;
+        failures = 0;
+        continue;
+      }
+      if (response.status === 404 && sessionTry < 1) break;   // expired session
+      if (response.status !== 429 && response.status < 500) {
+        throw await driveHttpError(response);
+      }
+      if (++failures > 5) throw await driveHttpError(response);
+      await pause(1000 * 2 ** (failures - 1));
+      try {
+        const done = await resync();
+        if (done) return done;
+      } catch (e) {
+        if (e.status === 404 && sessionTry < 1) break;
+        if (e.status) throw e;
+      }
+    }
+    if (offset >= total) {
+      // Every byte acknowledged but no final response seen: one status
+      // query returns the finished file (or throws for the caller).
+      const done = await resync();
+      if (done) return done;
+      throw new Error('Google Drive resumable upload did not finish.');
+    }
+    // Session expired mid-upload: loop starts a fresh one.
+  }
+}
 async function uploadDriveFile(spaceId, name, bytes, fileId, role = 'active') {
-  // shortcut: multipart upload, which Google recommends under 5 MB; switch
-  // to resumable uploads if a space file grows past that.
   const boundary = 'arbor-' + Math.random().toString(36).slice(2);
   // Writable-field allowlist per operation: `trashed` is writable only
   // on update (untrash); in a create body Drive 403s fieldNotWritable.
@@ -1632,13 +1727,15 @@ async function uploadDriveFile(spaceId, name, bytes, fileId, role = 'active') {
     bytes,
     `\r\n--${boundary}--`,
   ]);
-  const send = () => driveFetch('/upload/drive/v3/files' +
-    (fileId ? '/' + encodeURIComponent(fileId) : '') +
-    '?uploadType=multipart&fields=id,name,modifiedTime,size,md5Checksum,appProperties', {
-    method: fileId ? 'PATCH' : 'POST',
-    headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
-    body,
-  });
+  const send = () => bytes.length > DRIVE_MULTIPART_MAX
+    ? driveResumableUpload(metadata, bytes, fileId)
+    : driveFetch('/upload/drive/v3/files' +
+      (fileId ? '/' + encodeURIComponent(fileId) : '') +
+      '?uploadType=multipart&fields=id,name,modifiedTime,size,md5Checksum,appProperties', {
+      method: fileId ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
+      body,
+    });
   return fileId ? send() : driveCreateInFolder(send);
 }
 async function uploadDriveManifest(manifest, fileId) {

@@ -21,6 +21,30 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-25** — Google Drive resumable uploads for large space
+  files (board #568, owner dispatch; review #538 item 2): space files
+  over 5 MiB now upload through a Drive resumable session
+  (`driveResumableUpload` in `js/backup.js`) instead of multipart —
+  initiate with the same metadata (`uploadType=resumable`,
+  `X-Upload-Content-Type/Length`), then PUT 2 MiB chunks (multiple of
+  256 KiB) to the `Location` session URI, resuming from the `Range` a
+  308 reports; network/429/5xx failures re-query session status
+  (`Content-Range: bytes */total`) and retry with bounded backoff, and
+  an expired session (404) restarts once. Errors keep the
+  status/reason shape, so unwritable-file replacement and
+  read-only-folder handling are unchanged; the OAuth app is **not**
+  published by this change (owner step, still pending). Files at or
+  under 5 MiB and the manifest stay multipart. New mocked-Drive
+  regression test uploads a >5 MiB file with a partially-kept first
+  chunk and a 500 mid-upload, then a resumable PATCH update, asserting
+  byte-identical assembly and no multipart call. Checked: scripts
+  parse; the upload logic also exercised in a Node harness against a
+  mock session server (partial chunk, 500 retry, expired-session
+  restart all reassemble byte-identical); the Chrome suite needs CI
+  (no Chrome in the builder workspace), so CI is the check of record.
+  Live Drive upload of a >5 MiB space remains untested (needs the
+  owner's account).
+
 - **2026-12-25** — Apache 2.0 license added (board #563, owner
   dispatch): new root `LICENSE` with the verbatim Apache License 2.0
   text (GitHub license template, appendix placeholders unchanged) and
@@ -1470,10 +1494,11 @@ drive manifest (Arbor sync.json in Drive) =
   created before appProperties marking) resolve to the oldest; duplicate
   space files resolve to the newest, the rest tagged backup-only. Older
   Arbor versions ignore the manifest/role tags and can overwrite space
-  files (the next sync check asks adopt/reverse). Uploads are multipart,
-  which Google recommends under 5 MB per file; a space file larger than
-  that may be rejected (the computer folder and downloads still work)
-  until resumable uploads are added.
+  files (the next sync check asks adopt/reverse). Space-file uploads
+  are multipart up to 5 MiB and resumable above that (chunked, resumes
+  from Drive's reported Range; see Recent work 2026-12-25); the
+  manifest stays multipart. A live >5 MiB Drive upload has not been
+  tested against a real account yet.
 
 - Document import is plain text only: images, comments, footnotes, headers/
   footers and rich formatting are dropped, and legacy `.doc` and `.pdf` are
