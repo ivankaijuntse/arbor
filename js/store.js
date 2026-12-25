@@ -3,9 +3,22 @@
 // js/*.js (one scope, split by section). See NOTES.md Code map.
 'use strict';
 
-/* ---------- Local persistence ---------- */
+/* ---------- Local persistence ----------
+   The primary store lives in IndexedDB (`store` in the `arbor`/`kv`
+   database, see js/backup.js), whose quota is far above the ~5-10 MiB
+   localStorage ceiling that used to cap space size (board #612).
+   localStorage `arbor.store.v1` is now only a best-effort mirror of
+   small stores (theme before paint, older Arbor versions, fallback
+   when IndexedDB is unavailable); a hash marker beside it tells our
+   mirror apart from a write by an older version, which is merged in
+   rather than overwritten. Boot (js/boot.js) loads the primary
+   asynchronously and migrates a pre-#612 localStorage store with no
+   manual step; until then the synchronous read below is a placeholder
+   (the page is inert) or the fallback copy. */
 const STORE_KEY = 'arbor.store.v1';
 let store, recovery = null, starting = true, hasSaved = false;
+let storeBackend = 'idb';   // 'local' only when IndexedDB is unavailable at boot
+let pendingStorePersist = false;   // boot merged an external write; save once editable
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 function decodeStore(text) {
   const raw = JSON.parse(text);
@@ -88,27 +101,33 @@ function save(edited = false) {
   saveTimer = setTimeout(saveNow, 250);
   scheduleBackup();
 }
+let saveChain = Promise.resolve();
 function saveNow() {
   clearTimeout(saveTimer);
   if (starting || recovery) return Promise.resolve(false);
   if (!readOnly()) store.views[space.id] = { ...view };
-  return navigator.locks ? navigator.locks.request(STORE_KEY, async () => {
-    const ok = syncStore();
+  // Chain saves in this tab (IndexedDB writes are async now) and hold the
+  // store Web Lock across read/merge/write so tabs cannot interleave.
+  const run = () => navigator.locks ? navigator.locks.request(STORE_KEY, async () => {
+    const ok = await syncStore();
     // Let the browser publish this task's localStorage changes before the next writer.
     await new Promise(resolve => setTimeout(resolve, 0));
     return ok;
-  }).catch(saveFailed) : Promise.resolve(syncStore());
+  }) : syncStore();
+  saveChain = saveChain.then(run, run).catch(saveFailed);
+  return saveChain;
 }
 
 // Serialize read/merge/write across editors of different spaces. Only apply
 // differences since our last sync, so closing an idle tab cannot revert edits.
-function syncStore() {
+async function syncStore() {
   if (starting || recovery) return false;
-  let text, remote;
+  let text, remote, external = null;
   try {
-    text = localStorage.getItem(STORE_KEY);
+    text = await readPrimaryStoreText();
     if (text === null && hasSaved) throw new Error('Missing browser save');
     if (text !== null) remote = decodeStore(text);
+    external = externalLocalStore(text);
   } catch (e) {
     if (text === undefined) return saveFailed();
     recovery = { text };
@@ -116,16 +135,21 @@ function syncStore() {
     return false;
   }
   try {
-    if (!remote) {
+    if (!remote && !external) {
       const initial = JSON.stringify(store);
-      persistStore(initial);
+      await persistStore(initial);
       baseline = initial;
       return savedLocally();
     }
+    if (!remote) remote = external;
     hasSaved = true;
     const before = JSON.parse(baseline);
     const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
-    let dirty = false;
+    // A write by an older Arbor version (localStorage only) is adopted
+    // where this tab has not changed the same record, then persisted to
+    // IndexedDB below; dirty forces the mirror/marker to normalize.
+    if (external) adoptExternalStore(external, before);
+    let dirty = !!external;
     const previousSpaces = new Map();
     function merge(old, local, latest, key, owned = false) {
       if (!changed(owned ? latest[key] : old[key], local[key])) return;
@@ -183,7 +207,7 @@ function syncStore() {
     }
     if (!remote.spaces[remote.currentId]) remote.currentId = remote.order[0];
     if (dirty) {
-      persistStore(JSON.stringify(remote));
+      await persistStore(JSON.stringify(remote));
       for (const [id, prior] of previousSpaces) {
         recordVersion(prior, remote.spaces[id]).catch(historyUnavailable);
       }
@@ -285,33 +309,44 @@ const readOnly = () => preview || watching || !!recovery || starting;
    disables those entry points only; underlying data (collapsed flags,
    trash, protected files) is untouched and returns when turned back on. */
 const advancedOn = () => !!store.advanced;
-/* Browser-storage usage (board #569): the whole store is one localStorage
-   value and browsers cap localStorage around 5-10 MiB, so Advanced mode
-   shows a meter against a conservative 5 MiB typical limit, warns once
-   per session past 70%, and estimates imports before they land. Strings
-   count as UTF-16 (2 bytes per character), matching browser accounting. */
-const STORAGE_LIMIT = 5 * 1024 * 1024, STORAGE_WARN = 0.7;
-function storageUsage(extra = 0) {
+/* Browser-storage usage (boards #569, #612): spaces live in IndexedDB,
+   so Advanced mode meters the browser's own origin estimate
+   (navigator.storage.estimate: usage against the real quota, usually
+   far above the old 5 MiB localStorage ceiling), warns once per session
+   past 70% of quota, and estimates imports before they land. The
+   estimate is cached (refreshed at boot, on save, and when statistics
+   or a document import asks) because the synchronous dialogs that
+   project an import cannot await it. Without the estimate API the
+   meter reports usage only, never the old localStorage limit. */
+const STORAGE_WARN = 0.7;
+let storageCache = null;   // { usage, quota } from navigator.storage.estimate()
+async function refreshStorageEstimate() {
   try {
-    let bytes = extra;
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      bytes += (k.length + (localStorage.getItem(k) || '').length) * 2;
-    }
-    return { bytes, limit: STORAGE_LIMIT, fraction: bytes / STORAGE_LIMIT };
-  } catch (e) { return null; }
+    const e = await navigator.storage?.estimate();
+    if (e && Number.isFinite(e.usage)) storageCache = { usage: e.usage, quota: e.quota || 0 };
+  } catch (err) { /* keep the last known estimate */ }
+  return storageCache;
+}
+function storageUsage(extra = 0) {
+  if (!storageCache) return null;
+  const bytes = storageCache.usage + extra;
+  const limit = storageCache.quota || null;
+  return { bytes, limit, fraction: limit ? bytes / limit : null };
 }
 const formatBytes = b => b < 1024 ? b + ' B'
   : b < 1048576 ? (b / 1024).toFixed(1) + ' KiB' : (b / 1048576).toFixed(2) + ' MiB';
 function storageEstimateText(extra = 0) {
   const u = storageUsage(extra);
-  return u ? `${formatBytes(u.bytes)} of ~${formatBytes(u.limit)} (${Math.round(u.fraction * 100)}%)` : null;
+  if (!u) return null;
+  return u.limit ? `${formatBytes(u.bytes)} of ~${formatBytes(u.limit)} (${Math.round(u.fraction * 100)}%)`
+    : `${formatBytes(u.bytes)} used`;
 }
 let storageWarned = false;
-function warnStorageFull() {
+async function warnStorageFull() {
   if (!advancedOn()) return;
+  await refreshStorageEstimate();
   const u = storageUsage();
-  if (!u || u.fraction < STORAGE_WARN) { storageWarned = false; return; }
+  if (!u || !(u.fraction >= STORAGE_WARN)) { storageWarned = false; return; }
   if (storageWarned) return;
   storageWarned = true;
   toast(`Browser storage is about ${Math.round(u.fraction * 100)}% full (${storageEstimateText()}). `

@@ -773,11 +773,12 @@ async function importDocuments(entries) {
     return;
   }
   if (advancedOn()) {
+    await refreshStorageEstimate();
     const extra = JSON.stringify(notes).length * 2 + notes.length * 200;
     const projected = storageUsage(extra);
     if (projected && projected.fraction >= STORAGE_WARN && !confirm(
       `Importing these notes would use an estimated ${formatBytes(extra)} more, bringing browser storage `
-      + `to about ${storageEstimateText(extra)} of the typical limit. Continue?`)) return;
+      + `to about ${storageEstimateText(extra)} of the browser quota. Continue?`)) return;
   }
   const links = suggestImportLinks(notes);
   const connect = links.length > 0 && confirm(

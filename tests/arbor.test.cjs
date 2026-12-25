@@ -156,6 +156,28 @@ async function readDownloaded(page, buffer) {
     Arbor.SpaceCodec.readFile(new File([new Uint8Array(bytes)], 'download.arbor')), [...buffer]);
 }
 
+// The primary store is the IndexedDB `store` record (board #612);
+// localStorage `key` is only a small-store mirror.
+const idbGet = (page, k) => page.evaluate(k => new Promise((resolve, reject) => {
+  const open = indexedDB.open('arbor', 1);
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const read = open.result.transaction('kv').objectStore('kv').get(k);
+    read.onerror = () => reject(read.error);
+    read.onsuccess = () => { open.result.close(); resolve(read.result ?? null); };
+  };
+}), k);
+const idbPut = (page, k, value) => page.evaluate(({ k, value }) => new Promise((resolve, reject) => {
+  const open = indexedDB.open('arbor', 1);
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const tx = open.result.transaction('kv', 'readwrite');
+    tx.objectStore('kv').put(value, k);
+    tx.oncomplete = () => { open.result.close(); resolve(); };
+    tx.onerror = () => reject(tx.error);
+  };
+}), { k, value });
+
 async function menu(page, name) {
   await page.click('#spacesBtn');
   await page.getByRole('menuitem', { name }).click();
@@ -203,14 +225,14 @@ test('native typing undo, grouped toolbar history and phone controls stay in syn
 test('a failed save warns, exports unsaved edits and persists them after Retry', async t => {
   const page = await example(t);
   await page.click(root);
-  await page.evaluate(k => {
-    const set = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (name, value) {
-      if (name === k) throw new DOMException('Test quota', 'QuotaExceededError');
-      return set.call(this, name, value);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, k) {
+      if (k === 'store') throw new DOMException('Test quota', 'QuotaExceededError');
+      return put.call(this, value, k);
     };
-    window.allowWrites = () => { Storage.prototype.setItem = set; };
-  }, key);
+    window.allowWrites = () => { IDBObjectStore.prototype.put = put; };
+  });
   await page.fill('#noteText', 'Unsaved draft');
   await page.waitForSelector('#saveWarning:visible');
   const download = page.waitForEvent('download');
@@ -244,13 +266,109 @@ test('a damaged save survives until the recovery copy is accepted', async t => {
   // Leave the app first so a pending pagehide save cannot replace the fixture.
   await page.goto(url + 'fixture');
   await page.evaluate(k => localStorage.setItem(k, '{damaged'), key);
+  await idbPut(page, 'store', { text: '{damaged', saved: 1 });
   await page.goto(url);
   await page.waitForSelector('#recoverCopy:visible');
-  assert.equal(await page.evaluate(k => localStorage.getItem(k), key), '{damaged');
+  assert.equal((await idbGet(page, 'store')).text, '{damaged');
   page.once('dialog', dialog => dialog.accept());
   await Promise.all([page.waitForEvent('load'), page.click('#recoverCopy')]);
   await editable(page);
   assert.deepEqual(await page.evaluate(() => Arbor.space.nodes), original);
+});
+
+test('a space over 5 MiB saves locally in IndexedDB and survives reload', async t => {
+  const page = await example(t);
+  await page.click(root);
+  await page.fill('#noteText', 'x'.repeat(7500000));
+  await page.waitForFunction(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('arbor', 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const read = open.result.transaction('kv').objectStore('kv').get('store');
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => { open.result.close(); resolve((read.result?.text || '').length > 7500000); };
+    };
+  }));
+  assert.equal(await page.locator('#saveWarning').isVisible(), false);
+  // Too large for the localStorage mirror, which must not keep a stale copy.
+  assert.equal(await page.evaluate(k => localStorage.getItem(k), key), null);
+  await page.fill('#spaceName', 'Large_space');
+  await page.waitForFunction(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('arbor', 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const read = open.result.transaction('kv').objectStore('kv').get('store');
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => { open.result.close(); resolve((read.result?.text || '').includes('Large_space')); };
+    };
+  }));
+  await page.reload();
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Large_space');
+  assert.equal(await page.locator('#saveWarning').isVisible(), false);
+  await page.click(root);
+  assert.equal((await page.inputValue('#noteText')).length, 7500000);
+});
+
+test('a pre-IndexedDB localStorage store migrates, and an older-version write merges', async t => {
+  const context = await profile(t);
+  const page = await context.newPage();
+  await page.goto(url + 'fixture');
+  await page.evaluate(k => {
+    const s = { id: 's', name: 'Migrated space', rootId: 'root', oppositions: [],
+      nodes: { root: { id: 'root', title: 'Root', text: 'keep me', parents: [], children: [], x: 0, y: 0, created: 1 } } };
+    localStorage.setItem(k, JSON.stringify({ spaces: { s }, currentId: 's', order: ['s'], views: {}, helpHidden: true }));
+  }, key);
+  await page.goto(url);
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Migrated space');
+  assert.ok((await idbGet(page, 'store')).text.includes('Migrated space'));
+  assert.ok(await page.evaluate(k => localStorage.getItem(k + '.mirror'), key));
+  await page.fill('#spaceName', 'Migrated renamed');
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces.s.name === 'Migrated renamed', key);
+  await page.reload();
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Migrated renamed');
+  // An older Arbor version writes only localStorage: that write merges
+  // into the IndexedDB primary instead of being overwritten.
+  await page.goto(url + 'fixture');
+  await page.evaluate(k => {
+    const store = JSON.parse(localStorage.getItem(k));
+    store.spaces.s.name = 'Old version edit';
+    localStorage.setItem(k, JSON.stringify(store));
+  }, key);
+  await page.goto(url);
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Old version edit');
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces.s.name === 'Old version edit', key);
+  assert.ok((await idbGet(page, 'store')).text.includes('Old version edit'));
+});
+
+test('without IndexedDB, Arbor falls back to localStorage and warns honestly', async t => {
+  const context = await profile(t);
+  const page = await context.newPage();
+  await page.goto(url + 'fixture');
+  await page.evaluate(k => {
+    const s = { id: 's', name: 'Fallback space', rootId: 'root', oppositions: [],
+      nodes: { root: { id: 'root', title: 'Root', text: 'before', parents: [], children: [], x: 0, y: 0, created: 1 } } };
+    localStorage.setItem(k, JSON.stringify({ spaces: { s }, currentId: 's', order: ['s'], views: {}, helpHidden: true }));
+  }, key);
+  await page.addInitScript(() => Object.defineProperty(window, 'indexedDB', {
+    configurable: true, value: { open() { throw new Error('blocked'); } },
+  }));
+  await page.goto(url);
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Fallback space');
+  await page.click(root);
+  await page.fill('#noteText', 'Fallback edit');
+  await page.waitForFunction(k => localStorage.getItem(k).includes('Fallback edit'), key);
+  await page.reload();
+  await editable(page);
+  assert.equal(await page.evaluate(() => Arbor.space.nodes.root.text), 'Fallback edit');
+  // A space past the localStorage ceiling still fails honestly here.
+  await page.click(root);
+  await page.fill('#noteText', 'x'.repeat(7500000));
+  await page.waitForSelector('#saveWarning:visible');
 });
 
 test('a second tab follows edits and takes over without losing pending text', async t => {
@@ -2314,10 +2432,14 @@ test('tidiness score and space statistics describe the layout', async t => {
   await page.waitForSelector('#statsDialog[open]');
   assert.match(await page.locator('#statsList').textContent(), /Tidiness score/);
   assert.match(await page.locator('#statsList').textContent(), /Browser storage/);
-  assert.match(await page.locator('#storageNote').textContent(), /Browser storage: .* of the typical limit/);
+  assert.match(await page.locator('#storageNote').textContent(), /Browser storage: .* of the browser quota/);
+  assert.doesNotMatch(await page.locator('#storageNote').textContent(), /5\.00 MiB/);
   await page.click('#statsClose');
-  // Past 70% of the typical limit the meter warns (board #569).
-  await page.evaluate(() => localStorage.setItem('arbor.test.fill', 'x'.repeat(1900000)));
+  // Past 70% of the browser quota the meter warns (boards #569, #612:
+  // the quota comes from navigator.storage.estimate, not localStorage).
+  await page.evaluate(() => Object.defineProperty(navigator, 'storage', {
+    configurable: true, value: { estimate: async () => ({ usage: 80, quota: 100 }) },
+  }));
   await menu(page, 'Space statistics');
   await page.waitForSelector('#statsDialog[open]');
   assert.match(await page.locator('#storageNote').textContent(), /over 70% full/);
@@ -2333,9 +2455,8 @@ test('tidiness score and space statistics describe the layout', async t => {
     dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
   });
   await page.waitForTimeout(500);
-  assert.match(estimateMessage, /estimated .* more, bringing browser storage to about .* of the typical limit/);
+  assert.match(estimateMessage, /estimated .* more, bringing browser storage to about .* of the browser quota/);
   assert.equal(await page.evaluate(() => Arbor.space.name), beforeImport);
-  await page.evaluate(() => localStorage.removeItem('arbor.test.fill'));
   // A crossed, overlapping layout scores below the same space after Tidy.
   const scores = await page.evaluate(() => {
     const nodes = Object.values(Arbor.space.nodes);
@@ -3181,13 +3302,13 @@ test('search respects editing locks and refreshes results after another tab edit
 test('a failed outgoing save keeps the draft open during cross-space search', async t => {
   const page = await searchExample(t);
   await page.click(root);
-  await page.evaluate(k => {
-    const set = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (name, value) {
-      if (name === k) throw new DOMException('Test quota', 'QuotaExceededError');
-      return set.call(this, name, value);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, k) {
+      if (k === 'store') throw new DOMException('Test quota', 'QuotaExceededError');
+      return put.call(this, value, k);
     };
-  }, key);
+  });
   await page.fill('#noteText', 'Unsaved idea');
   await page.keyboard.press('Control+k');
   await page.fill('#searchInput', 'Proof');

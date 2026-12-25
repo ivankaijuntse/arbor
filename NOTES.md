@@ -23,6 +23,46 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-25** — IndexedDB is the primary local store (board #612,
+  owner dispatch; parent #600): a space over the ~5-10 MiB
+  localStorage ceiling now saves locally and survives reload instead
+  of showing "Changes not saved" while Drive said "Backed up". The
+  store JSON shape is unchanged; it now lives as `{text, saved}` under
+  `store` in the existing IndexedDB `arbor`/`kv` database
+  (`persistStore`/`readPrimaryStoreText`/`loadPrimaryStore` in
+  `js/backup.js`, async `saveNow`/`syncStore` in `js/store.js` chained
+  in-tab and serialized across tabs by the store Web Lock, with a
+  BroadcastChannel `saved` message so other tabs merge/follow).
+  localStorage `arbor.store.v1` is a best-effort mirror of small
+  stores only (<=2.4M chars) plus a hash marker
+  (`arbor.store.v1.mirror`) and a tiny theme mirror
+  (`arbor.theme.v1`, read by `js/theme.js` before paint): a
+  pre-#612 localStorage store migrates to IndexedDB at boot with no
+  manual step, and a later write by an older Arbor version is
+  recognized by the marker and merged (`adoptExternalStore`, where
+  this tab has not changed the same record; navigation never adopted)
+  instead of overwritten. A failed IndexedDB write is a failed save
+  (in-memory space kept, Retry/Download backup unchanged, Drive state
+  never masks it); only when IndexedDB is unavailable at boot does
+  the session fall back to localStorage as primary with a toast
+  warning that large spaces may not save. The Advanced storage meter
+  now reads `navigator.storage.estimate()` (usage vs the real browser
+  quota, cached and refreshed at boot/on save/in statistics/before a
+  document import) instead of totalling localStorage against 5 MiB;
+  import/restore projections warn at 70% of quota. Share links/files,
+  backups, protected backup and Drive backup/sync formats are
+  untouched. Tests: a 7.5M-character space saves, renames and reloads
+  intact with no save warning and no stale mirror; a seeded
+  pre-#612 localStorage store migrates and an older-version write
+  merges; IndexedDB-blocked fallback saves small edits and still
+  warns honestly past the localStorage ceiling; failed-save and
+  damaged-primary tests now stub/damage the IndexedDB record; the
+  statistics test stubs the quota estimate. Tier B
+  (data-persistence/data-loss risk). Owner retest: import the same
+  ~7.5MB file, save a copy, reload, confirm the space is intact with
+  no "Changes not saved". Checks: scripts parse; CI Chrome regression
+  tests on the PR are the check of record (no Chrome in the builder
+  workspace).
 - **2026-12-25** — NOTES.md trimmed (board #571, #538 review item 5):
   Recent work entries dated 2026-12-14 to 2026-12-17 and the detailed
   user-guide appendix (the pre-#351 README, preserved verbatim) moved to
@@ -612,20 +652,23 @@ purpose (the owner asked for no arrows or curves).
   Recently Deleted wording or artwork. The tutorial regression test
   pins the nine-step list and asserts no advanced-feature wording in
   any caption or cue.
-- Storage meter (board #569): Advanced-only. `storageUsage(extra)` in
-  `js/store.js` totals localStorage (UTF-16, 2 bytes/char) against
-  `STORAGE_LIMIT` = 5 MiB (conservative end of the ~5–10 MiB browser
-  cap); `STORAGE_WARN` = 0.7. Shown in Space statistics (meter bar +
-  row + note, `openStats` in `js/backup.js`); `warnStorageFull()` is
-  called by `persistStore` and toasts once per session past 70%,
-  re-arming below it. Document import and backup restore estimate
-  projected usage before mutating and confirm at/above 70% (cancel =
-  no import). Estimates are approximate: document import sizes the
-  parsed notes JSON plus per-note overhead, restore sizes the prepared
-  spaces JSON; neither accounts for spaces the restore would skip as
-  unchanged, so restore can overstate. Turning Advanced off hides the
-  meter and silences the warning/estimates; storage itself is
-  unchanged.
+- Storage meter (boards #569, #612): Advanced-only. Spaces live in
+  IndexedDB (see Recovery below), so `storageUsage(extra)` in
+  `js/store.js` reads the cached `navigator.storage.estimate()`
+  (origin usage against the real browser quota, refreshed at boot, on
+  save, in statistics and before a document import);
+  `STORAGE_WARN` = 0.7 of quota. Without the estimate API it reports
+  usage only, never the old 5 MiB localStorage ceiling. Shown in
+  Space statistics (meter bar + row + note, `openStats` in
+  `js/backup.js`); `warnStorageFull()` is called by `persistStore`
+  and toasts once per session past 70%, re-arming below it. Document
+  import and backup restore estimate projected usage before mutating
+  and confirm at/above 70% (cancel = no import). Estimates are
+  approximate: document import sizes the parsed notes JSON plus
+  per-note overhead, restore sizes the prepared spaces JSON; neither
+  accounts for spaces the restore would skip as unchanged, so restore
+  can overstate. Turning Advanced off hides the meter and silences
+  the warning/estimates; storage itself is unchanged.
 
 **Layout**
 - Notes stay where you put them. Layout is **optional**.
@@ -758,9 +801,20 @@ purpose (the owner asked for no arrows or curves).
   Restoring a whole space also restores its camera, settings and version history.
   Trash is excluded from shares, backups and the main local store. Blank notes
   discarded automatically do not create entries.
-- **Recovery** is separate from folder backups. `decodeStore` checks the local
-  store before `persistStore` writes it. `rememberStore` updates a single
-  `lastGood` entry in IndexedDB (`arbor` / `kv`). Never save the empty placeholder
+- **Recovery** is separate from folder backups. The primary store is
+  `{text, saved}` under `store` in IndexedDB (`arbor` / `kv`, board
+  #612; same store JSON as the pre-#612 localStorage value).
+  `loadPrimaryStore` (`js/backup.js`) loads it at boot, migrates a
+  pre-#612 `arbor.store.v1` localStorage store with no manual step,
+  and merges a later older-version localStorage write (recognized by
+  the `arbor.store.v1.mirror` hash marker beside the best-effort
+  small-store mirror; a stale/corrupt mirror never shadows the
+  primary). `decodeStore` checks the store before `persistStore`
+  writes it; a failed IndexedDB write is a failed save (Retry /
+  Download backup), never masked by Drive state. IndexedDB
+  unavailable at boot falls back to localStorage as primary for the
+  session, with a warning. `rememberStore` updates a single
+  `lastGood` entry in IndexedDB. Never save the empty placeholder
   or initialize folder backups while `recovery` is set. `replaceDamaged` checks
   that the primary record is unchanged under the store lock and asks for consent
   before replacing it. Keep recovery data local and separate from `backupDir`.
@@ -971,7 +1025,7 @@ of these shared-scope scripts. Section banners in the code (search for them):
 | CSS | colours are variables on `:root`; dark palette under `:root[data-theme="dark"]`; phone rules in `@media (max-width: 760px)` |
 | Phone space name | `#renameField:focus-within` lets the editable `#spaceName` and Done use the existing top bar. Keep the original input for autosave and undo. A blank canvas tap dismisses the editor before starting a gesture. Read-only views retain their toolbar. |
 | Data model | `space` shape, `uid`, `SpaceCodec` (files and links), `normalizeSpace` |
-| Local persistence | `STORE_KEY = 'arbor.store.v1'`, `loadStore`, `save` (debounced), `saveNow`, `syncStore` |
+| Local persistence | IndexedDB primary (`store` in `arbor`/`kv`, board #612) with localStorage mirror/fallback; `STORE_KEY = 'arbor.store.v1'`, `loadStore` (placeholder), `loadPrimaryStore`, `persistStore`, `save` (debounced), async `saveNow`/`syncStore`, storage estimate |
 | Multiple tabs | `enterSpace`, `requestEditor`, `setWatching`, `tabMessage`, `leaveSpace` |
 | State | `store`, `space`, `view {x,y,k}`, `selectedId`, `preview`, undo stacks |
 | Graph helpers / Bubble measuring | parents/children helpers, bubble radius from the title |
@@ -988,7 +1042,7 @@ of these shared-scope scripts. Section banners in the code (search for them):
 | View helpers | `visibleWidth`, `zoomAt`, `fit`, `nodeAt` |
 | Canvas gestures | `dragIds`, pointer handling, linking, pan and box selection |
 | Automatic backup / Drive sync | `chooseBackupFolder`, `runBackup`, `updateBackupStatus` in `js/folder-backup.js`; `connectDrive` in `js/drive.js`; `prepareDriveSync`, `pollDrive` in `js/drive-sync.js`; `desiredDriveState`, `uploadDriveState` in `js/drive-upload.js`; `driveSync` in `js/drive-apply.js`; `openBackupMenu`, `downloadAllSpaces`, `restoreBackup`, `initBackup` in `js/restore.js`; backup constants/state, trash, history, recovery in `js/backup.js` |
-| Recovery | `decodeStore`, `rememberStore`, `localCopy`, `showRecovery`, `replaceDamaged` |
+| Recovery | `decodeStore`, `loadPrimaryStore`, `externalLocalStore`, `adoptExternalStore`, `rememberStore`, `localCopy`, `showRecovery`, `replaceDamaged` |
 | Version history | `recordVersion`, `openHistory`, `historyDialog`, `historyPreview` |
 | Recently Deleted | `archiveDeletion`, `deletedGraph`, `restoreNotes`, `openTrash`, `restoreTrashItem`, `pruneTrash` |
 | Menus / Spaces / Sharing / Example / Keyboard / Theme / Boot | as named |
@@ -1265,7 +1319,8 @@ drive manifest (Arbor sync.json in Drive) =
   not supported. A `.gdoc` shortcut carries no text, so it imports as a link
   note. Folder picking depends on `webkitdirectory` support; the Files picker
   and drag-and-drop are the fallbacks. Very large imports can exceed
-  localStorage even after the over-8-MiB confirmation.
+  browser storage quota even after the over-8-MiB confirmation
+  (spaces now persist in IndexedDB, board #612).
 
 - The local search can leave crossings in crowded or fully connected groups.
   On large graphs it may reach the work limit before considering every pair.
@@ -1276,9 +1331,11 @@ drive manifest (Arbor sync.json in Drive) =
   refused above 2,000 notes / 4,000 edges rather than freezing.
 - Deliberately deferred (owner's call pending): password-encrypted local
   spaces (interacts with multi-tab sync, history, trash, folder backups —
-  data-loss risk), IndexedDB as primary storage, background Tidy worker
+  data-loss risk), background Tidy worker
   (needs CSP `worker-src`), separate hostname/custom domain (needs purchase
-  and DNS). Benchmarks (`tests/bench.cjs`) exist to justify the perf items.
+  and DNS). IndexedDB as primary storage left this list when the owner
+  dispatched board #612 (2026-12-25). Benchmarks (`tests/bench.cjs`)
+  exist to justify the perf items.
 
 ## Script policy
 
@@ -1317,8 +1374,10 @@ not a guarantee).
 
 **Multiple tabs.** A Web Lock per space controls editing. Short, separate locks
 coordinate updates to the shared store and writes to the backup folder. The local
-baseline lets a save distinguish this tab's changes from changes elsewhere. Storage
-events refresh other tabs. BroadcastChannel requests handoffs, with storage messages
+baseline lets a save distinguish this tab's changes from changes elsewhere. A
+BroadcastChannel `saved` message (plus storage events for the localStorage
+mirror and older-version writes) refreshes other tabs from the IndexedDB
+primary. BroadcastChannel also requests handoffs, with storage messages
 as a fallback. The outgoing editor sends a temporary `.ready` marker after saving.
 It keeps the lock until the requesting tab acknowledges the same ticket via `.seen`.
 These temporary keys carry no note content. A missing receipt cancels the transfer.
@@ -1332,7 +1391,8 @@ deletion, opening a shared link and closing an older tab after a handoff.
 
 The owner uses Windows and PowerShell. Run `py -m http.server 8765` from the repo root
 and open http://localhost:8765/. Use a fresh profile. If using existing test data,
-back up `localStorage['arbor.store.v1']` and restore it afterward. Never connect tests
+back up the IndexedDB `store` record and `localStorage['arbor.store.v1']`
+(the small-store mirror) and restore them afterward. Never connect tests
 to a real backup folder.
 
 | Change | What to exercise |

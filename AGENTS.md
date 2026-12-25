@@ -73,8 +73,10 @@ local workspace.
   work for regressions before declaring it done; a green suite has missed
   real bugs here before.
 - Deferred pending the owner's call — do not start unprompted:
-  password-encrypted local spaces, IndexedDB as primary storage, a
-  background Tidy worker, a separate hostname/custom domain. Touch
+  password-encrypted local spaces, a background Tidy worker, a
+  separate hostname/custom domain. (IndexedDB as primary storage was
+  on this list until the owner dispatched it on 2026-12-25, board
+  #612; see NOTES.md.) Touch
   (long-press) drag for filing spaces was offered and not requested.
 - Homepage: `ivankaijuntse/ivankaijuntse.github.io` is a separate
   repository with its own AGENTS.md/NOTES.md; read those before working

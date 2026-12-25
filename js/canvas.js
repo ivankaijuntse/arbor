@@ -526,6 +526,14 @@ function confirmDelivery(ticket) {
   });
 }
 async function tabMessage(data) {
+  // Another tab saved to IndexedDB (board #612): merge/follow it. A
+  // save that changes nothing here persists nothing, so this cannot loop.
+  if (data.saved) {
+    if (!starting && !recovery) saveNow().then(() => {
+      if (!searchPanel.hidden && !preview) findNotes(matches[activeMatch]);
+    });
+    return;
+  }
   const current = session;
   if (!current) return;
   if (data.take === current.id && archiving) {
@@ -561,11 +569,11 @@ addEventListener('storage', e => {
 addEventListener('focus', () => { if (watching) requestEditor(false); });
 addEventListener('pagehide', () => {
   // A closing page may disappear before another async lock callback runs.
+  // saveNow starts the IndexedDB transaction on the cached connection
+  // (board #612); the debounced save and visibilitychange handler have
+  // normally persisted already, so this is the last-chance flush.
   clearTimeout(saveTimer);
-  if (!readOnly()) {
-    store.views[space.id] = { ...view };
-    syncStore();
-  }
+  if (!readOnly()) saveNow();
   session?.release?.();
   session?.wait?.abort();
   session = null;

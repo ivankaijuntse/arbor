@@ -59,17 +59,32 @@ const driveWritten = new Map();   // same, for Google Drive
 let gisPromise = null;
 let driveConsentNeeded = false;   // set after a denied sign-in so the next try asks for consent again
 
+/* One cached connection: the primary store is written on every save
+   (board #612), and a pagehide save must start its transaction without
+   waiting for a fresh open. A failed open clears the cache so a later
+   save can retry; another tab upgrading the database closes ours. */
+let arborDbPromise = null;
 function arborDb(mode, fn) {
-  return new Promise((resolve, reject) => {
-    const open = indexedDB.open('arbor', 1);
-    open.onupgradeneeded = () => open.result.createObjectStore('kv');
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => {
-      const tx = open.result.transaction('kv', mode), req = fn(tx.objectStore('kv'));
-      tx.oncomplete = () => { open.result.close(); resolve(req && req.result); };
-      tx.onabort = tx.onerror = () => { open.result.close(); reject(tx.error); };
-    };
-  });
+  if (!arborDbPromise) {
+    arborDbPromise = new Promise((resolve, reject) => {
+      const open = indexedDB.open('arbor', 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('kv');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        open.result.onversionchange = () => { open.result.close(); arborDbPromise = null; };
+        resolve(open.result);
+      };
+    }).catch(e => { arborDbPromise = null; throw e; });
+  }
+  return arborDbPromise.then(db => new Promise((resolve, reject) => {
+    let tx, req;
+    try {
+      tx = db.transaction('kv', mode);
+      req = fn(tx.objectStore('kv'));
+    } catch (e) { reject(e); return; }
+    tx.oncomplete = () => resolve(req && req.result);
+    tx.onabort = tx.onerror = () => reject(tx.error);
+  }));
 }
 const dbGet = k => arborDb('readonly', st => st.get(k));
 const dbSet = (k, v) => arborDb('readwrite', st => st.put(v, k));
@@ -341,19 +356,20 @@ async function recordVersion(prior, next, force = false) {
 }
 const statsDialog = $('#statsDialog');
 $('#statsClose').onclick = () => statsDialog.close();
-function openStats() {
+async function openStats() {
   if (!advancedOn()) return;
   const st = spaceStats();
   $('#statsSpace').textContent = space.name;
+  await refreshStorageEstimate();
   const usage = storageUsage();
   const fill = $('#storageMeterFill');
-  fill.style.width = usage ? Math.min(100, usage.fraction * 100) + '%' : '0%';
+  fill.style.width = usage?.fraction ? Math.min(100, usage.fraction * 100) + '%' : '0%';
   fill.classList.toggle('warn', !!usage && usage.fraction >= STORAGE_WARN);
-  $('#storageMeter').setAttribute('aria-valuenow', usage ? Math.round(usage.fraction * 100) : 0);
+  $('#storageMeter').setAttribute('aria-valuenow', usage?.fraction ? Math.round(usage.fraction * 100) : 0);
   $('#storageNote').textContent = !usage ? 'Browser storage usage is unavailable.'
     : usage.fraction >= STORAGE_WARN
       ? `Browser storage is over 70% full (${storageEstimateText()}). Download a backup and consider removing spaces you no longer need.`
-      : `Browser storage: ${storageEstimateText()} of the typical limit. Arbor warns at 70%.`;
+      : `Browser storage: ${storageEstimateText()} of the browser quota. Arbor warns at 70%.`;
   const rows = [
     ['Browser storage', storageEstimateText() || 'unavailable'],
     ['Tidiness score', st.score === null ? '— (space too large)' : st.score + ' / 100'],
@@ -429,9 +445,220 @@ async function openHistory() {
   }
 }
 
+/* ---------- Primary store (IndexedDB) ----------
+   Board #612: the whole store used to be one localStorage value, so a
+   space over the ~5-10 MiB localStorage ceiling could never save
+   locally. The primary record is now `store` ({ text, saved }) in the
+   same IndexedDB `kv` store as the recovery copy, trash and history;
+   the text keeps the exact pre-#612 store JSON shape, so share links,
+   files, backups and Drive sync are untouched. localStorage keeps a
+   best-effort mirror of small stores only (theme before paint, older
+   Arbor versions, and the fallback below), with a hash marker so a
+   later write by an older version is recognized as external and
+   merged (adoptExternalStore) instead of silently overwritten. A
+   failed IndexedDB write is a failed save: the in-memory space stays
+   editable and Download backup keeps working, and a Drive "Backed up"
+   state never masks it. Only when IndexedDB is unavailable at boot
+   does the session fall back to localStorage as primary, with a
+   warning that large spaces may not save there. */
+const STORE_IDB_KEY = 'store';
+const MIRROR_MARKER_KEY = STORE_KEY + '.mirror';
+const THEME_MIRROR_KEY = 'arbor.theme.v1';
+const MIRROR_MAX_CHARS = 2400000;   // safely under the localStorage ceiling
+function mirrorHash(text) {
+  let a = 0x811c9dc5, b = 5381;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 16777619);
+    b = Math.imul(b, 33) ^ c;
+  }
+  return text.length + ':' + (a >>> 0).toString(36) + ':' + (b >>> 0).toString(36);
+}
+function mirrorStore(text, decoded) {
+  try {
+    localStorage.setItem(THEME_MIRROR_KEY, JSON.stringify(
+      { theme: decoded.theme, spaceThemes: decoded.spaceThemes, currentId: decoded.currentId }));
+  } catch (e) { /* theme falls back to the system choice before paint */ }
+  try {
+    if (text.length > MIRROR_MAX_CHARS) throw new Error('too large to mirror');
+    localStorage.setItem(STORE_KEY, text);
+    localStorage.setItem(MIRROR_MARKER_KEY, mirrorHash(text));
+  } catch (e) {
+    // No mirror beats a stale mirror: an old copy must never look current.
+    try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(MIRROR_MARKER_KEY); } catch (err) { /* ignore */ }
+  }
+}
+async function persistStore(text) {
+  const decoded = decodeStore(text);
+  if (storeBackend === 'local') {
+    localStorage.setItem(STORE_KEY, text);
+    hasSaved = true;
+    warnStorageFull();
+    return;
+  }
+  await dbSet(STORE_IDB_KEY, { text, saved: Date.now() });
+  hasSaved = true;
+  mirrorStore(text, decoded);
+  tabChannel?.postMessage({ saved: true });   // other tabs merge from IndexedDB
+  warnStorageFull();
+  rememberStore(text);
+}
+async function readPrimaryStoreText() {
+  if (storeBackend === 'local') return localStorage.getItem(STORE_KEY);
+  const record = await dbGet(STORE_IDB_KEY);
+  if (record == null) return null;
+  return typeof record.text === 'string' ? record.text : '';
+}
+/* A localStorage store that is not our mirror: written by an older
+   Arbor version (or a pre-#612 store not yet migrated). Returns it
+   decoded, or null when there is nothing external to merge. */
+function externalLocalStore(primaryText) {
+  if (storeBackend === 'local') return null;
+  let local;
+  try { local = localStorage.getItem(STORE_KEY); } catch (e) { return null; }
+  if (!local || local === primaryText) return null;
+  try {
+    if (localStorage.getItem(MIRROR_MARKER_KEY) === mirrorHash(local)) return null;
+  } catch (e) { /* no marker: treat as external */ }
+  try { return decodeStore(local); } catch (e) {
+    // A corrupt mirror never shadows a readable primary.
+    if (primaryText !== null) {
+      try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(MIRROR_MARKER_KEY); } catch (err) { /* ignore */ }
+    }
+    return null;
+  }
+}
+/* Adopt an external (older-version) store where this tab has not
+   changed the same record since `before`; the normal merge in
+   syncStore then persists the result to IndexedDB. Navigation
+   (currentId, panel position) is never adopted. */
+function adoptExternalStore(external, before) {
+  const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
+  for (const field of ['spaces', 'views', 'autoTidy', 'spaceThemes', 'spaceFolders', 'collapsedFolders', 'panelSizes']) {
+    for (const id of new Set([...Object.keys(before[field]), ...Object.keys(external[field])])) {
+      if (changed(before[field][id], store[field][id])) continue;
+      if (!changed(before[field][id], external[field][id])) continue;
+      if (Object.hasOwn(external[field], id)) store[field][id] = external[field][id];
+      else delete store[field][id];
+    }
+  }
+  for (const key of ['theme', 'helpHidden', 'backup', 'advanced', 'folders', 'order']) {
+    if (!changed(before[key], store[key]) && changed(before[key], external[key])) store[key] = external[key];
+  }
+  store.order = [...new Set([...store.order, ...Object.keys(store.spaces)])].filter(id => store.spaces[id]);
+  if (!store.spaces[store.currentId]) store.currentId = store.order[0];
+}
+function adoptLoadedStore(decoded, baselineText) {
+  store = decoded;
+  baseline = baselineText;
+  space = store.spaces[store.currentId];
+  hasSaved = true;
+  recovery = null;
+}
+/* Boot-time load and migration. Sets store/baseline/space, or recovery
+   when the primary record is damaged/missing, or the localStorage
+   fallback when IndexedDB is unavailable. A pre-#612 localStorage
+   store migrates to IndexedDB here with no manual step; the mirror
+   stays for small stores. */
+async function loadPrimaryStore() {
+  let localText = null, localError = false;
+  try { localText = localStorage.getItem(STORE_KEY); } catch (e) { localError = true; }
+  let idbRecord, idbError = null;
+  try { idbRecord = await dbGet(STORE_IDB_KEY); } catch (e) { idbError = e; }
+  const idbText = idbRecord == null ? null
+    : typeof idbRecord.text === 'string' ? idbRecord.text : '';
+  if (idbText !== null) {
+    let decoded;
+    try { decoded = decodeStore(idbText); } catch (e) {
+      let copy;
+      try { if (localText) copy = { text: localText, saved: Date.now() }; decodeStore(localText); }
+      catch (err) { copy = undefined; }
+      recovery = { text: idbText, primaryText: idbText, copy };
+      hasSaved = true;
+      return;
+    }
+    adoptLoadedStore(decoded, JSON.stringify(decoded));
+    const external = externalLocalStore(idbText);
+    if (external) {
+      adoptExternalStore(external, JSON.parse(baseline));
+      space = store.spaces[store.currentId];
+      pendingStorePersist = true;
+    } else {
+      if (localText === null) mirrorStore(idbText, decoded);
+      rememberStore(idbText);
+    }
+    return;
+  }
+  if (idbError) {
+    // IndexedDB unavailable: fall back to the localStorage mirror as
+    // primary for this session rather than pretending spaces are gone.
+    storeBackend = 'local';
+    if (localText !== null) {
+      try {
+        const decoded = decodeStore(localText);
+        adoptLoadedStore(decoded, JSON.stringify(decoded));
+        toast('IndexedDB is unavailable, so Arbor is saving in localStorage. Large spaces may not save in this browser.');
+      } catch (e) {
+        recovery = { text: localText, primaryText: localText };
+        hasSaved = true;
+      }
+    } else if (localError) {
+      recovery = { text: undefined, primaryText: undefined };
+    } else {
+      store = emptyStore();
+      baseline = JSON.stringify(store);
+      space = store.spaces[store.currentId];
+      hasSaved = false;
+      recovery = null;
+      toast('IndexedDB is unavailable, so Arbor is saving in localStorage. Large spaces may not save in this browser.');
+    }
+    return;
+  }
+  if (localText !== null) {
+    // Pre-#612 store (or an older version's write before any migration):
+    // migrate it to IndexedDB, keeping the localStorage mirror.
+    let decoded;
+    try { decoded = decodeStore(localText); } catch (e) {
+      recovery = { text: localText, primaryText: null, localText };
+      hasSaved = true;
+      return;
+    }
+    adoptLoadedStore(decoded, JSON.stringify(decoded));
+    try {
+      await persistStore(localText);
+    } catch (e) {
+      storeBackend = 'local';
+      toast('Arbor could not move your spaces to IndexedDB, so it is saving in localStorage. Large spaces may not save in this browser.');
+    }
+    return;
+  }
+  if (localError) {
+    // localStorage blocked but IndexedDB works and is empty: start fresh
+    // in IndexedDB; only the mirror/theme hint are unavailable.
+    store = emptyStore();
+    baseline = JSON.stringify(store);
+    space = store.spaces[store.currentId];
+    hasSaved = false;
+    recovery = null;
+    return;
+  }
+  const copy = await localCopy().catch(() => null);
+  if (copy) {
+    recovery = { text: null, primaryText: null, copy };
+    hasSaved = true;
+    return;
+  }
+  store = emptyStore();
+  baseline = JSON.stringify(store);
+  space = store.spaces[store.currentId];
+  hasSaved = false;
+  recovery = null;
+}
+
 /* ---------- Local recovery ----------
-   Keep a single readable snapshot outside localStorage. Do not touch the
-   backup directory or the damaged record while the recovery dialog is open. */
+   Keep a single readable snapshot beside the primary store. Do not touch
+   the backup directory or the damaged record while the recovery dialog
+   is open. */
 const COPY_KEY = 'lastGood';
 let copyWarning = false;
 function rememberStore(text) {
@@ -439,13 +666,6 @@ function rememberStore(text) {
     if (!copyWarning) toast('Local recovery copy unavailable. Download a backup to keep your notes safe.');
     copyWarning = true;
   });
-}
-function persistStore(text) {
-  decodeStore(text);
-  localStorage.setItem(STORE_KEY, text);
-  hasSaved = true;
-  warnStorageFull();
-  rememberStore(text);
 }
 async function localCopy() {
   const copy = await dbGet(COPY_KEY);
@@ -490,14 +710,17 @@ async function replaceDamaged(text, action) {
   const count = restored.order.length;
   if (!confirm(action + ' (' + count + (count === 1 ? ' space' : ' spaces') +
     ')? This replaces the current browser save. Download the unreadable data first if you want to keep it.')) return;
-  const replace = () => {
-    if (localStorage.getItem(STORE_KEY) !== recovery.text) {
+  const replace = async () => {
+    const expected = 'primaryText' in recovery ? recovery.primaryText : recovery.text;
+    if (await readPrimaryStoreText().catch(() => undefined) !== expected
+        || (recovery.localText !== undefined
+          && localStorage.getItem(STORE_KEY) !== recovery.localText)) {
       throw new Error('The save changed in another tab. Choose Try again to reload it.');
     }
-    persistStore(text);
+    await persistStore(text);
   };
   if (navigator.locks) await navigator.locks.request(STORE_KEY, replace);
-  else replace();
+  else await replace();
   savedLocally();
   location.reload();
 }
