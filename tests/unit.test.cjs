@@ -20,15 +20,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-// TEMP diagnostic (board #572): surface failures as CI annotations, since
-// the job log needs sign-in. Remove once the suite is green.
-const unitTest = (name, fn) => test(name, async () => {
-  try { await fn(); } catch (e) {
-    const msg = String(e && e.stack || e).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
-    console.log(`::error title=unit ${name}::${msg}`);
-    throw e;
-  }
-});
 
 const root = path.join(__dirname, '..');
 const read = rel => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -64,15 +55,9 @@ const sandbox = {
   confirm: () => true,
 };
 vm.createContext(sandbox);
-try {
-  vm.runInContext(
-    prelude + read('js/codec.js') + storeJs.slice(sliceStart, sliceEnd) + read('js/layout.js') + exports_,
-    sandbox, { filename: 'arbor-pure-logic.js' });
-} catch (e) {
-  const msg = String(e && e.stack || e).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
-  console.log(`::error title=unit harness load::${msg}`);
-  throw e;
-}
+vm.runInContext(
+  prelude + read('js/codec.js') + storeJs.slice(sliceStart, sliceEnd) + read('js/layout.js') + exports_,
+  sandbox, { filename: 'arbor-pure-logic.js' });
 const api = sandbox.__api;
 const { SpaceCodec } = api;
 
@@ -104,7 +89,7 @@ const parentTitles = (s, title) => {
 
 /* ---------- share-link codec ---------- */
 
-unitTest('pack/unpack round-trips a plain space at link v5', () => {
+test('pack/unpack round-trips a plain space at link v5', () => {
   const packed = SpaceCodec.pack(sample());
   assert.equal(packed.v, 5);
   assert.equal(packed.n, 'Sample');
@@ -118,7 +103,7 @@ unitTest('pack/unpack round-trips a plain space at link v5', () => {
   assert.deepEqual(plain(out.settings), { theme: 'light', autoTidy: false });
 });
 
-unitTest('pack emits the oldest link version that fits: collapsed v6, pin/color v7, tie notes v8', () => {
+test('pack emits the oldest link version that fits: collapsed v6, pin/color v7, tie notes v8', () => {
   const folded = sample();
   folded.nodes.b.collapsed = true;
   assert.equal(SpaceCodec.pack(folded).v, 6);
@@ -139,7 +124,7 @@ unitTest('pack emits the oldest link version that fits: collapsed v6, pin/color 
   assert.deepEqual(Object.values(notedOut.tieNotes).sort(), ['branch why', 'opposed why']);
 });
 
-unitTest('binary link encoding round-trips and rejects trailing or newer data', () => {
+test('binary link encoding round-trips and rejects trailing or newer data', () => {
   const noted = sample();
   noted.tieNotes = { 'b:b|d': 'branch why' };
   const packed = SpaceCodec.pack(noted);
@@ -159,7 +144,7 @@ unitTest('binary link encoding round-trips and rejects trailing or newer data', 
   assert.throws(() => api.decodeLink(api.encodeLink({ ...packed, v: 9 })), /newer version/);
 });
 
-unitTest('unpack reads legacy link rows and flags pre-v2 links for tidy', () => {
+test('unpack reads legacy link rows and flags pre-v2 links for tidy', () => {
   const legacy = { f: 'arbor', v: 1, n: 'Old', r: 0, o: [],
                    d: [['Root', '', -1, 0, 0], ['Kid', 'hi', 0, 10, 20]] };
   const out = SpaceCodec.unpack(plain(legacy));
@@ -170,13 +155,13 @@ unitTest('unpack reads legacy link rows and flags pre-v2 links for tidy', () => 
   assert.throws(() => SpaceCodec.unpack(plain({ ...legacy, v: 9 })), /newer version/);
 });
 
-unitTest('link size limits are enforced on notes and ties', () => {
+test('link size limits are enforced on notes and ties', () => {
   assert.throws(() => api.checkLinkGraph(Array.from({ length: 5001 }, () => ['', '', -1]), []), /too large/);
   assert.throws(() => api.checkLinkGraph([['', '', Array(20001).fill(0)]], []), /too large/);
   api.checkLinkGraph([['', '', -1]], []);   // within limits: no throw
 });
 
-unitTest('share link round-trips through toLink/fromLink', async () => {
+test('share link round-trips through toLink/fromLink', async () => {
   const link = await SpaceCodec.toLink(sample(), 'https://example.test/arbor/');
   assert.ok(link.startsWith('https://example.test/arbor/#s='));
   const out = await SpaceCodec.fromLink(link);
@@ -187,7 +172,7 @@ unitTest('share link round-trips through toLink/fromLink', async () => {
 
 /* ---------- space-file codec ---------- */
 
-unitTest('encode emits the oldest file version that fits and decode validates', () => {
+test('encode emits the oldest file version that fits and decode validates', () => {
   assert.equal(SpaceCodec.encode(sample()).version, 4);
   const folded = sample(); folded.nodes.b.collapsed = true;
   assert.equal(SpaceCodec.encode(folded).version, 5);
@@ -203,7 +188,7 @@ unitTest('encode emits the oldest file version that fits and decode validates', 
   assert.throws(() => SpaceCodec.decode({ format: 'arbor-space', version: 8, space: sample() }), /newer version/);
 });
 
-unitTest('binary space payload preserves ids, positions, flags and tie notes', () => {
+test('binary space payload preserves ids, positions, flags and tie notes', () => {
   const s = sample();
   s.nodes.b.collapsed = true;
   s.nodes.d.pinned = true;
@@ -223,7 +208,7 @@ unitTest('binary space payload preserves ids, positions, flags and tie notes', (
   assert.deepEqual(plain(obj.space.settings), { theme: 'light', autoTidy: false });
 });
 
-unitTest('binary backup payload round-trips spaces, folders and assignments', () => {
+test('binary backup payload round-trips spaces, folders and assignments', () => {
   const obj = api.decodeBackupPayload(api.encodeBackupPayload({
     version: 1, created: 1700000002000, spaces: [sample()],
     folders: [{ id: 'f1', name: 'Folder' }], spaceFolders: { space1: 'f1' },
@@ -237,7 +222,7 @@ unitTest('binary backup payload round-trips spaces, folders and assignments', ()
 
 /* ---------- normalization ---------- */
 
-unitTest('normalizeSpace migrates legacy parents, mirrors children and drops dangling ties', () => {
+test('normalizeSpace migrates legacy parents, mirrors children and drops dangling ties', () => {
   const out = api.normalizeSpace({
     id: 's', name: 'Legacy', rootId: 'ghost',
     nodes: {
@@ -255,7 +240,7 @@ unitTest('normalizeSpace migrates legacy parents, mirrors children and drops dan
   assert.deepEqual(plain(out.oppositions), [['b', 'c']]);
 });
 
-unitTest('normalizeSpace breaks parent loops', () => {
+test('normalizeSpace breaks parent loops', () => {
   const out = api.normalizeSpace({
     id: 's', name: 'Loop', rootId: 'a',
     nodes: {
@@ -268,7 +253,7 @@ unitTest('normalizeSpace breaks parent loops', () => {
   assert.deepEqual(plain(out.nodes.b.parents), ['a']);
 });
 
-unitTest('normalizeSpace remaps ids that collide with object internals or tie keys', () => {
+test('normalizeSpace remaps ids that collide with object internals or tie keys', () => {
   const nodes = JSON.parse(`{
     "__proto__": { "id": "__proto__", "title": "Root", "text": "", "parents": [], "children": [], "x": 0, "y": 0, "created": 1 },
     "x|y": { "id": "x|y", "title": "Kid", "text": "", "parents": ["__proto__"], "children": [], "x": 1, "y": 1, "created": 1 }
@@ -283,7 +268,7 @@ unitTest('normalizeSpace remaps ids that collide with object internals or tie ke
   assert.equal({}.polluted, undefined);
 });
 
-unitTest('normalizeSpace coerces fields and keeps only valid flags', () => {
+test('normalizeSpace coerces fields and keeps only valid flags', () => {
   const out = api.normalizeSpace({
     id: 's', name: '', rootId: 'a',
     nodes: {
@@ -306,7 +291,7 @@ unitTest('normalizeSpace coerces fields and keeps only valid flags', () => {
   assert.equal(out.nodes.b.title, '42');
 });
 
-unitTest('tie descriptions migrate legacy keys and drop stale entries', () => {
+test('tie descriptions migrate legacy keys and drop stale entries', () => {
   const s = sample();
   s.tieNotes = {
     'o:b|c': '   ',            // blank: dropped
@@ -328,7 +313,7 @@ unitTest('tie descriptions migrate legacy keys and drop stale entries', () => {
 
 /* ---------- layout math ---------- */
 
-unitTest('layoutSubtree fans a root branch out without overlaps', () => {
+test('layoutSubtree fans a root branch out without overlaps', () => {
   const tree = sample();
   tree.nodes.d.parents = ['b'];
   tree.nodes.c.children = [];
@@ -346,7 +331,7 @@ unitTest('layoutSubtree fans a root branch out without overlaps', () => {
     { pts: [{ id: 'd', x: 0, y: 0, r: 40 }], ext: 40 });
 });
 
-unitTest('directionInto and orderAround follow stored positions', () => {
+test('directionInto and orderAround follow stored positions', () => {
   const s = sample();
   s.nodes.b.x = 100; s.nodes.b.y = 0;
   s.nodes.c.x = 0; s.nodes.c.y = 100;
@@ -359,7 +344,7 @@ unitTest('directionInto and orderAround follow stored positions', () => {
   assert.deepEqual(kids, ['b', 'c']);
 });
 
-unitTest('branchSlots spreads root children and caps non-root fans', () => {
+test('branchSlots spreads root children and caps non-root fans', () => {
   api.setSpace(sample());
   const root = api.branchSlots({ parents: [] }, [], 4);
   assert.deepEqual([...root.slots].map(s => Math.round(s.angle * 1000)),
@@ -373,7 +358,7 @@ unitTest('branchSlots spreads root children and caps non-root fans', () => {
   assert.ok(fan.slots.every(slot => Math.cos(slot.angle) > 0), 'fan points away from the parent');
 });
 
-unitTest('branchDistance finds the first clear distance along a ray', () => {
+test('branchDistance finds the first clear distance along a ray', () => {
   const pts = [{ x: 0, y: 0, r: 40 }];
   assert.equal(api.branchDistance({ x: 0, y: 0 }, pts, [], 1, 0, 124), 124);
   assert.equal(api.branchDistance({ x: 0, y: 0 }, pts, [{ x: 200, y: 500, r: 40 }], 1, 0, 124), 124);
@@ -381,7 +366,7 @@ unitTest('branchDistance finds the first clear distance along a ray', () => {
   assert.ok(Math.abs(blocked - 296.01) < 1e-9);
 });
 
-unitTest('tiesCross and lineCovers only count real crossings and coverage', () => {
+test('tiesCross and lineCovers only count real crossings and coverage', () => {
   const p = (id, x, y, r = 10) => ({ id, x, y, r });
   assert.equal(api.tiesCross({ a: p('a', 0, 0), b: p('b', 100, 100) },
                              { a: p('c', 0, 100), b: p('d', 100, 0) }), true);
@@ -399,7 +384,7 @@ unitTest('tiesCross and lineCovers only count real crossings and coverage', () =
   assert.equal(api.lineCovers(line, line.a), false);   // endpoint itself
 });
 
-unitTest('layoutScore and spaceStats describe the sample space', () => {
+test('layoutScore and spaceStats describe the sample space', () => {
   api.setSpace(sample());
   const score = api.layoutScore();
   assert.equal(score.crossings, 0);
@@ -421,7 +406,7 @@ unitTest('layoutScore and spaceStats describe the sample space', () => {
   assert.ok(api.layoutScore().score < score.score);
 });
 
-unitTest('layoutGraph directs oppositions for layout without touching the space', () => {
+test('layoutGraph directs oppositions for layout without touching the space', () => {
   const s = sample();
   api.setSpace(s);
   const graph = api.layoutGraph('a', null);
@@ -431,7 +416,7 @@ unitTest('layoutGraph directs oppositions for layout without touching the space'
   assert.deepEqual(plain(s.nodes.b.children), ['d']);
 });
 
-unitTest('seedFreshLayout anchors the root and leaves unconnected notes alone', () => {
+test('seedFreshLayout anchors the root and leaves unconnected notes alone', () => {
   const s = sample();
   s.nodes.a.x = 10; s.nodes.a.y = 20;
   s.nodes.e = node('e', 'Loose', [], 999, 999);
@@ -442,7 +427,7 @@ unitTest('seedFreshLayout anchors the root and leaves unconnected notes alone', 
   assert.notDeepEqual([s.nodes.b.x, s.nodes.b.y], [-200, 200]);
 });
 
-unitTest('freshTidy is canonical: scrambled starts settle identically, loose notes stay', () => {
+test('freshTidy is canonical: scrambled starts settle identically, loose notes stay', () => {
   const tidyOnce = scramble => {
     const s = sample();
     s.nodes.e = node('e', 'Loose', [], 999, 999);
@@ -470,7 +455,7 @@ unitTest('freshTidy is canonical: scrambled starts settle identically, loose not
   }
 });
 
-unitTest('freshTidy never moves a pinned note', () => {
+test('freshTidy never moves a pinned note', () => {
   const s = sample();
   s.nodes.b.pinned = true;
   s.nodes.b.x = -321; s.nodes.b.y = 123;
