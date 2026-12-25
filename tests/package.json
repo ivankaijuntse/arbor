@@ -6,6 +6,6 @@
     "bench": "node bench.cjs"
   },
   "devDependencies": {
-    "playwright-core": "1.62.1"
+    "playwright-core": "1.66.1"
   }
 }
