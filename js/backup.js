@@ -345,7 +345,17 @@ function openStats() {
   if (!advancedOn()) return;
   const st = spaceStats();
   $('#statsSpace').textContent = space.name;
+  const usage = storageUsage();
+  const fill = $('#storageMeterFill');
+  fill.style.width = usage ? Math.min(100, usage.fraction * 100) + '%' : '0%';
+  fill.classList.toggle('warn', !!usage && usage.fraction >= STORAGE_WARN);
+  $('#storageMeter').setAttribute('aria-valuenow', usage ? Math.round(usage.fraction * 100) : 0);
+  $('#storageNote').textContent = !usage ? 'Browser storage usage is unavailable.'
+    : usage.fraction >= STORAGE_WARN
+      ? `Browser storage is over 70% full (${storageEstimateText()}). Download a backup and consider removing spaces you no longer need.`
+      : `Browser storage: ${storageEstimateText()} of the typical limit. Arbor warns at 70%.`;
   const rows = [
+    ['Browser storage', storageEstimateText() || 'unavailable'],
     ['Tidiness score', st.score === null ? '— (space too large)' : st.score + ' / 100'],
     ['Notes', st.notes], ['Branches', st.branches], ['Oppositions', st.oppositions],
     ['Starting notes', st.roots], ['End notes', st.leaves],
@@ -434,6 +444,7 @@ function persistStore(text) {
   decodeStore(text);
   localStorage.setItem(STORE_KEY, text);
   hasSaved = true;
+  warnStorageFull();
   rememberStore(text);
 }
 async function localCopy() {
@@ -2248,7 +2259,10 @@ function restoreBackup(obj) {
   if (invalid.length && !confirm(`${invalid.length} of ${obj.spaces.length} spaces in this backup are damaged and will be skipped (${invalid.join(', ')}). Restore the rest?`)) {
     toast('Restore cancelled.'); return;
   }
-  if (!confirm(`Restore ${prepared.length === 1 ? '1 space' : prepared.length + ' spaces'} (${noteCount} notes) from this backup? Your current spaces stay; changed copies come back as “(from backup)”.`)) {
+  const estimate = advancedOn() ? storageUsage(JSON.stringify(prepared).length * 2) : null;
+  const storageNote = estimate && estimate.fraction >= STORAGE_WARN
+    ? ` Restoring would bring browser storage to about ${storageEstimateText(JSON.stringify(prepared).length * 2)} of the typical limit.` : '';
+  if (!confirm(`Restore ${prepared.length === 1 ? '1 space' : prepared.length + ' spaces'} (${noteCount} notes) from this backup? Your current spaces stay; changed copies come back as “(from backup)”.${storageNote}`)) {
     toast('Restore cancelled.');
     return;
   }

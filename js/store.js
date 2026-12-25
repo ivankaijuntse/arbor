@@ -285,6 +285,38 @@ const readOnly = () => preview || watching || !!recovery || starting;
    disables those entry points only; underlying data (collapsed flags,
    trash, protected files) is untouched and returns when turned back on. */
 const advancedOn = () => !!store.advanced;
+/* Browser-storage usage (board #569): the whole store is one localStorage
+   value and browsers cap localStorage around 5-10 MiB, so Advanced mode
+   shows a meter against a conservative 5 MiB typical limit, warns once
+   per session past 70%, and estimates imports before they land. Strings
+   count as UTF-16 (2 bytes per character), matching browser accounting. */
+const STORAGE_LIMIT = 5 * 1024 * 1024, STORAGE_WARN = 0.7;
+function storageUsage(extra = 0) {
+  try {
+    let bytes = extra;
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      bytes += (k.length + (localStorage.getItem(k) || '').length) * 2;
+    }
+    return { bytes, limit: STORAGE_LIMIT, fraction: bytes / STORAGE_LIMIT };
+  } catch (e) { return null; }
+}
+const formatBytes = b => b < 1024 ? b + ' B'
+  : b < 1048576 ? (b / 1024).toFixed(1) + ' KiB' : (b / 1048576).toFixed(2) + ' MiB';
+function storageEstimateText(extra = 0) {
+  const u = storageUsage(extra);
+  return u ? `${formatBytes(u.bytes)} of ~${formatBytes(u.limit)} (${Math.round(u.fraction * 100)}%)` : null;
+}
+let storageWarned = false;
+function warnStorageFull() {
+  if (!advancedOn()) return;
+  const u = storageUsage();
+  if (!u || u.fraction < STORAGE_WARN) { storageWarned = false; return; }
+  if (storageWarned) return;
+  storageWarned = true;
+  toast(`Browser storage is about ${Math.round(u.fraction * 100)}% full (${storageEstimateText()}). `
+    + 'Download a backup and consider removing spaces you no longer need.');
+}
 const view = { x: innerWidth / 2, y: innerHeight / 2, k: 1 };
 let selectedId = null;
 let opposeSource = null;       // waiting for the second bubble

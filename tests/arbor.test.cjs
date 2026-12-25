@@ -2123,7 +2123,29 @@ test('tidiness score and space statistics describe the layout', async t => {
   await menu(page, 'Space statistics');
   await page.waitForSelector('#statsDialog[open]');
   assert.match(await page.locator('#statsList').textContent(), /Tidiness score/);
+  assert.match(await page.locator('#statsList').textContent(), /Browser storage/);
+  assert.match(await page.locator('#storageNote').textContent(), /Browser storage: .* of the typical limit/);
   await page.click('#statsClose');
+  // Past 70% of the typical limit the meter warns (board #569).
+  await page.evaluate(() => localStorage.setItem('arbor.test.fill', 'x'.repeat(1900000)));
+  await menu(page, 'Space statistics');
+  await page.waitForSelector('#statsDialog[open]');
+  assert.match(await page.locator('#storageNote').textContent(), /over 70% full/);
+  assert.equal(await page.locator('#storageMeterFill.warn').count(), 1);
+  await page.click('#statsClose');
+  // A pre-import estimate asks first, and cancelling imports nothing.
+  const beforeImport = await page.evaluate(() => Arbor.space.name);
+  let estimateMessage = '';
+  page.once('dialog', d => { estimateMessage = d.message(); d.dismiss(); });
+  await page.evaluate(() => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(['Small body.'], 'Estimate.txt', { type: 'text/plain' }));
+    dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+  });
+  await page.waitForTimeout(500);
+  assert.match(estimateMessage, /estimated .* more, bringing browser storage to about .* of the typical limit/);
+  assert.equal(await page.evaluate(() => Arbor.space.name), beforeImport);
+  await page.evaluate(() => localStorage.removeItem('arbor.test.fill'));
   // A crossed, overlapping layout scores below the same space after Tidy.
   const scores = await page.evaluate(() => {
     const nodes = Object.values(Arbor.space.nodes);
