@@ -1,0 +1,15 @@
+# Weekly version-update PRs for the only pinned dependencies: the
+# SHA-pinned actions in .github/workflows/ and the exact-pinned
+# playwright-core in tests/package.json. The app itself has no
+# dependencies. Dependabot PRs still go through CI and the integrator
+# merge; they are exempt from the context-.md policy check.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: npm
+    directory: /tests
+    schedule:
+      interval: weekly
