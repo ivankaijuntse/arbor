@@ -74,7 +74,7 @@ behind **Advanced mode** in the spaces menu.
 See the [privacy policy](privacy.html) for exactly what Arbor accesses,
 where it is stored, and how to delete it or revoke Google access. The
 full user guide — every control, sharing and backup detail, and data
-behavior — is kept in [NOTES.md](NOTES.md).
+behavior — is kept in [NOTES-archive.md](NOTES-archive.md).
 
 ## Status
 
@@ -117,8 +117,10 @@ policy checks that run before the suite are documented in
 
 ## Documentation
 
-- [NOTES.md](NOTES.md) — the detailed user guide, code map, data
-  formats, and past decisions.
+- [NOTES.md](NOTES.md) — code map, data formats, past decisions and
+  recent work.
+- [NOTES-archive.md](NOTES-archive.md) — the detailed user guide and
+  archived recent work.
 - [AGENTS.md](AGENTS.md) — shared editing, testing, and delivery
   instructions for AI coding assistants working on Arbor.
 
