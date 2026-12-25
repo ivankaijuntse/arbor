@@ -1619,7 +1619,7 @@ async function driveSyncPage(t, local) {
           },
         }) } } };` }));
   await context.addInitScript(() => {
-    window.__drive = { files: {}, calls: [], seq: 200, sessions: {} };
+    window.__drive = { files: {}, calls: [], seq: 200, sessions: {}, sessionsCreated: 0 };
     window.__pollCallback = null;
     window.__pollDelay = null;
     const realSetInterval = window.setInterval.bind(window);
@@ -1694,6 +1694,7 @@ async function driveSyncPage(t, local) {
         const existingId = method === 'PATCH' ? parsed.pathname.split('/').pop() : null;
         if (existingId && !drive.files[existingId]) return reply(404, { error: { message: 'gone' } });
         const sessionId = 'session-' + (++drive.seq);
+        drive.sessionsCreated++;
         drive.sessions[sessionId] = { meta, existingId, method,
           total: Number(options.headers['X-Upload-Content-Length']),
           contentType: options.headers['X-Upload-Content-Type'],
@@ -1734,8 +1735,17 @@ async function driveSyncPage(t, local) {
           window.__resumable500Once = false;
           return reply(500, { error: { message: 'boom' } });
         }
+        if (window.__resumableExpireOnce) {   // session expired mid-upload
+          window.__resumableExpireOnce = false;
+          delete drive.sessions[parsed.searchParams.get('upload_id')];
+          return reply(404, { error: { message: 'session gone' } });
+        }
         const chunk = new Uint8Array(await new Blob([options.body]).arrayBuffer());
         let take = chunk.length;
+        if (window.__resumableZeroOnce) {   // Drive keeps none of a chunk
+          window.__resumableZeroOnce = false;
+          take = 0;
+        }
         if (window.__resumablePartialOnce) {   // Drive keeps only part of a chunk
           window.__resumablePartialOnce = false;
           take = Math.min(1024 * 1024, chunk.length);
@@ -2117,6 +2127,20 @@ test('Drive space files over 5 MiB upload resumable and resume after failures', 
     summary.updateMeta = session2.meta;
     summary.updateChecksum = checksum(session2.data);
     summary.updateExpected = checksum(bytes2);
+    // First chunk kept 0 bytes: 308 with no Range must resume from 0,
+    // not skip to the chunk end.
+    window.__resumableZeroOnce = true;
+    summary.zeroCreated = await uploadDriveFile('a', 'Alpha (hash).arbor', bytes, null, 'active');
+    const session3 = Object.values(window.__drive.sessions).at(-1);
+    summary.zeroRanges = session3.ranges;
+    summary.zeroChecksum = checksum(session3.data);
+    // Expired session (404 on a chunk) restarts once in a fresh session.
+    const sessionsBefore = window.__drive.sessionsCreated;
+    window.__resumableExpireOnce = true;
+    summary.expireCreated = await uploadDriveFile('a', 'Alpha (hash).arbor', bytes, null, 'active');
+    const session4 = Object.values(window.__drive.sessions).at(-1);
+    summary.expireSessions = window.__drive.sessionsCreated - sessionsBefore;
+    summary.expireChecksum = checksum(session4.data);
     return summary;
   });
   assert.equal(result.multipart, 0, 'large file does not use multipart');
@@ -2139,6 +2163,12 @@ test('Drive space files over 5 MiB upload resumable and resume after failures', 
   assert.equal(result.updateMeta.trashed, false);
   assert.equal(result.updateMeta.parents, undefined);
   assert.equal(result.updateChecksum, result.updateExpected);
+  assert.match(result.zeroRanges[0], /^bytes 0-2097151\//);
+  assert.match(result.zeroRanges[1], /^bytes 0-2097151\//,
+    '308 without Range resumes from 0');
+  assert.equal(result.zeroChecksum, result.expected, 'zero-kept upload byte-identical');
+  assert.equal(result.expireSessions, 2, 'expired session restarted once');
+  assert.equal(result.expireChecksum, result.expected, 'restarted upload byte-identical');
 });
 
 test('Google Drive backup without a client ID says it is not set up', async t => {

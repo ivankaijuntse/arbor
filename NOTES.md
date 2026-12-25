@@ -44,7 +44,13 @@ and any remaining work. Keep the reference sections below current.
   restart all reassemble byte-identical); the Chrome suite needs CI
   (no Chrome in the builder workspace), so CI is the check of record.
   Live Drive upload of a >5 MiB space remains untested (needs the
-  owner's account).
+  owner's account). Tier B second review (board #595/#596) then fixed
+  the chunk-path 308 handling: a 308 with no `Range` header means
+  Drive holds no bytes, so the upload resumes at 0 (not the chunk
+  end), and a non-advancing/regressing 308 counts toward the bounded
+  failure limit with backoff instead of resetting it. The regression
+  test now also covers a zero-kept first chunk resuming from 0 and an
+  expired-session 404 restarting once, both byte-identical.
 - **2026-12-25** — Node-only unit tests for pure logic (board #572,
   from the #538 codebase review item 6): new `tests/unit.test.cjs`
   loads `js/codec.js`, the pure layout section of `js/store.js`

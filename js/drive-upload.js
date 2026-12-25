@@ -218,9 +218,21 @@ async function driveResumableUpload(metadata, bytes, fileId) {
       }
       if (response.ok) return response.json();
       if (response.status === 308) {
+        // No Range header means Drive holds no bytes yet: resume at 0,
+        // not at the chunk end (same reading as resync above).
         const range = response.headers.get('Range');
-        offset = range ? Number(range.split('-')[1]) + 1 : end;
-        failures = 0;
+        const next = range ? Number(range.split('-')[1]) + 1 : 0;
+        const advanced = next > offset;
+        offset = next;
+        if (advanced) failures = 0;
+        else {
+          // A 308 that does not advance (or regresses) counts toward
+          // the failure bound, so it cannot loop forever.
+          if (++failures > 5) {
+            throw new Error('Google Drive resumable upload made no progress.');
+          }
+          await pause(1000 * 2 ** (failures - 1));
+        }
         continue;
       }
       if (response.status === 404 && sessionTry < 1) break;   // expired session
