@@ -129,7 +129,10 @@ test('binary link encoding round-trips and rejects trailing or newer data', () =
   const packed = SpaceCodec.pack(noted);
   const decoded = api.decodeLink(api.encodeLink(packed));
   assert.equal(decoded.v, 8);
-  assert.deepEqual(plain(decoded.d), plain(packed.d));
+  // decodeLink normalizes each row's parents to an array (pack emits -1/index/array).
+  const rows = d => plain(d).map(([title, text, parents, x, y, extra]) =>
+    [title, text, Array.isArray(parents) ? parents : parents < 0 ? [] : [parents], x, y, extra]);
+  assert.deepEqual(rows(decoded.d), rows(packed.d));
   assert.deepEqual(plain(decoded.o), plain(packed.o));
   assert.deepEqual(plain(decoded.t), plain(packed.t));
 
