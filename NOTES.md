@@ -21,6 +21,53 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-25** — Google Drive resumable uploads for large space
+  files (board #568, owner dispatch; review #538 item 2): space files
+  over 5 MiB now upload through a Drive resumable session
+  (`driveResumableUpload` in `js/drive-upload.js`, rebased onto the
+  `js/backup.js` split in board #592 with behavior unchanged) instead of multipart —
+  initiate with the same metadata (`uploadType=resumable`,
+  `X-Upload-Content-Type/Length`), then PUT 2 MiB chunks (multiple of
+  256 KiB) to the `Location` session URI, resuming from the `Range` a
+  308 reports; network/429/5xx failures re-query session status
+  (`Content-Range: bytes */total`) and retry with bounded backoff, and
+  an expired session (404) restarts once. Errors keep the
+  status/reason shape, so unwritable-file replacement and
+  read-only-folder handling are unchanged; the OAuth app is **not**
+  published by this change (owner step, still pending). Files at or
+  under 5 MiB and the manifest stay multipart. New mocked-Drive
+  regression test uploads a >5 MiB file with a partially-kept first
+  chunk and a 500 mid-upload, then a resumable PATCH update, asserting
+  byte-identical assembly and no multipart call. Checked: scripts
+  parse; the upload logic also exercised in a Node harness against a
+  mock session server (partial chunk, 500 retry, expired-session
+  restart all reassemble byte-identical); the Chrome suite needs CI
+  (no Chrome in the builder workspace), so CI is the check of record.
+  Live Drive upload of a >5 MiB space remains untested (needs the
+  owner's account).
+- **2026-12-25** — Node-only unit tests for pure logic (board #572,
+  from the #538 codebase review item 6): new `tests/unit.test.cjs`
+  loads `js/codec.js`, the pure layout section of `js/store.js`
+  (sliced between its section markers: `layoutGraph`, `GAP`/`MIN_EDGE`,
+  `layoutSubtree`) and `js/layout.js` into one `node:vm` script with
+  `store`/`systemDark`/`space`/`N`/`radius` stubbed (fixed radius 40),
+  mirroring the browser's shared top-level scope without a browser or
+  new dependencies. It pins codec round-trips and version selection
+  (link v5–v8, file v4–v7, binary space/backup payloads, legacy link
+  rows, link size limits), `normalizeSpace` (legacy parents, loop
+  breaking, hostile-id remapping, flag/coercion rules, tie-description
+  migration), and layout math (`layoutSubtree` non-overlap,
+  `branchSlots`/`branchDistance`, `tiesCross`/`lineCovers`,
+  `layoutScore`/`spaceStats`, canonical `freshTidy` from scrambled
+  starts, pins and unconnected notes unmoved). Run it alone with
+  `npm --prefix tests run test:unit` for fast feedback; it also runs
+  inside `npm --prefix tests test` before the Chrome suite, which
+  stays the integration suite in `tests/arbor.test.cjs`. No app code,
+  behavior, or save-format change. Checks: CI Chrome regression tests
+  on the PR are the check of record (the builder workspace does not
+  execute the cloned tree); if the `store.js` layout markers move,
+  the harness fails loudly instead of testing nothing.
+
 - **2026-12-25** — Dependabot version updates (board #573, review
   #538 item 8): new `.github/dependabot.yml` (version 2) opens weekly
   update PRs for the repo's only pinned dependencies — the SHA-pinned
@@ -55,29 +102,26 @@ and any remaining work. Keep the reference sections below current.
   estimate. Checked: CI Chrome regression tests on the PR are the
   check of record (local suite not run this run).
 
-- **2026-12-25** — Google Drive resumable uploads for large space
-  files (board #568, owner dispatch; review #538 item 2): space files
-  over 5 MiB now upload through a Drive resumable session
-  (`driveResumableUpload` in `js/backup.js`) instead of multipart —
-  initiate with the same metadata (`uploadType=resumable`,
-  `X-Upload-Content-Type/Length`), then PUT 2 MiB chunks (multiple of
-  256 KiB) to the `Location` session URI, resuming from the `Range` a
-  308 reports; network/429/5xx failures re-query session status
-  (`Content-Range: bytes */total`) and retry with bounded backoff, and
-  an expired session (404) restarts once. Errors keep the
-  status/reason shape, so unwritable-file replacement and
-  read-only-folder handling are unchanged; the OAuth app is **not**
-  published by this change (owner step, still pending). Files at or
-  under 5 MiB and the manifest stay multipart. New mocked-Drive
-  regression test uploads a >5 MiB file with a partially-kept first
-  chunk and a 500 mid-upload, then a resumable PATCH update, asserting
-  byte-identical assembly and no multipart call. Checked: scripts
-  parse; the upload logic also exercised in a Node harness against a
-  mock session server (partial chunk, 500 retry, expired-session
-  restart all reassemble byte-identical); the Chrome suite needs CI
-  (no Chrome in the builder workspace), so CI is the check of record.
-  Live Drive upload of a >5 MiB space remains untested (needs the
-  owner's account).
+- **2026-12-25** — `js/backup.js` split along its section banners
+  (board #570, from the #538 codebase review): the 2,363-line file is now
+  seven classic scripts loaded in the same order at the same point in
+  `index.html` — `backup.js` (backup state/constants, Recently Deleted,
+  version history, local recovery), `folder-backup.js` (computer-folder
+  backup, status, startup connect prompt), `drive.js` (Drive sign-in and
+  file access), `drive-sync.js` (sync manifest, inspecting cloud state),
+  `drive-upload.js` (adopt/reverse choice, desired state, uploading),
+  `drive-apply.js` (applying cloud state, `driveSync`), and `restore.js`
+  (download/restore, Back up menu, `initBackup`). Move-only: concatenated
+  non-blank lines are identical to the old file apart from the standard
+  per-file headers, so behavior, formats and the Drive client ID location
+  (`js/backup.js`, which tests substitute) are unchanged. New regression
+  test asserts no duplicate top-level declarations across all shared-scope
+  scripts (concatenated compile catches let/const/class clashes; a
+  column-0 scan catches duplicate function/var, which JS would silently
+  override). Checked: all scripts parse, the two static tests pass
+  locally (including a negative duplicate check); the full Chrome suite
+  is CI (no Chrome in the builder workspace), so CI is the check of
+  record. Tier B (sync/data-loss area, >300 lines moved).
 
 - **2026-12-25** — Apache 2.0 license added (board #563, owner
   dispatch): new root `LICENSE` with the verbatim Apache License 2.0
@@ -818,7 +862,7 @@ purpose (the owner asked for no arrows or curves).
 - Live site: https://ivankaijuntse.github.io/arbor/ (GitHub Pages, served from `main`, root folder)
 - Repo: https://github.com/ivankaijuntse/arbor
 - No build step, no dependencies, no server. Markup is in **`index.html`**, styles in **`style.css`**, and vanilla JS in **`js/*.js`** (classic scripts loaded in order, one shared top-level scope).
-- Privacy policy: **`privacy.html`** (standalone, no scripts), linked from the Controls panel; contact is support.arbornotes@gmail.com (PR #109) or GitHub issues. Keep its claims in sync with `js/backup.js` data handling (board #338).
+- Privacy policy: **`privacy.html`** (standalone, no scripts), linked from the Controls panel; contact is support.arbornotes@gmail.com (PR #109) or GitHub issues. Keep its claims in sync with the `js/backup.js`/`js/drive*.js` data handling (board #338).
 
 ## Features (what the user sees)
 
@@ -1171,7 +1215,7 @@ purpose (the owner asked for no arrows or curves).
   destination. Clicking it opens the Back up menu. Icon only at phone width;
   hidden in previews and during recovery.
 - **Startup connect prompt** (`#connectPrompt`, `refreshConnectPrompt` in
-  `js/backup.js`, decided once in `initBackup`): a non-modal card at the
+  `js/folder-backup.js`, decided once in `initBackup` (`js/restore.js`)): a non-modal card at the
   bottom of the screen offers to connect each destination not connected at
   startup — folder off/paused/error (only where the browser can pick a
   folder; paused offers **Resume**) and Drive off/paused (**Reconnect**;
@@ -1251,9 +1295,16 @@ graph/metrics), `layout.js` (Tidy/Auto tidy), `render.js` (collapse/render/
 mutations/undo), `panel.js` (selection/panel/focus/view), `canvas.js`
 (gestures/menus/tabs/rename), `search.js` (search/folders/exports/
 presentation), `spaces.js` (spaces menu/sharing/opening/document
-import/keyboard),
-`backup.js` (backup/trash/history/recovery/restore), `boot.js`
-(theme/toast/boot). Section banners in the code (search for them):
+import/keyboard), then the backup family in order: `backup.js` (backup
+state/constants, Recently Deleted, version history, local recovery),
+`folder-backup.js` (computer-folder backup, status, startup connect
+prompt), `drive.js` (Drive sign-in/file access), `drive-sync.js` (sync
+manifest, inspecting cloud state), `drive-upload.js` (adopt/reverse
+choice, desired state, uploading), `drive-apply.js` (applying cloud
+state, `driveSync`), `restore.js` (download/restore, Back up menu,
+`initBackup`), then `tutorial.js` and `boot.js` (theme/toast/boot). A
+regression test asserts no duplicate top-level declarations across all
+of these shared-scope scripts. Section banners in the code (search for them):
 
 | Section | What's there |
 |---|---|
@@ -1277,7 +1328,7 @@ import/keyboard),
 | Moving and resizing the note panel | `placePanel`, `togglePanelDock`, `startPanelDrag`, `resizedPanel`, `savePanel` |
 | View helpers | `visibleWidth`, `zoomAt`, `fit`, `nodeAt` |
 | Canvas gestures | `dragIds`, pointer handling, linking, pan and box selection |
-| Automatic backup / Drive sync | `openBackupMenu`, `chooseBackupFolder`, `connectDrive`, `driveSync`, `prepareDriveSync`, `desiredDriveState`, `uploadDriveState`, `pollDrive`, `runBackup`, `downloadAllSpaces`, `restoreBackup`, `initBackup`, `updateBackupStatus` in `js/backup.js` |
+| Automatic backup / Drive sync | `chooseBackupFolder`, `runBackup`, `updateBackupStatus` in `js/folder-backup.js`; `connectDrive` in `js/drive.js`; `prepareDriveSync`, `pollDrive` in `js/drive-sync.js`; `desiredDriveState`, `uploadDriveState` in `js/drive-upload.js`; `driveSync` in `js/drive-apply.js`; `openBackupMenu`, `downloadAllSpaces`, `restoreBackup`, `initBackup` in `js/restore.js`; backup constants/state, trash, history, recovery in `js/backup.js` |
 | Recovery | `decodeStore`, `rememberStore`, `localCopy`, `showRecovery`, `replaceDamaged` |
 | Version history | `recordVersion`, `openHistory`, `historyDialog`, `historyPreview` |
 | Recently Deleted | `archiveDeletion`, `deletedGraph`, `restoreNotes`, `openTrash`, `restoreTrashItem`, `pruneTrash` |
@@ -1640,7 +1691,7 @@ For delivery and the owner's standing merge preference, follow [AGENTS.md](AGENT
 
 **Drive unwritable-file handling (2026-12-19).** One unwritable, foreign or
 trashed file in the Arbor Drive folder no longer aborts the whole sync
-(`js/backup.js`): `driveFetch` records the Drive error `reason`, and a 403
+(now `js/drive.js`): `driveFetch` records the Drive error `reason`, and a 403
 other than quota/rate limits (`driveUnwritable`) on a space file or the sync
 manifest replaces it with a fresh file in the folder, leaving the old file
 untouched; a replaced space file is remembered in `backup.drive.declined`
@@ -1680,7 +1731,7 @@ it does not block these code follow-ups.
 the 403 "Arbor folder is read-only" error persisted with the same
 connected email, a folder Arbor created, and after trashing/deleting
 the original folder and letting Arbor create a fresh one. Root cause
-class in `js/backup.js`: `driveFolderReadOnly()` discarded Drive's
+class (now in `js/drive.js`): `driveFolderReadOnly()` discarded Drive's
 actual 403 reason/message and labelled every non-quota create-file 403
 as a read-only folder without ever checking the folder's capabilities,
 and connect-time folder selection ignored
@@ -1727,7 +1778,7 @@ live retest after PR #87/#88: creating a file in the fresh Arbor folder
 403'd `fieldNotWritable` ("resource body includes fields not directly
 writable") even though the folder reported `canAddChildren`. Root field:
 `trashed: false` in the multipart **create** metadata of
-`uploadDriveFile`/`uploadDriveManifest` (`js/backup.js`) — Drive accepts
+`uploadDriveFile`/`uploadDriveManifest` (now `js/drive-upload.js`) — Drive accepts
 `trashed` only on update (untrash), never on create; the folder create
 (no `trashed`) succeeded, then the first space-file create failed.
 Fix: metadata is now built per operation from the writable allowlist —
@@ -1745,7 +1796,7 @@ still needed.
 
 **Drive payload audit, remaining paths (2026-12-19, board #138).** After
 PR #89 (board #137) dropped `trashed` from create payloads, the audit of
-all four Drive write sites in `js/backup.js` is: space/manifest create
+all four Drive write sites (now `js/drive.js`/`js/drive-upload.js`) is: space/manifest create
 `{name, parents, mimeType, appProperties}`, space/manifest update
 `{name, trashed: false, appProperties}`, folder create
 `{name, mimeType, appProperties}`, role-tag PATCH `{appProperties}` only
@@ -1772,7 +1823,7 @@ bubble click/drag/select are untouched, and the line hit cursor is now
 bubble click still opens the note).
 
 **Walkthrough tutorial on first visit (2026-12-19, board #157).**
-`js/tutorial.js` (loaded between `backup.js` and `boot.js`) shows an
+`js/tutorial.js` (loaded between `restore.js` and `boot.js`) shows an
 eight-step native dialog (`#tutorialDialog` in `index.html`) covering
 canvas/notes, branching/connecting, opposition/collapse/focus/pin/color,
 Tidy/Auto tidy/selection/undo, spaces/folders/search/import,
@@ -1801,7 +1852,7 @@ and new meta description, empty-state heading, note placeholder
 (`index.html`, `js/panel.js`), tutorial welcome/Present wording
 (`js/tutorial.js`), default names for newly created spaces only
 ("First space"/"New space" in `js/store.js`, `js/spaces.js`,
-`js/backup.js`; existing spaces keep their names), the example space
+`js/restore.js`; existing spaces keep their names), the example space
 (`js/spaces.js`: same 13-note topology — one shared child of two
 opposing notes — now "Plan a community garden"), README headline/
 intro/example/Present wording, AGENTS.md scope line, and this file's
@@ -1871,7 +1922,7 @@ No behavior, sync, or save-format change. Checks: see PR/board RESULT.
 **Startup backup-connect prompt (2026-12-22, board #320).** Owner dispatch:
 on login/startup, prompt to connect the computer folder and Google Drive
 when either is not connected. Implemented as the non-modal `#connectPrompt`
-card (`index.html`, `style.css`, `js/backup.js`): decided once in
+card (`index.html`, `style.css`, `js/folder-backup.js`, `js/restore.js`): decided once in
 `initBackup` from the destinations missing at startup (folder
 off/paused/error where `canPickFolder`, Drive off/paused — a configured
 Drive always starts paused because its token is memory-only), one row per
