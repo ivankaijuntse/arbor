@@ -120,3 +120,7 @@ policy checks that run before the suite are documented in
   formats, and past decisions.
 - [AGENTS.md](AGENTS.md) — shared editing, testing, and delivery
   instructions for AI coding assistants working on Arbor.
+
+## License
+
+Arbor is licensed under the [Apache License 2.0](LICENSE).
