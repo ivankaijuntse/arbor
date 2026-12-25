@@ -67,8 +67,9 @@ connection, unlink, delete, and more.
   note panel, and a phone/tablet layout with a bottom sheet.
 
 Some less everyday features (collapsing branches, Focus, Present,
-statistics, Recently Deleted, password protection) sit behind
-**Advanced mode** in the spaces menu.
+statistics — including a browser-storage usage meter that warns past
+70% of the typical limit — Recently Deleted, password protection) sit
+behind **Advanced mode** in the spaces menu.
 
 See the [privacy policy](privacy.html) for exactly what Arbor accesses,
 where it is stored, and how to delete it or revoke Google access. The

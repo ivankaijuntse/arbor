@@ -422,6 +422,9 @@ body:not(.advanced) .advanced-only, body:not(.advanced) #focusBtn, body:not(.adv
 #trashList p { font-size: 12px; margin: 4px 0 8px; }
 #trashList .danger { margin-left: 6px; }
 .stats-row { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid var(--paper-2); font-size: 13.5px; }
+#storageMeter { height: 8px; border-radius: 4px; background: var(--paper-2); overflow: hidden; }
+#storageMeterFill { height: 100%; width: 0; background: var(--accent); }
+#storageMeterFill.warn { background: var(--danger); }
 #historyDialog [aria-pressed="true"] { color: var(--paper); background: var(--ink); }
 #historyList { max-height: 48vh; overflow: auto; margin-top: 12px; }
 #historyList button { display: flex; justify-content: space-between; width: 100%; border-top: 1px solid var(--rule); border-radius: 0; padding: 12px 4px; }

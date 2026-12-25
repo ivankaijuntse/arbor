@@ -21,6 +21,25 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-25** — Storage usage meter in Advanced mode (board #569,
+  from the #538 review item 3): `storageUsage`/`formatBytes`/
+  `storageEstimateText`/`warnStorageFull` in `js/store.js` sum every
+  localStorage key+value as UTF-16 against a conservative 5 MiB typical
+  limit (browsers cap localStorage around 5–10 MiB; IndexedDB-primary
+  stays owner-deferred). Space statistics (already Advanced-only) shows
+  a meter bar (`#storageMeter` in `index.html`, styles in `style.css`),
+  a Browser storage row and an over-70% warning note; `persistStore`
+  (`js/backup.js`) toasts once per session when a save crosses 70%
+  (Advanced only, re-arms after dropping below). Pre-import estimates:
+  document import (`importDocuments` in `js/spaces.js`) estimates the
+  parsed notes' stored size and asks before inserting when the
+  projection reaches 70% (cancel imports nothing); backup restore
+  (`restoreBackup`) adds the same projection to its confirm. No
+  data-shape change. Tests: stats test pins the meter/note, the
+  over-70% warning with a filler key, and a cancelled pre-import
+  estimate. Checked: CI Chrome regression tests on the PR are the
+  check of record (local suite not run this run).
+
 - **2026-12-25** — Apache 2.0 license added (board #563, owner
   dispatch): new root `LICENSE` with the verbatim Apache License 2.0
   text (GitHub license template, appendix placeholders unchanged) and
@@ -851,6 +870,20 @@ purpose (the owner asked for no arrows or curves).
   Recently Deleted wording or artwork. The tutorial regression test
   pins the nine-step list and asserts no advanced-feature wording in
   any caption or cue.
+- Storage meter (board #569): Advanced-only. `storageUsage(extra)` in
+  `js/store.js` totals localStorage (UTF-16, 2 bytes/char) against
+  `STORAGE_LIMIT` = 5 MiB (conservative end of the ~5–10 MiB browser
+  cap); `STORAGE_WARN` = 0.7. Shown in Space statistics (meter bar +
+  row + note, `openStats` in `js/backup.js`); `warnStorageFull()` is
+  called by `persistStore` and toasts once per session past 70%,
+  re-arming below it. Document import and backup restore estimate
+  projected usage before mutating and confirm at/above 70% (cancel =
+  no import). Estimates are approximate: document import sizes the
+  parsed notes JSON plus per-note overhead, restore sizes the prepared
+  spaces JSON; neither accounts for spaces the restore would skip as
+  unchanged, so restore can overstate. Turning Advanced off hides the
+  meter and silences the warning/estimates; storage itself is
+  unchanged.
 
 **Layout**
 - Notes stay where you put them. Layout is **optional**.
