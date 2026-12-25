@@ -44,6 +44,21 @@ and any remaining work. Keep the reference sections below current.
   execute the cloned tree); if the `store.js` layout markers move,
   the harness fails loudly instead of testing nothing.
 
+- **2026-12-25** — Dependabot version updates (board #573, review
+  #538 item 8): new `.github/dependabot.yml` (version 2) opens weekly
+  update PRs for the repo's only pinned dependencies — the SHA-pinned
+  actions in `.github/workflows/` (`github-actions`, directory `/`)
+  and the exact-pinned `playwright-core` in `tests/package.json`
+  (`npm`, directory `/tests`). The app itself stays dependency-free;
+  Dependabot alerts were already enabled (2026-12-14 entry below),
+  this adds the missing version-update proposals. Update PRs run the
+  normal Chrome regression CI, are exempt from the context-.md
+  policy check, and merge through the integrator like any other PR —
+  nothing auto-merges. Pinned by `tests/dependabot-config.test.cjs`
+  (wired into the `tests/package.json` test script), which asserts
+  both ecosystems, directories and the weekly interval. Checked:
+  YAML parses, the new test passes locally (1/1); full suite is CI.
+
 - **2026-12-25** — Storage usage meter in Advanced mode (board #569,
   from the #538 review item 3): `storageUsage`/`formatBytes`/
   `storageEstimateText`/`warnStorageFull` in `js/store.js` sum every
