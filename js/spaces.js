@@ -772,6 +772,13 @@ async function importDocuments(entries) {
     toast(`Could not import ${failed.length === 1 ? `“${failed[0]}”` : 'those documents'}.`);
     return;
   }
+  if (advancedOn()) {
+    const extra = JSON.stringify(notes).length * 2 + notes.length * 200;
+    const projected = storageUsage(extra);
+    if (projected && projected.fraction >= STORAGE_WARN && !confirm(
+      `Importing these notes would use an estimated ${formatBytes(extra)} more, bringing browser storage `
+      + `to about ${storageEstimateText(extra)} of the typical limit. Continue?`)) return;
+  }
   const links = suggestImportLinks(notes);
   const connect = links.length > 0 && confirm(
     `Arbor found ${links.length} likely connection${links.length === 1 ? '' : 's'} between these notes `
