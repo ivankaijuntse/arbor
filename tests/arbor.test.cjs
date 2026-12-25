@@ -50,8 +50,48 @@ test('app files parse, load in order and match the content security policy', () 
   assert.equal(html.toLowerCase().split('<script').length - 1, srcs.length, 'No inline scripts');
   assert.deepEqual(srcs, ['js/theme.js', 'js/codec.js', 'js/store.js', 'js/layout.js',
     'js/render.js', 'js/panel.js', 'js/canvas.js', 'js/search.js', 'js/spaces.js',
-    'js/backup.js', 'js/tutorial.js', 'js/boot.js']);
+    'js/backup.js', 'js/folder-backup.js', 'js/drive.js', 'js/drive-sync.js',
+    'js/drive-upload.js', 'js/drive-apply.js', 'js/restore.js',
+    'js/tutorial.js', 'js/boot.js']);
   for (const src of srcs) new Script(readFileSync(join(rootDir, src), 'utf8'));
+});
+
+test('no duplicate top-level declarations across the shared-scope scripts', () => {
+  // All js/*.js share one top-level scope, so a repeated name silently
+  // overrides the earlier definition when parallel agents add code.
+  // Compiling the scripts concatenated catches duplicate let/const/class
+  // (and any clash with them) as a SyntaxError; duplicate function/var
+  // declarations are legal JS, so those names are also collected directly.
+  // Top-level declarations sit at column 0 (nested code is indented).
+  const srcs = [...html.matchAll(/<script\s+src="([^"]+)"/gi)].map(m => m[1]);
+  const sources = srcs.map(src => [src, readFileSync(join(rootDir, src), 'utf8')]);
+  new Script(sources.map(([, source]) => source).join('\n'));
+  const seen = new Map();
+  for (const [src, source] of sources) {
+    source.split('\n').forEach((line, i) => {
+      const names = [];
+      const fn = line.match(/^(?:async )?function ([A-Za-z_$][\w$]*)/) || line.match(/^class ([A-Za-z_$][\w$]*)/);
+      if (fn) names.push(fn[1]);
+      const vars = line.match(/^var (.+)$/);
+      if (vars) {
+        // Declarator names: split on commas outside (), [] and {}.
+        let depth = 0, part = '';
+        for (const ch of vars[1].replace(/\/\/.*$/, '')) {
+          if ('([{'.includes(ch)) depth++;
+          if (')]}'.includes(ch)) depth--;
+          if (ch === ',' && depth === 0) { names.push(part); part = ''; } else part += ch;
+        }
+        names.push(part);
+        for (let j = 0; j < names.length; j++) names[j] = names[j].split('=')[0].trim();
+      }
+      for (const name of names.filter(n => /^[A-Za-z_$][\w$]*$/.test(n))) {
+        assert.ok(!seen.has(name),
+          `duplicate top-level declaration ${name}: ${seen.get(name)} and ${src}:${i + 1}`);
+        seen.set(name, `${src}:${i + 1}`);
+      }
+    });
+  }
+  assert.ok(seen.size > 300, 'declaration scan found the app scripts: ' + seen.size);
 });
 
 test('privacy policy page exists, is linked from the app and states the Drive terms', () => {
