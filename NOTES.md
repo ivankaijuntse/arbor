@@ -21,6 +21,29 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-25** — Node-only unit tests for pure logic (board #572,
+  from the #538 codebase review item 6): new `tests/unit.test.cjs`
+  loads `js/codec.js`, the pure layout section of `js/store.js`
+  (sliced between its section markers: `layoutGraph`, `GAP`/`MIN_EDGE`,
+  `layoutSubtree`) and `js/layout.js` into one `node:vm` script with
+  `store`/`systemDark`/`space`/`N`/`radius` stubbed (fixed radius 40),
+  mirroring the browser's shared top-level scope without a browser or
+  new dependencies. It pins codec round-trips and version selection
+  (link v5–v8, file v4–v7, binary space/backup payloads, legacy link
+  rows, link size limits), `normalizeSpace` (legacy parents, loop
+  breaking, hostile-id remapping, flag/coercion rules, tie-description
+  migration), and layout math (`layoutSubtree` non-overlap,
+  `branchSlots`/`branchDistance`, `tiesCross`/`lineCovers`,
+  `layoutScore`/`spaceStats`, canonical `freshTidy` from scrambled
+  starts, pins and unconnected notes unmoved). Run it alone with
+  `npm --prefix tests run test:unit` for fast feedback; it also runs
+  inside `npm --prefix tests test` before the Chrome suite, which
+  stays the integration suite in `tests/arbor.test.cjs`. No app code,
+  behavior, or save-format change. Checks: CI Chrome regression tests
+  on the PR are the check of record (the builder workspace does not
+  execute the cloned tree); if the `store.js` layout markers move,
+  the harness fails loudly instead of testing nothing.
+
 - **2026-12-25** — Dependabot version updates (board #573, review
   #538 item 8): new `.github/dependabot.yml` (version 2) opens weekly
   update PRs for the repo's only pinned dependencies — the SHA-pinned
