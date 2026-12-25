@@ -1619,7 +1619,7 @@ async function driveSyncPage(t, local) {
           },
         }) } } };` }));
   await context.addInitScript(() => {
-    window.__drive = { files: {}, calls: [], seq: 200 };
+    window.__drive = { files: {}, calls: [], seq: 200, sessions: {}, sessionsCreated: 0 };
     window.__pollCallback = null;
     window.__pollDelay = null;
     const realSetInterval = window.setInterval.bind(window);
@@ -1644,7 +1644,7 @@ async function driveSyncPage(t, local) {
       if (!String(url).startsWith('https://www.googleapis.com/')) return realFetch(url, options);
       const drive = window.__drive, method = options.method || 'GET';
       const parsed = new URL(url);
-      drive.calls.push({ method, url: String(url) });
+      drive.calls.push({ method, url: String(url), headers: options.headers || {} });
       if (options.headers?.Authorization !== 'Bearer test-token')
         return reply(401, { error: { message: 'bad token' } });
       if (method === 'GET' && parsed.pathname === '/drive/v3/files') {
@@ -1686,6 +1686,73 @@ async function driveSyncPage(t, local) {
         const id = 'drive-folder-' + (++drive.seq);
         drive.files[id] = { id, ...meta, createdTime: stamp(drive) };
         return reply(200, { id, name: meta.name });
+      }
+      if (parsed.pathname.startsWith('/upload/drive/v3/files') &&
+          parsed.searchParams.get('uploadType') === 'resumable') {
+        // Resumable initiation: metadata JSON body, session URI in Location.
+        const meta = JSON.parse(await new Blob([options.body]).text());
+        const existingId = method === 'PATCH' ? parsed.pathname.split('/').pop() : null;
+        if (existingId && !drive.files[existingId]) return reply(404, { error: { message: 'gone' } });
+        const sessionId = 'session-' + (++drive.seq);
+        drive.sessionsCreated++;
+        drive.sessions[sessionId] = { meta, existingId, method,
+          total: Number(options.headers['X-Upload-Content-Length']),
+          contentType: options.headers['X-Upload-Content-Type'],
+          received: 0, ranges: [], queries: 0,
+          data: new Uint8Array(Number(options.headers['X-Upload-Content-Length'])) };
+        return new Response('', { status: 200, headers: {
+          Location: 'https://www.googleapis.com/upload/drive/v3/files?upload_id=' + sessionId } });
+      }
+      if (parsed.pathname.startsWith('/upload/drive/v3/files') &&
+          parsed.searchParams.get('upload_id')) {
+        const session = drive.sessions[parsed.searchParams.get('upload_id')];
+        if (!session) return reply(404, { error: { message: 'session gone' } });
+        const range = options.headers['Content-Range'] || '';
+        const finish = () => {
+          const id = session.existingId || 'drive-file-' + (++drive.seq);
+          drive.files[id] = { ...drive.files[id], id, name: session.meta.name,
+            bodyBytes: session.data,
+            parents: session.meta.parents || drive.files[id]?.parents,
+            appProperties: session.meta.appProperties, trashed: false,
+            createdTime: drive.files[id]?.createdTime || stamp(drive),
+            modifiedTime: stamp(drive), size: String(session.total),
+            md5Checksum: 'md5-' + drive.seq };
+          const f = drive.files[id];
+          return reply(200, { id, name: f.name, modifiedTime: f.modifiedTime,
+            size: f.size, md5Checksum: f.md5Checksum, appProperties: f.appProperties });
+        };
+        const incomplete = () => new Response('', { status: 308, headers:
+          session.received ? { Range: 'bytes=0-' + (session.received - 1) } : {} });
+        if (range === 'bytes */' + session.total) {   // status query
+          session.queries++;
+          return session.received >= session.total ? finish() : incomplete();
+        }
+        const m = range.match(/^bytes (\d+)-(\d+)\/(\d+)$/);
+        if (!m || Number(m[3]) !== session.total || Number(m[1]) !== session.received)
+          return reply(400, { error: { message: 'bad range ' + range } });
+        session.ranges.push(range);
+        if (window.__resumable500Once && session.received > 0) {
+          window.__resumable500Once = false;
+          return reply(500, { error: { message: 'boom' } });
+        }
+        if (window.__resumableExpireOnce) {   // session expired mid-upload
+          window.__resumableExpireOnce = false;
+          delete drive.sessions[parsed.searchParams.get('upload_id')];
+          return reply(404, { error: { message: 'session gone' } });
+        }
+        const chunk = new Uint8Array(await new Blob([options.body]).arrayBuffer());
+        let take = chunk.length;
+        if (window.__resumableZeroOnce) {   // Drive keeps none of a chunk
+          window.__resumableZeroOnce = false;
+          take = 0;
+        }
+        if (window.__resumablePartialOnce) {   // Drive keeps only part of a chunk
+          window.__resumablePartialOnce = false;
+          take = Math.min(1024 * 1024, chunk.length);
+        }
+        session.data.set(chunk.subarray(0, take), session.received);
+        session.received += take;
+        return session.received >= session.total ? finish() : incomplete();
       }
       if (parsed.pathname.startsWith('/upload/drive/v3/files')) {
         const bodyText = await new Blob([options.body]).text();
@@ -2019,6 +2086,89 @@ test('Drive sign-in failure names the error, folder switch asks, listing paginat
   await backupMenu(switched, 'Reconnect Google Drive');
   await switched.waitForFunction(k =>
     JSON.parse(localStorage.getItem(k)).backup.drive.folderId === 'cloud-folder', key);
+});
+
+test('Drive space files over 5 MiB upload resumable and resume after failures', async t => {
+  const a = driveSpace('a', 'Alpha');
+  const page = await driveSyncPage(t, { spaces: { a }, order: ['a'], currentId: 'a',
+    views: {}, helpHidden: true, backup: {} });
+  await backupMenu(page, 'Google Drive');
+  await page.waitForFunction(() =>
+    document.querySelector('#backupStatus .backup-label').textContent === 'Backed up');
+  // A >5 MiB space file (direct uploadDriveFile call: a real space that
+  // large would not fit localStorage to seed) with Drive keeping only
+  // part of the first chunk, then a 500 on a later chunk.
+  const result = await page.evaluate(async () => {
+    const total = 5 * 1024 * 1024 + 12345;
+    const bytes = new Uint8Array(total);
+    for (let i = 0; i < total; i++) bytes[i] = i % 251;
+    const checksum = data => {
+      let h = 0;
+      for (const b of data) h = (Math.imul(h, 31) + b) >>> 0;
+      return h;
+    };
+    const multipartBefore = window.__drive.calls
+      .filter(c => c.url.includes('uploadType=multipart')).length;
+    window.__resumablePartialOnce = true;
+    window.__resumable500Once = true;
+    const created = await uploadDriveFile('a', 'Alpha (hash).arbor', bytes, null, 'active');
+    const session = Object.values(window.__drive.sessions).at(-1);
+    const summary = { created, total, expected: checksum(bytes),
+      got: checksum(session.data), received: session.received,
+      ranges: session.ranges, queries: session.queries, method: session.method,
+      contentType: session.contentType, meta: session.meta,
+      multipart: window.__drive.calls
+        .filter(c => c.url.includes('uploadType=multipart')).length - multipartBefore };
+    // Updating the same file resumably: PATCH initiation, trashed:false.
+    const bytes2 = new Uint8Array(5 * 1024 * 1024 + 999).fill(7);
+    summary.updated = await uploadDriveFile('a', 'Alpha (hash).arbor', bytes2, created.id, 'active');
+    const session2 = Object.values(window.__drive.sessions).at(-1);
+    summary.updateMethod = session2.method;
+    summary.updateMeta = session2.meta;
+    summary.updateChecksum = checksum(session2.data);
+    summary.updateExpected = checksum(bytes2);
+    // First chunk kept 0 bytes: 308 with no Range must resume from 0,
+    // not skip to the chunk end.
+    window.__resumableZeroOnce = true;
+    summary.zeroCreated = await uploadDriveFile('a', 'Alpha (hash).arbor', bytes, null, 'active');
+    const session3 = Object.values(window.__drive.sessions).at(-1);
+    summary.zeroRanges = session3.ranges;
+    summary.zeroChecksum = checksum(session3.data);
+    // Expired session (404 on a chunk) restarts once in a fresh session.
+    const sessionsBefore = window.__drive.sessionsCreated;
+    window.__resumableExpireOnce = true;
+    summary.expireCreated = await uploadDriveFile('a', 'Alpha (hash).arbor', bytes, null, 'active');
+    const session4 = Object.values(window.__drive.sessions).at(-1);
+    summary.expireSessions = window.__drive.sessionsCreated - sessionsBefore;
+    summary.expireChecksum = checksum(session4.data);
+    return summary;
+  });
+  assert.equal(result.multipart, 0, 'large file does not use multipart');
+  assert.equal(result.method, 'POST');
+  assert.equal(result.contentType, 'application/octet-stream');
+  assert.deepEqual(result.meta.parents, ['cloud-folder']);
+  assert.equal(result.meta.appProperties.arborSpaceId, 'a');
+  assert.equal(result.received, result.total);
+  assert.equal(result.got, result.expected, 'assembled bytes match');
+  assert.equal(result.created.size, String(result.total));
+  // First chunk partially kept (1 MiB), resume continues from there; the
+  // 500 forces a status query and a retry of the same range.
+  assert.match(result.ranges[0], /^bytes 0-2097151\//);
+  assert.match(result.ranges[1], /^bytes 1048576-/);
+  assert.ok(result.queries >= 1, 'status queried after the 500');
+  assert.ok(result.ranges.some((r, i) => i > 0 && r === result.ranges[i - 1]),
+    'failed range retried');
+  assert.equal(result.updateMethod, 'PATCH');
+  assert.equal(result.updated.id, result.created.id);
+  assert.equal(result.updateMeta.trashed, false);
+  assert.equal(result.updateMeta.parents, undefined);
+  assert.equal(result.updateChecksum, result.updateExpected);
+  assert.match(result.zeroRanges[0], /^bytes 0-2097151\//);
+  assert.match(result.zeroRanges[1], /^bytes 0-2097151\//,
+    '308 without Range resumes from 0');
+  assert.equal(result.zeroChecksum, result.expected, 'zero-kept upload byte-identical');
+  assert.equal(result.expireSessions, 2, 'expired session restarted once');
+  assert.equal(result.expireChecksum, result.expected, 'restarted upload byte-identical');
 });
 
 test('Google Drive backup without a client ID says it is not set up', async t => {
