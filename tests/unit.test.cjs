@@ -99,7 +99,7 @@ function sample() {
 const byTitle = s => Object.fromEntries(Object.values(s.nodes).map(n => [n.title, n]));
 const parentTitles = (s, title) => {
   const titles = Object.fromEntries(Object.values(s.nodes).map(n => [n.id, n.title]));
-  return byTitle(s)[title].parents.map(p => titles[p]).sort();
+  return plain(byTitle(s)[title].parents.map(p => titles[p]).sort());
 };
 
 /* ---------- share-link codec ---------- */
@@ -334,7 +334,7 @@ unitTest('layoutSubtree fans a root branch out without overlaps', () => {
   tree.nodes.c.children = [];
   api.setSpace(tree);
   const { pts, ext } = api.layoutSubtree('a', true);
-  assert.deepEqual(pts.map(p => p.id).sort(), ['a', 'b', 'c', 'd']);
+  assert.deepEqual([...pts].map(p => p.id).sort(), ['a', 'b', 'c', 'd']);
   const at = Object.fromEntries(pts.map(p => [p.id, p]));
   assert.deepEqual([at.a.x, at.a.y], [0, 0]);
   for (const p of pts) for (const q of pts) {
@@ -362,7 +362,7 @@ unitTest('directionInto and orderAround follow stored positions', () => {
 unitTest('branchSlots spreads root children and caps non-root fans', () => {
   api.setSpace(sample());
   const root = api.branchSlots({ parents: [] }, [], 4);
-  assert.deepEqual(root.slots.map(s => Math.round(s.angle * 1000)),
+  assert.deepEqual([...root.slots].map(s => Math.round(s.angle * 1000)),
     [-Math.PI / 2, 0, Math.PI / 2, Math.PI].map(a => Math.round(a * 1000)));
   const s = sample();
   s.nodes.a.x = -100; s.nodes.a.y = 0;   // parent due west of the note at the origin
@@ -385,8 +385,9 @@ unitTest('tiesCross and lineCovers only count real crossings and coverage', () =
   const p = (id, x, y, r = 10) => ({ id, x, y, r });
   assert.equal(api.tiesCross({ a: p('a', 0, 0), b: p('b', 100, 100) },
                              { a: p('c', 0, 100), b: p('d', 100, 0) }), true);
-  assert.equal(api.tiesCross({ a: p('a', 0, 0), b: p('b', 100, 100) },
-                             { a: p('a', 0, 100), b: p('d', 100, 0) }), false);   // shared endpoint
+  const shared = p('a', 0, 0);   // tiesCross compares point identity, as layoutScore passes one object per note
+  assert.equal(api.tiesCross({ a: shared, b: p('b', 100, 100) },
+                             { a: shared, b: p('d', 100, 0) }), false);   // shared endpoint
   assert.equal(api.tiesCross({ a: p('a', 0, 0), b: p('b', 100, 0) },
                              { a: p('c', 0, 50), b: p('d', 100, 50) }), false);    // parallel
   assert.equal(api.tiesCross({ a: p('a', 0, 0, 80), b: p('b', 100, 100, 80) },
@@ -395,7 +396,7 @@ unitTest('tiesCross and lineCovers only count real crossings and coverage', () =
   assert.equal(api.lineCovers(line, p('x', 100, 10, 40)), true);
   assert.equal(api.lineCovers(line, p('x', 100, 100, 40)), false);
   assert.equal(api.lineCovers(line, p('x', 300, 0, 40)), false);
-  assert.equal(api.lineCovers(line, p('a', 100, 0, 40)), false);
+  assert.equal(api.lineCovers(line, line.a), false);   // endpoint itself
 });
 
 unitTest('layoutScore and spaceStats describe the sample space', () => {
