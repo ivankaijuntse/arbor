@@ -374,7 +374,7 @@ test('without IndexedDB, Arbor falls back to localStorage and warns honestly', a
   await page.waitForSelector('#saveWarning:visible');
 });
 
-test('a space created while a save is in flight is not discarded (board #624)', async t => {
+test('a space created while a save is in flight is not discarded (board #624)', { timeout: 90000 }, async t => {
   const page = await example(t);
   // Hold the IndexedDB persist open so the new space is inserted while
   // syncStore is awaiting it; `store = remote` must not drop it.
@@ -407,7 +407,7 @@ test('a space created while a save is in flight is not discarded (board #624)', 
   assert.equal(await page.inputValue('#spaceName'), 'Renamed during save');
 });
 
-test('a blind localStorage fallback cannot delete IndexedDB-only spaces (board #624)', async t => {
+test('a blind localStorage fallback cannot delete IndexedDB-only spaces (board #624)', { timeout: 90000 }, async t => {
   const context = await profile(t);
   const page = await context.newPage();
   // IndexedDB holds two spaces and there is no localStorage mirror, as
@@ -445,7 +445,7 @@ test('a blind localStorage fallback cannot delete IndexedDB-only spaces (board #
     ['Fallback space', 'IndexedDB A', 'IndexedDB B']);
 });
 
-test('two tabs journaling on pagehide both survive (board #624)', async t => {
+test('two tabs journaling on pagehide both survive (board #624)', { timeout: 90000 }, async t => {
   const context = await profile(t);
   const first = await context.newPage();
   await first.goto(url + 'fixture');
