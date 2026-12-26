@@ -28,6 +28,6 @@ jobs:
         run: |
           set -o pipefail
           npm --prefix tests test 2>&1 | tee /tmp/test.log || {
-            grep -E "not ok|✖|AssertionError|Timeout|error:" /tmp/test.log | head -60 | while IFS= read -r line; do echo "::error::$line"; done
+            grep -E -A 12 "✖ .*\(|AssertionError|Timeout" /tmp/test.log | head -140 | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           }
