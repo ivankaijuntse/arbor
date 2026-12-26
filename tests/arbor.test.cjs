@@ -306,7 +306,21 @@ test('a space over 5 MiB saves locally in IndexedDB and survives reload', async 
   await editable(page);
   assert.equal(await page.inputValue('#spaceName'), 'Large_space',
     JSON.stringify({ space: await page.evaluate(() => Arbor.space.name),
-      idb: (await idbGet(page, 'store'))?.text.slice(0, 200),
+      idb: await page.evaluate(async () => {
+        const text = await new Promise((resolve, reject) => {
+          const open = indexedDB.open('arbor', 1);
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const read = open.result.transaction('kv').objectStore('kv').get('store');
+            read.onerror = () => reject(read.error);
+            read.onsuccess = () => { open.result.close(); resolve(read.result?.text || ''); };
+          };
+        });
+        const parsed = JSON.parse(text);
+        return { length: text.length, includesLarge: text.includes('Large_space'),
+          order: parsed.order, currentId: parsed.currentId,
+          names: Object.values(parsed.spaces).map(s => s.name) };
+      }),
       mirror: await page.evaluate(k => localStorage.getItem(k)?.slice(0, 200), key),
       toast: await page.locator('#toast').textContent() }));
   assert.equal(await page.locator('#saveWarning').isVisible(), false);
