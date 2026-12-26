@@ -500,6 +500,103 @@ test('two tabs journaling on pagehide both survive (board #624)', { timeout: 900
     ['journal from tab one', 'journal from tab two']);
 });
 
+test('an in-place edit during a held persist keeps its journal (board #624)', { timeout: 90000 }, async t => {
+  const page = await example(t);
+  await page.evaluate(() => {
+    const original = persistStore;
+    window.persistHeld = false;
+    persistStore = async text => {
+      if (!window.persistHeld) {
+        window.persistHeld = true;
+        await new Promise(resolve => { window.releasePersist = resolve; });
+      }
+      return original(text);
+    };
+  });
+  await page.fill('#spaceName', 'First rename');
+  await page.waitForFunction(() => window.persistHeld);
+  // Let the held persist land, block every later primary write: only
+  // the journal can carry the second rename from here.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    let allowed = 1;
+    IDBObjectStore.prototype.put = function (value, k) {
+      if (k === 'store' && !allowed--) throw new DOMException('Test quota', 'QuotaExceededError');
+      return put.call(this, value, k);
+    };
+  });
+  await page.fill('#spaceName', 'Second rename');
+  await page.evaluate(() => window.releasePersist());
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces[Arbor.space.id].name === 'First rename', key);
+  await page.waitForFunction(k => Object.keys(localStorage)
+    .filter(name => name.startsWith(k + '.journal.'))
+    .some(name => localStorage.getItem(name).includes('Second rename')), key);
+  await page.close({ runBeforeUnload: false });
+  const reopened = await page.context().newPage();
+  await reopened.goto(url);
+  await editable(reopened);
+  assert.equal(await reopened.inputValue('#spaceName'), 'Second rename');
+});
+
+test('a journal updated during a held persist is not deleted (board #624)', { timeout: 90000 }, async t => {
+  const page = await example(t);
+  const writeJournal = name => page.evaluate(({ k, name }) => {
+    const store = JSON.parse(localStorage.getItem(k));
+    store.spaces[Arbor.space.id].name = name;
+    const text = JSON.stringify(store);
+    localStorage.setItem(k + '.journal.other', JSON.stringify(
+      { j: mirrorHash(text), s: [Arbor.space.id], f: {}, k: [], text }));
+  }, { k: key, name });
+  await writeJournal('Journal one');
+  await page.evaluate(() => {
+    const original = persistStore;
+    window.persistHeld = false;
+    persistStore = async text => {
+      if (!window.persistHeld) {
+        window.persistHeld = true;
+        await new Promise(resolve => { window.releasePersist = resolve; });
+      }
+      return original(text);
+    };
+  });
+  await page.fill('#spaceName', 'Trigger save');
+  await page.waitForFunction(() => window.persistHeld);
+  await writeJournal('Journal two');
+  await page.evaluate(() => window.releasePersist());
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces[Arbor.space.id].name === 'Trigger save', key);
+  await page.waitForTimeout(500);
+  assert.ok(await page.evaluate(k => localStorage.getItem(k + '.journal.other')?.includes('Journal two'), key),
+    'newer journal revision survives the save that adopted the older one');
+  await page.evaluate(() => saveNow());
+  assert.equal(await page.inputValue('#spaceName'), 'Journal two');
+  assert.equal(await page.evaluate(k => localStorage.getItem(k + '.journal.other'), key), null);
+});
+
+test('a journal-only first visit recovers at boot (board #624)', { timeout: 90000 }, async t => {
+  const context = await profile(t);
+  const page = await context.newPage();
+  await page.goto(url + 'fixture');
+  const space = { id: 's', name: 'Journal only space', rootId: 'root', oppositions: [],
+    nodes: { root: { id: 'root', title: 'Root', text: 'keep me', parents: [], children: [], x: 0, y: 0, created: 1 } } };
+  const text = JSON.stringify({ spaces: { s: space }, currentId: 's', order: ['s'], views: {}, helpHidden: true });
+  const mirrorHash = value => {
+    let a = 0x811c9dc5, b = 5381;
+    for (let i = 0; i < value.length; i++) {
+      const c = value.charCodeAt(i);
+      a = Math.imul(a ^ c, 16777619);
+      b = Math.imul(b, 33) ^ c;
+    }
+    return value.length + ':' + (a >>> 0).toString(36) + ':' + (b >>> 0).toString(36);
+  };
+  await page.evaluate(({ k, journal }) => localStorage.setItem(k + '.journal.other', journal),
+    { k: key, journal: JSON.stringify({ j: mirrorHash(text), s: ['s'], f: {}, k: [], text }) });
+  await page.goto(url);
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Journal only space');
+  await page.waitForFunction(k => localStorage.getItem(k + '.journal.other') === null, key);
+  assert.ok((await idbGet(page, 'store')).text.includes('Journal only space'));
+});
+
 test('a second tab follows edits and takes over without losing pending text', async t => {
   const first = await example(t);
   const second = await first.context().newPage();

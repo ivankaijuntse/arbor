@@ -542,10 +542,18 @@ async function persistStore(text) {
     warnStorageFull();
     return;
   }
+  let ownJournal = null;
+  try { ownJournal = localStorage.getItem(JOURNAL_PREFIX + journalTabId); } catch (e) { /* ignore */ }
   await dbSet(STORE_IDB_KEY, { text, saved: Date.now() });
   hasSaved = true;
   mirrorStore(text, decoded);
-  try { localStorage.removeItem(JOURNAL_PREFIX + journalTabId); } catch (e) { /* journal adoption is idempotent */ }
+  // Only the journal revision present when this save started is covered
+  // by it; a newer own journal written during the await stays.
+  try {
+    if (localStorage.getItem(JOURNAL_PREFIX + journalTabId) === ownJournal) {
+      localStorage.removeItem(JOURNAL_PREFIX + journalTabId);
+    }
+  } catch (e) { /* journal adoption is idempotent */ }
   tabChannel?.postMessage({ saved: true });   // other tabs merge from IndexedDB
   warnStorageFull();
   rememberStore(text);
@@ -606,10 +614,11 @@ function externalLocalStores(primaryText) {
     }
     for (const journalKey of keys) {
       try {
-        const journal = JSON.parse(localStorage.getItem(journalKey));
+        const journalValue = localStorage.getItem(journalKey);
+        const journal = JSON.parse(journalValue);
         if (!journal || journal.j !== mirrorHash(journal.text)) throw new Error('incomplete journal');
         found.push({ decoded: decodeStore(journal.text),
-          only: { s: journal.s || [], f: journal.f || {}, k: journal.k || [] }, journalKey });
+          only: { s: journal.s || [], f: journal.f || {}, k: journal.k || [] }, journalKey, journalValue });
       } catch (e) {
         try { localStorage.removeItem(journalKey); } catch (err) { /* ignore */ }
       }
@@ -740,11 +749,32 @@ async function loadPrimaryStore() {
     adoptLoadedStore(decoded, JSON.stringify(decoded));
     try {
       await persistStore(localText);
+      // Per-tab journals beside the mirror adopt on the boot save.
+      if (externalLocalStores(localText).some(external => external.journalKey)) {
+        pendingStorePersist = true;
+      }
     } catch (e) {
       storeBackend = 'local';
       toast('Arbor could not move your spaces to IndexedDB, so it is saving in localStorage. Large spaces may not save in this browser.');
     }
     return;
+  }
+  if (!localError) {
+    // No primary and no mirror, but a per-tab journal may be the only
+    // saved data (first visit closed before the initial IndexedDB
+    // write landed, board #624). Its full snapshot is the store; the
+    // boot save persists it and removes the journal keys.
+    const journals = externalLocalStores(null).filter(external => external.journalKey);
+    if (journals.length) {
+      adoptLoadedStore(journals[0].decoded, JSON.stringify(journals[0].decoded));
+      for (const journal of journals.slice(1)) {
+        adoptExternalStore(journal.decoded, JSON.parse(baseline), journal.only);
+      }
+      space = store.spaces[store.currentId];
+      hasSaved = false;   // primary is still missing until the boot save
+      pendingStorePersist = true;
+      return;
+    }
   }
   if (localError) {
     // localStorage blocked but IndexedDB works and is empty: start fresh

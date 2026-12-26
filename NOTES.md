@@ -47,7 +47,12 @@ and any remaining work. Keep the reference sections below current.
   Drive formats unchanged. Tests: space inserted during a held persist
   survives reload; blind fallback preserves IndexedDB-only spaces and
   adds its own; two tabs journaling with primary writes blocked both
-  survive. Tier B. Checks: scripts parse; unit/policy tests pass
+  survive. Re-review residuals, also fixed: any snapshot difference
+  during the persist await counts as unwritten even when the owned
+  space object is aliased into `remote`; journal keys are removed only
+  when their captured revision still matches (own and other tabs');
+  boot recovers per-tab journals with no primary/mirror (journal-only
+  first visit) and beside a migrating mirror. Tier B. Checks: scripts parse; unit/policy tests pass
   locally; CI Chrome regression tests on PR #124 are the check of
   record (no Chrome in the builder workspace).
 - **2026-12-25** — IndexedDB is the primary local store (board #612,

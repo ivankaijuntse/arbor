@@ -232,14 +232,25 @@ async function syncStore() {
       persistedText = JSON.stringify(remote);
       await persistStore(persistedText);
       for (const external of externals) {
-        if (external.journalKey) try { localStorage.removeItem(external.journalKey); } catch (e) { /* adopted already */ }
+        // Remove only the journal revision that was adopted: another tab
+        // may have journaled newer records during the persist await,
+        // outside the store lock (board #624).
+        if (external.journalKey) try {
+          if (localStorage.getItem(external.journalKey) === external.journalValue) {
+            localStorage.removeItem(external.journalKey);
+          }
+        } catch (e) { /* adopted already */ }
       }
       for (const [id, prior] of previousSpaces) {
         recordVersion(prior, remote.spaces[id]).catch(historyUnavailable);
       }
       if (store === live && JSON.stringify(live) !== snapshot) {
         const latePrevious = new Map();
-        lateDirty = applyLocal(JSON.parse(snapshot), live, latePrevious);
+        applyLocal(JSON.parse(snapshot), live, latePrevious);
+        // Any snapshot difference is unwritten, even when applyLocal
+        // sees no change because remote already aliases the live owned
+        // space object edited in place (board #624).
+        lateDirty = true;
         for (const [id, prior] of latePrevious) {
           recordVersion(prior, remote.spaces[id]).catch(historyUnavailable);
         }
