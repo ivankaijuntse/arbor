@@ -52,7 +52,18 @@ and any remaining work. Keep the reference sections below current.
   space object is aliased into `remote`; journal keys are removed only
   when their captured revision still matches (own and other tabs');
   boot recovers per-tab journals with no primary/mirror (journal-only
-  first visit) and beside a migrating mirror. Tier B. Checks: scripts parse; unit/policy tests pass
+  first visit) and beside a migrating mirror. Second re-review
+  residuals, also fixed: the initial localStorage migration now runs
+  under the store Web Lock and re-reads the primary/mirror inside it,
+  reconciling (adopting the migrated-and-edited primary, externals
+  included) instead of overwriting it with a stale boot snapshot;
+  recovery replacement (`replaceDamaged`: Restore this copy, file
+  restore, Start over) retires exactly the journal revisions captured
+  before its persist, so a superseded journal cannot be re-adopted
+  over the chosen copy on boot while a journal rewritten/newly
+  written during the persist (genuinely concurrent) survives.
+  Regression tests for both, including the concurrent-journal
+  preserve case. Tier B. Checks: scripts parse; unit/policy tests pass
   locally; CI Chrome regression tests on PR #124 are the check of
   record (no Chrome in the builder workspace).
 - **2026-12-25** — IndexedDB is the primary local store (board #612,
@@ -848,11 +859,18 @@ purpose (the owner asked for no arrows or curves).
   session, with a warning; with no mirror either it is a blind fallback
   whose marked saves adopt additively (board #624). Pagehide journals
   are per-tab `arbor.store.v1.journal.<tab id>` keys holding changed
-  records only, adopted and removed by the next boot/save. `rememberStore` updates a single
+  records only, adopted and removed by the next boot/save; journal
+  removal is revision-checked everywhere, so a newer concurrent
+  journal is never deleted by an older adoption/replacement. The
+  initial migration runs under the store Web Lock and re-reads the
+  primary/mirror inside it, so a tab booting while another migrated
+  and edited reconciles instead of overwriting with its stale
+  snapshot. `rememberStore` updates a single
   `lastGood` entry in IndexedDB. Never save the empty placeholder
   or initialize folder backups while `recovery` is set. `replaceDamaged` checks
-  that the primary record is unchanged under the store lock and asks for consent
-  before replacing it. Keep recovery data local and separate from `backupDir`.
+  that the primary record is unchanged under the store lock, asks for consent
+  before replacing it, and retires the journal revisions it captured
+  so they cannot be re-adopted over the chosen copy. Keep recovery data local and separate from `backupDir`.
 - **Back up** (top bar only; no spaces-menu duplicate since 2026-12-22) opens one menu with two
   independent automatic destinations, either or both at once, plus the two
   downloads below. Each shows its state there (change/resume/stop for the

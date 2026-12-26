@@ -528,6 +528,26 @@ function journalStore() {
     localStorage.setItem(JOURNAL_PREFIX + journalTabId, JSON.stringify(journal));
   } catch (e) { /* the async IndexedDB save is still attempted */ }
 }
+/* Snapshot every per-tab journal revision, then retire exactly those
+   revisions: a journal another tab rewrote (or newly wrote) after the
+   snapshot is a genuinely concurrent edit and must survive (board #624). */
+function journalEntries() {
+  const entries = new Map();
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k?.startsWith(JOURNAL_PREFIX)) entries.set(k, localStorage.getItem(k));
+    }
+  } catch (e) { /* journals are best-effort */ }
+  return entries;
+}
+function retireJournals(entries) {
+  for (const [k, value] of entries) {
+    try {
+      if (localStorage.getItem(k) === value) localStorage.removeItem(k);
+    } catch (e) { /* boot adoption is idempotent */ }
+  }
+}
 async function persistStore(text) {
   const decoded = decodeStore(text);
   if (storeBackend === 'local') {
@@ -748,11 +768,57 @@ async function loadPrimaryStore() {
     }
     adoptLoadedStore(decoded, JSON.stringify(decoded));
     try {
-      await persistStore(localText);
-      // Per-tab journals beside the mirror adopt on the boot save.
-      if (externalLocalStores(localText).some(external => external.journalKey)) {
-        pendingStorePersist = true;
-      }
+      // Migrate under the store Web Lock and re-read inside it: another
+      // tab may have migrated and edited while this tab was booting,
+      // and persisting the stale localText would overwrite its primary
+      // (board #624). Reconcile with whatever is current instead.
+      const migrate = async () => {
+        const record = await dbGet(STORE_IDB_KEY);
+        const primaryText = record == null ? null
+          : typeof record.text === 'string' ? record.text : '';
+        if (primaryText !== null) {
+          let primary;
+          try { primary = decodeStore(primaryText); } catch (e) {
+            recovery = { text: primaryText, primaryText,
+              copy: { text: localText, saved: Date.now() } };
+            hasSaved = true;
+            return;
+          }
+          adoptLoadedStore(primary, JSON.stringify(primary));
+          const externals = externalLocalStores(primaryText);
+          if (externals.length) {
+            for (const external of externals) {
+              adoptExternalStore(external.decoded, JSON.parse(baseline), external.only);
+            }
+            space = store.spaces[store.currentId];
+            pendingStorePersist = true;
+          } else {
+            let mirror = null;
+            try { mirror = localStorage.getItem(STORE_KEY); } catch (e) { /* ignore */ }
+            if (mirror === null) mirrorStore(primaryText, primary);
+            rememberStore(primaryText);
+          }
+          return;
+        }
+        let freshLocal = null;
+        try { freshLocal = localStorage.getItem(STORE_KEY); } catch (e) { /* keep localText */ }
+        if (freshLocal !== null && freshLocal !== localText) {
+          try { decoded = decodeStore(freshLocal); } catch (e) {
+            recovery = { text: freshLocal, primaryText: null, localText: freshLocal };
+            hasSaved = true;
+            return;
+          }
+          localText = freshLocal;
+          adoptLoadedStore(decoded, JSON.stringify(decoded));
+        }
+        await persistStore(localText);
+        // Per-tab journals beside the mirror adopt on the boot save.
+        if (externalLocalStores(localText).some(external => external.journalKey)) {
+          pendingStorePersist = true;
+        }
+      };
+      if (navigator.locks) await navigator.locks.request(STORE_KEY, migrate);
+      else await migrate();
     } catch (e) {
       storeBackend = 'local';
       toast('Arbor could not move your spaces to IndexedDB, so it is saving in localStorage. Large spaces may not save in this browser.');
@@ -861,7 +927,13 @@ async function replaceDamaged(text, action) {
           && localStorage.getItem(STORE_KEY) !== recovery.localText)) {
       throw new Error('The save changed in another tab. Choose Try again to reload it.');
     }
+    // The chosen copy supersedes every journal revision present now:
+    // left intact, boot would re-adopt them over it after the reload.
+    // A journal rewritten or newly written during the persist await is
+    // a genuinely concurrent edit and stays (board #624).
+    const journals = journalEntries();
     await persistStore(text);
+    retireJournals(journals);
   };
   if (navigator.locks) await navigator.locks.request(STORE_KEY, replace);
   else await replace();

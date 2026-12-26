@@ -178,6 +178,17 @@ const idbPut = (page, k, value) => page.evaluate(({ k, value }) => new Promise((
   };
 }), { k, value });
 
+// Same hash the app stamps on pagehide journals (js/backup.js mirrorHash).
+const journalHash = value => {
+  let a = 0x811c9dc5, b = 5381;
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    a = Math.imul(a ^ c, 16777619);
+    b = Math.imul(b, 33) ^ c;
+  }
+  return value.length + ':' + (a >>> 0).toString(36) + ':' + (b >>> 0).toString(36);
+};
+
 async function menu(page, name) {
   await page.click('#spacesBtn');
   await page.getByRole('menuitem', { name }).click();
@@ -595,6 +606,137 @@ test('a journal-only first visit recovers at boot (board #624)', { timeout: 9000
   assert.equal(await page.inputValue('#spaceName'), 'Journal only space');
   await page.waitForFunction(k => localStorage.getItem(k + '.journal.other') === null, key);
   assert.ok((await idbGet(page, 'store')).text.includes('Journal only space'));
+});
+
+test('initial migration waits for the store lock and reconciles a migrated primary (board #624)', { timeout: 90000 }, async t => {
+  const context = await profile(t);
+  const page = await context.newPage();
+  await page.goto(url + 'fixture');
+  const space = name => ({ id: 's', name, rootId: 'root', oppositions: [],
+    nodes: { root: { id: 'root', title: 'Root', text: 'keep me', parents: [], children: [], x: 0, y: 0, created: 1 } } });
+  const storeText = name => JSON.stringify(
+    { spaces: { s: space(name) }, currentId: 's', order: ['s'], views: {}, helpHidden: true });
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('arbor', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('kv');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => { open.result.close(); resolve(); };
+  }));
+  await page.evaluate(({ k, text }) => localStorage.setItem(k, text),
+    { k: key, text: storeText('Original space') });
+  // Hold the store lock as a tab mid-migration/save would: this tab's
+  // boot migration must wait instead of persisting its stale snapshot.
+  await page.evaluate(k => {
+    navigator.locks.request(k, async () => {
+      window.lockAcquired = true;
+      await new Promise(resolve => { window.releaseLock = resolve; });
+    });
+  }, key);
+  await page.waitForFunction(() => window.lockAcquired);
+  const tab = await context.newPage();
+  await tab.goto(url);
+  await tab.waitForTimeout(700);
+  assert.equal(await idbGet(page, 'store'), null, 'migration waits for the store lock');
+  assert.equal(await tab.evaluate(() => document.body.inert), true);
+  // Meanwhile the other tab migrated and edited: its primary (and no
+  // mirror, as after a large edit) is what this tab must reconcile with.
+  await idbPut(page, 'store', { text: storeText('Edited after migration'), saved: 1 });
+  await page.evaluate(k => { localStorage.removeItem(k); localStorage.removeItem(k + '.mirror'); }, key);
+  await page.evaluate(() => window.releaseLock());
+  await editable(tab);
+  assert.equal(await tab.inputValue('#spaceName'), 'Edited after migration');
+  assert.ok((await idbGet(page, 'store')).text.includes('Edited after migration'));
+});
+
+test('restoring a copy retires a superseded journal instead of re-adopting it (board #624)', { timeout: 90000 }, async t => {
+  const page = await example(t);
+  const id = await page.evaluate(() => Arbor.space.id);
+  const name = await page.inputValue('#spaceName');
+  await page.waitForFunction(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('arbor');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const read = db.transaction('kv').objectStore('kv').get('lastGood');
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => resolve(!!JSON.parse(read.result?.text || '{}').spaces?.[Arbor.space.id]?.rootId);
+      db.close();
+    };
+  }));
+  const mirror = JSON.parse(await page.evaluate(k => localStorage.getItem(k), key));
+  mirror.spaces[id].name = 'Superseded journal';
+  const text = JSON.stringify(mirror);
+  const journal = JSON.stringify({ j: journalHash(text), s: [id], f: {}, k: [], text });
+  await page.goto(url + 'fixture');
+  await page.evaluate(({ k, journal }) => {
+    localStorage.setItem(k, '{damaged');
+    localStorage.setItem(k + '.journal.other', journal);
+  }, { k: key, journal });
+  await idbPut(page, 'store', { text: '{damaged', saved: 1 });
+  await page.goto(url);
+  await page.waitForSelector('#recoverCopy:visible');
+  page.once('dialog', dialog => dialog.accept());
+  await Promise.all([page.waitForEvent('load'), page.click('#recoverCopy')]);
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), name, 'the chosen copy wins over the journal');
+  assert.equal(await page.evaluate(k => localStorage.getItem(k + '.journal.other'), key), null);
+  assert.ok(!(await idbGet(page, 'store')).text.includes('Superseded journal'));
+});
+
+test('a journal rewritten during a restore persist is preserved (board #624)', { timeout: 90000 }, async t => {
+  const page = await example(t);
+  const id = await page.evaluate(() => Arbor.space.id);
+  await page.waitForFunction(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('arbor');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const read = db.transaction('kv').objectStore('kv').get('lastGood');
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => resolve(!!JSON.parse(read.result?.text || '{}').spaces?.[Arbor.space.id]?.rootId);
+      db.close();
+    };
+  }));
+  const mirror = JSON.parse(await page.evaluate(k => localStorage.getItem(k), key));
+  const journalFor = name => {
+    const store = JSON.parse(JSON.stringify(mirror));
+    store.spaces[id].name = name;
+    const text = JSON.stringify(store);
+    return JSON.stringify({ j: journalHash(text), s: [id], f: {}, k: [], text });
+  };
+  await page.goto(url + 'fixture');
+  await page.evaluate(({ k, journal }) => {
+    localStorage.setItem(k, '{damaged');
+    localStorage.setItem(k + '.journal.other', journal);
+  }, { k: key, journal: journalFor('Superseded journal') });
+  await idbPut(page, 'store', { text: '{damaged', saved: 1 });
+  await page.goto(url);
+  await page.waitForSelector('#recoverCopy:visible');
+  await page.evaluate(() => {
+    const original = persistStore;
+    window.persistHeld = false;
+    persistStore = async text => {
+      if (!window.persistHeld) {
+        window.persistHeld = true;
+        await new Promise(resolve => { window.releasePersist = resolve; });
+      }
+      return original(text);
+    };
+  });
+  page.once('dialog', dialog => dialog.accept());
+  await page.click('#recoverCopy');
+  await page.waitForFunction(() => window.persistHeld);
+  // Another tab journals a genuinely newer edit while the restore is
+  // in flight: retiring the captured revision must not delete it.
+  await page.evaluate(({ k, journal }) => localStorage.setItem(k + '.journal.other', journal),
+    { k: key, journal: journalFor('Concurrent journal') });
+  const loaded = page.waitForEvent('load');
+  await page.evaluate(() => window.releasePersist());
+  await loaded;
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Concurrent journal');
+  await page.waitForFunction(k => localStorage.getItem(k + '.journal.other') === null, key);
+  assert.ok((await idbGet(page, 'store')).text.includes('Concurrent journal'));
 });
 
 test('a second tab follows edits and takes over without losing pending text', async t => {
