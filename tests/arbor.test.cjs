@@ -411,7 +411,10 @@ test('a blind localStorage fallback cannot delete IndexedDB-only spaces (board #
   const context = await profile(t);
   const page = await context.newPage();
   // IndexedDB holds two spaces and there is no localStorage mirror, as
-  // with a store too large to mirror.
+  // with a store too large to mirror. Visit the app first so the
+  // database and its kv store exist before seeding the record.
+  await page.goto(url);
+  await editable(page);
   await page.goto(url + 'fixture');
   const space = (id, name) => ({ id, name, rootId: 'root', oppositions: [],
     nodes: { root: { id: 'root', title: 'Root', text: name, parents: [], children: [], x: 0, y: 0, created: 1 } } });
