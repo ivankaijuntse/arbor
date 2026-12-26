@@ -573,14 +573,22 @@ addEventListener('pagehide', () => {
   // (board #612); the debounced save and visibilitychange handler have
   // normally persisted already, so this is the last-chance flush.
   clearTimeout(saveTimer);
-  if (!readOnly()) saveNow();
+  if (!readOnly()) {
+    store.views[space.id] = { ...view };
+    journalStore();
+    saveNow();
+  }
   session?.release?.();
   session?.wait?.abort();
   session = null;
 });
 addEventListener('pageshow', e => { if (e.persisted) enterSpace(); });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && !readOnly()) saveNow();
+  if (document.hidden && !readOnly()) {
+    store.views[space.id] = { ...view };
+    journalStore();
+    saveNow();
+  }
   if (!document.hidden && watching) requestEditor(false);
 });
 

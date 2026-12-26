@@ -488,6 +488,38 @@ function mirrorStore(text, decoded) {
     try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(MIRROR_MARKER_KEY); } catch (err) { /* ignore */ }
   }
 }
+/* Synchronous last-chance journal for small stores: IndexedDB writes
+   are async, so an edit followed immediately by closing/reloading the
+   tab could die before the transaction lands (the old localStorage
+   save was synchronous). On pagehide/visibility-hidden the current
+   store is written to the localStorage mirror slot with a journal
+   marker naming only the records changed since the baseline; the
+   next boot/save adopts exactly those (adoptExternalStore) and then
+   persists to IndexedDB. If the IndexedDB save does land, its mirror
+   write replaces the journal. Large stores cannot journal here and
+   rely on the debounced/visibility saves having landed. */
+function journalStore() {
+  if (storeBackend === 'local') return;
+  try {
+    const text = JSON.stringify(store);
+    if (text === baseline || text.length > MIRROR_MAX_CHARS) return;
+    const before = JSON.parse(baseline);
+    const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
+    const ids = field => [...new Set([...Object.keys(before[field]), ...Object.keys(store[field])])]
+      .filter(id => changed(before[field][id], store[field][id]));
+    const f = {};
+    for (const field of ['views', 'autoTidy', 'spaceThemes', 'spaceFolders', 'collapsedFolders', 'panelSizes']) {
+      const list = ids(field);
+      if (list.length) f[field] = list;
+    }
+    const marker = { j: mirrorHash(text), p: localStorage.getItem(MIRROR_MARKER_KEY),
+      s: ids('spaces'), f,
+      k: ['theme', 'helpHidden', 'backup', 'advanced', 'folders', 'order', 'currentId']
+        .filter(key => changed(before[key], store[key])) };
+    localStorage.setItem(MIRROR_MARKER_KEY, JSON.stringify(marker));
+    localStorage.setItem(STORE_KEY, text);
+  } catch (e) { /* the async IndexedDB save is still attempted */ }
+}
 async function persistStore(text) {
   const decoded = decodeStore(text);
   if (storeBackend === 'local') {
@@ -517,10 +549,17 @@ function externalLocalStore(primaryText) {
   let local;
   try { local = localStorage.getItem(STORE_KEY); } catch (e) { return null; }
   if (!local || local === primaryText) return null;
+  let only = null;
   try {
-    if (localStorage.getItem(MIRROR_MARKER_KEY) === mirrorHash(local)) return null;
-  } catch (e) { /* no marker: treat as external */ }
-  try { return decodeStore(local); } catch (e) {
+    const marker = localStorage.getItem(MIRROR_MARKER_KEY);
+    if (marker === mirrorHash(local)) return null;
+    const journal = marker && marker.startsWith('{') ? JSON.parse(marker) : null;
+    if (journal) {
+      if (journal.j === mirrorHash(local)) only = journal;
+      else if (journal.p === mirrorHash(local)) return null;   // journal write never landed
+    }
+  } catch (e) { /* no usable marker: treat as external */ }
+  try { return { decoded: decodeStore(local), only }; } catch (e) {
     // A corrupt mirror never shadows a readable primary.
     if (primaryText !== null) {
       try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(MIRROR_MARKER_KEY); } catch (err) { /* ignore */ }
@@ -532,10 +571,13 @@ function externalLocalStore(primaryText) {
    changed the same record since `before`; the normal merge in
    syncStore then persists the result to IndexedDB. Navigation
    (currentId, panel position) is never adopted. */
-function adoptExternalStore(external, before) {
+function adoptExternalStore(external, before, only = null) {
   const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
   for (const field of ['spaces', 'views', 'autoTidy', 'spaceThemes', 'spaceFolders', 'collapsedFolders', 'panelSizes']) {
     for (const id of new Set([...Object.keys(before[field]), ...Object.keys(external[field])])) {
+      // A pagehide journal (below) adopts only the records this tab
+      // actually changed, so it cannot revert another tab's newer work.
+      if (only && !(field === 'spaces' ? only.s : only.f?.[field])?.includes(id)) continue;
       if (changed(before[field][id], store[field][id])) continue;
       if (!changed(before[field][id], external[field][id])) continue;
       if (Object.hasOwn(external[field], id)) store[field][id] = external[field][id];
@@ -543,6 +585,7 @@ function adoptExternalStore(external, before) {
     }
   }
   for (const key of ['theme', 'helpHidden', 'backup', 'advanced', 'folders', 'order']) {
+    if (only && !only.k?.includes(key)) continue;
     if (!changed(before[key], store[key]) && changed(before[key], external[key])) store[key] = external[key];
   }
   store.order = [...new Set([...store.order, ...Object.keys(store.spaces)])].filter(id => store.spaces[id]);
@@ -580,7 +623,7 @@ async function loadPrimaryStore() {
     adoptLoadedStore(decoded, JSON.stringify(decoded));
     const external = externalLocalStore(idbText);
     if (external) {
-      adoptExternalStore(external, JSON.parse(baseline));
+      adoptExternalStore(external.decoded, JSON.parse(baseline), external.only);
       space = store.spaces[store.currentId];
       pendingStorePersist = true;
     } else {

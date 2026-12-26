@@ -291,7 +291,7 @@ test('a space over 5 MiB saves locally in IndexedDB and survives reload', async 
   }));
   assert.equal(await page.locator('#saveWarning').isVisible(), false);
   // Too large for the localStorage mirror, which must not keep a stale copy.
-  assert.equal(await page.evaluate(k => localStorage.getItem(k), key), null);
+  await page.waitForFunction(k => localStorage.getItem(k) === null, key);
   await page.fill('#spaceName', 'Large_space');
   await page.waitForFunction(() => new Promise((resolve, reject) => {
     const open = indexedDB.open('arbor', 1);
@@ -2649,6 +2649,7 @@ test('importing a folder of documents makes an unconnected-notes space', async t
   }, key);
 
   // Dropping documents imports them too; a single one names the space.
+  await editable(page);
   await page.evaluate(() => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File(['Dropped body.'], 'Dropped.txt', { type: 'text/plain' }));

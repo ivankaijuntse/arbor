@@ -123,12 +123,14 @@ function saveNow() {
 // differences since our last sync, so closing an idle tab cannot revert edits.
 async function syncStore() {
   if (starting || recovery) return false;
-  let text, remote, external = null;
+  let text, remote, external = null, externalOnly = null;
   try {
     text = await readPrimaryStoreText();
     if (text === null && hasSaved) throw new Error('Missing browser save');
     if (text !== null) remote = decodeStore(text);
-    external = externalLocalStore(text);
+    const found = externalLocalStore(text);
+    external = found?.decoded || null;
+    externalOnly = found?.only || null;
   } catch (e) {
     if (text === undefined) return saveFailed();
     recovery = { text };
@@ -149,7 +151,7 @@ async function syncStore() {
     // A write by an older Arbor version (localStorage only) is adopted
     // where this tab has not changed the same record, then persisted to
     // IndexedDB below; dirty forces the mirror/marker to normalize.
-    if (external) adoptExternalStore(external, before);
+    if (external) adoptExternalStore(external, before, externalOnly);
     let dirty = !!external;
     const previousSpaces = new Map();
     function merge(old, local, latest, key, owned = false) {
