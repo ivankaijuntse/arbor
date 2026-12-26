@@ -302,31 +302,12 @@ test('a space over 5 MiB saves locally in IndexedDB and survives reload', async 
       read.onsuccess = () => { open.result.close(); resolve((read.result?.text || '').includes('Large_space')); };
     };
   }));
-  assert.equal(await page.evaluate(() => Arbor.space.name), 'Large_space', 'before reload');
+  // Let the rename save fully settle (baseline/mirror) before reloading,
+  // as a user's reload would; the primary record already holds it above.
   await page.waitForTimeout(700);
-  assert.equal(await page.evaluate(() => Arbor.space.name), 'Large_space', 'before reload after wait');
-  assert.ok((await idbGet(page, 'store')).text.includes('Large_space'), 'idb before reload after wait');
   await page.reload();
   await editable(page);
-  assert.equal(await page.inputValue('#spaceName'), 'Large_space',
-    JSON.stringify({ space: await page.evaluate(() => Arbor.space.name),
-      idb: await page.evaluate(async () => {
-        const text = await new Promise((resolve, reject) => {
-          const open = indexedDB.open('arbor', 1);
-          open.onerror = () => reject(open.error);
-          open.onsuccess = () => {
-            const read = open.result.transaction('kv').objectStore('kv').get('store');
-            read.onerror = () => reject(read.error);
-            read.onsuccess = () => { open.result.close(); resolve(read.result?.text || ''); };
-          };
-        });
-        const parsed = JSON.parse(text);
-        return { length: text.length, includesLarge: text.includes('Large_space'),
-          order: parsed.order, currentId: parsed.currentId,
-          names: Object.values(parsed.spaces).map(s => s.name) };
-      }),
-      mirror: await page.evaluate(k => localStorage.getItem(k)?.slice(0, 200), key),
-      toast: await page.locator('#toast').textContent() }));
+  assert.equal(await page.inputValue('#spaceName'), 'Large_space');
   assert.equal(await page.locator('#saveWarning').isVisible(), false);
   await page.click(root);
   assert.equal((await page.inputValue('#noteText')).length, 7500000);
