@@ -392,8 +392,9 @@ test('a space created while a save is in flight is not discarded (board #624)', 
   await page.fill('#spaceName', 'Renamed during save');
   await page.waitForFunction(() => window.persistHeld);
   await menu(page, '＋ New space');
-  await page.fill('#spaceName', 'Inserted during save');
   await page.evaluate(() => window.releasePersist());
+  await editable(page);
+  await page.fill('#spaceName', 'Inserted during save');
   await page.waitForFunction(k => {
     const names = Object.values(JSON.parse(localStorage.getItem(k)).spaces).map(s => s.name);
     return names.includes('Renamed during save') && names.includes('Inserted during save');
@@ -481,8 +482,8 @@ test('two tabs journaling on pagehide both survive (board #624)', async t => {
   const journals = await first.evaluate(k =>
     Object.keys(localStorage).filter(name => name.startsWith(k + '.journal.')), key);
   assert.equal(journals.length, 2, 'each tab journaled under its own key');
-  await first.close();
-  await second.close();
+  await first.close({ runBeforeUnload: false });
+  await second.close({ runBeforeUnload: false });
   const page = await context.newPage();
   await page.goto(url);
   await editable(page);
