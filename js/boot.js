@@ -53,6 +53,7 @@ async function boot() {
   // before anything becomes editable. The synchronous localStorage read
   // in js/store.js was only a placeholder/mirror.
   await loadPrimaryStore();
+  bootHadSaved = hasSaved;
   refreshStorageEstimate();
   applyTheme();
   starting = false;

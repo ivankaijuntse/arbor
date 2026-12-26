@@ -19,6 +19,7 @@ const STORE_KEY = 'arbor.store.v1';
 let store, recovery = null, starting = true, hasSaved = false;
 let storeBackend = 'idb';   // 'local' only when IndexedDB is unavailable at boot
 let pendingStorePersist = false;   // boot merged an external write; save once editable
+let bootHadSaved = false;   // a saved store existed at boot, before any save this visit
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 function decodeStore(text) {
   const raw = JSON.parse(text);

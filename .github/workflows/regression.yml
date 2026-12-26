@@ -28,6 +28,6 @@ jobs:
         run: |
           set -o pipefail
           npm --prefix tests test 2>&1 | tee /tmp/test.log || {
-            grep -E -A 12 "✖ .*\(|AssertionError|Timeout" /tmp/test.log | head -140 | while IFS= read -r line; do echo "::error::$line"; done
+            python3 -c "import pathlib; t=pathlib.Path('/tmp/test.log').read_text(errors='replace'); i=t.rfind('failing tests:'); s=t[i:] if i>=0 else t[-3000:]; print('::error::'+s[:6000].replace('%','%25').replace(chr(13),'%0D').replace(chr(10),'%0A'))"
             exit 1
           }
