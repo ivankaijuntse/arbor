@@ -25,4 +25,9 @@ jobs:
       - name: Install test tools
         run: npm --prefix tests ci --ignore-scripts --no-audit --no-fund
       - name: Run against the checked-out app
-        run: npm --prefix tests test
+        run: |
+          set -o pipefail
+          npm --prefix tests test 2>&1 | tee /tmp/test.log || {
+            grep -E "not ok|✖|AssertionError|Timeout|error:" /tmp/test.log | head -60 | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          }
