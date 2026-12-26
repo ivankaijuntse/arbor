@@ -302,6 +302,10 @@ test('a space over 5 MiB saves locally in IndexedDB and survives reload', async 
       read.onsuccess = () => { open.result.close(); resolve((read.result?.text || '').includes('Large_space')); };
     };
   }));
+  assert.equal(await page.evaluate(() => Arbor.space.name), 'Large_space', 'before reload');
+  await page.waitForTimeout(700);
+  assert.equal(await page.evaluate(() => Arbor.space.name), 'Large_space', 'before reload after wait');
+  assert.ok((await idbGet(page, 'store')).text.includes('Large_space'), 'idb before reload after wait');
   await page.reload();
   await editable(page);
   assert.equal(await page.inputValue('#spaceName'), 'Large_space',
