@@ -304,7 +304,11 @@ test('a space over 5 MiB saves locally in IndexedDB and survives reload', async 
   }));
   await page.reload();
   await editable(page);
-  assert.equal(await page.inputValue('#spaceName'), 'Large_space');
+  assert.equal(await page.inputValue('#spaceName'), 'Large_space',
+    JSON.stringify({ space: await page.evaluate(() => Arbor.space.name),
+      idb: (await idbGet(page, 'store'))?.text.slice(0, 200),
+      mirror: await page.evaluate(k => localStorage.getItem(k)?.slice(0, 200), key),
+      toast: await page.locator('#toast').textContent() }));
   assert.equal(await page.locator('#saveWarning').isVisible(), false);
   await page.click(root);
   assert.equal((await page.inputValue('#noteText')).length, 7500000);

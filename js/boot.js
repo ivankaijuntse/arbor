@@ -54,6 +54,7 @@ async function boot() {
   // in js/store.js was only a placeholder/mirror.
   await loadPrimaryStore();
   bootHadSaved = hasSaved;
+  if (bootHadSaved) markTutorialSeen();
   refreshStorageEstimate();
   applyTheme();
   starting = false;
