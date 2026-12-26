@@ -131,17 +131,16 @@ $('#tutorialDialog').addEventListener('keydown', e => {
 });
 
 /* Auto-show only on a genuine first visit: no tutorial record and no
-   saved store when the page loaded (hasSaved, set by loadStore). A
+   saved store when the page loaded. The primary store loads async
+   from IndexedDB (board #612), so decide after boot from bootHadSaved
+   (hasSaved alone flips true on the first save of a fresh visit). A
    returning browser is marked seen instead of being interrupted; a
-   shared link or recovery is left alone so neither is covered. Wait
-   for boot to finish (it inerts the body) before opening. */
-if (!tutorialSeen()) {
-  if (hasSaved) markTutorialSeen();
-  else if (!recovery && !location.hash.startsWith(SpaceCodec.LINK_PREFIX)) {
-    const waitForBoot = setInterval(() => {
-      if (starting || document.body.inert) return;
-      clearInterval(waitForBoot);
-      if (!recovery && !preview) openTutorial();
-    }, 100);
-  }
+   shared link or recovery is left alone so neither is covered. */
+if (!tutorialSeen() && !location.hash.startsWith(SpaceCodec.LINK_PREFIX)) {
+  const waitForBoot = setInterval(() => {
+    if (starting || document.body.inert) return;
+    clearInterval(waitForBoot);
+    if (bootHadSaved) markTutorialSeen();
+    else if (!recovery && !preview) openTutorial();
+  }, 100);
 }

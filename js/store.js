@@ -3,9 +3,24 @@
 // js/*.js (one scope, split by section). See NOTES.md Code map.
 'use strict';
 
-/* ---------- Local persistence ---------- */
+/* ---------- Local persistence ----------
+   The primary store lives in IndexedDB (`store` in the `arbor`/`kv`
+   database, see js/backup.js), whose quota is far above the ~5-10 MiB
+   localStorage ceiling that used to cap space size (board #612).
+   localStorage `arbor.store.v1` is now only a best-effort mirror of
+   small stores (theme before paint, older Arbor versions, fallback
+   when IndexedDB is unavailable); a hash marker beside it tells our
+   mirror apart from a write by an older version, which is merged in
+   rather than overwritten. Boot (js/boot.js) loads the primary
+   asynchronously and migrates a pre-#612 localStorage store with no
+   manual step; until then the synchronous read below is a placeholder
+   (the page is inert) or the fallback copy. */
 const STORE_KEY = 'arbor.store.v1';
 let store, recovery = null, starting = true, hasSaved = false;
+let storeBackend = 'idb';   // 'local' only when IndexedDB is unavailable at boot
+let blindFallback = false;   // local fallback started with no mirror: it cannot see IndexedDB spaces (board #624)
+let pendingStorePersist = false;   // boot merged an external write; save once editable
+let bootHadSaved = false;   // a saved store existed at boot, before any save this visit
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 function decodeStore(text) {
   const raw = JSON.parse(text);
@@ -88,27 +103,33 @@ function save(edited = false) {
   saveTimer = setTimeout(saveNow, 250);
   scheduleBackup();
 }
+let saveChain = Promise.resolve();
 function saveNow() {
   clearTimeout(saveTimer);
   if (starting || recovery) return Promise.resolve(false);
   if (!readOnly()) store.views[space.id] = { ...view };
-  return navigator.locks ? navigator.locks.request(STORE_KEY, async () => {
-    const ok = syncStore();
+  // Chain saves in this tab (IndexedDB writes are async now) and hold the
+  // store Web Lock across read/merge/write so tabs cannot interleave.
+  const run = () => navigator.locks ? navigator.locks.request(STORE_KEY, async () => {
+    const ok = await syncStore();
     // Let the browser publish this task's localStorage changes before the next writer.
     await new Promise(resolve => setTimeout(resolve, 0));
     return ok;
-  }).catch(saveFailed) : Promise.resolve(syncStore());
+  }) : syncStore();
+  saveChain = saveChain.then(run, run).catch(saveFailed);
+  return saveChain;
 }
 
 // Serialize read/merge/write across editors of different spaces. Only apply
 // differences since our last sync, so closing an idle tab cannot revert edits.
-function syncStore() {
+async function syncStore() {
   if (starting || recovery) return false;
-  let text, remote;
+  let text, remote, externals = [];
   try {
-    text = localStorage.getItem(STORE_KEY);
+    text = await readPrimaryStoreText();
     if (text === null && hasSaved) throw new Error('Missing browser save');
     if (text !== null) remote = decodeStore(text);
+    externals = externalLocalStores(text);
   } catch (e) {
     if (text === undefined) return saveFailed();
     recovery = { text };
@@ -116,76 +137,123 @@ function syncStore() {
     return false;
   }
   try {
-    if (!remote) {
+    if (!remote && !externals.length) {
       const initial = JSON.stringify(store);
-      persistStore(initial);
+      await persistStore(initial);
       baseline = initial;
-      return savedLocally();
+      const ok = savedLocally();
+      // Edits made while the first save was in flight are not in it:
+      // journal them and save again instead of calling them saved.
+      if (JSON.stringify(store) !== initial) { journalStore(); save(true); }
+      return ok;
     }
+    if (!remote) remote = externals[0].decoded;
     hasSaved = true;
     const before = JSON.parse(baseline);
     const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
-    let dirty = false;
+    // Writes by an older Arbor version (localStorage only), per-tab
+    // pagehide journals and blind-fallback saves are adopted where this
+    // tab has not changed the same record, then persisted to IndexedDB
+    // below; dirty forces the mirror/marker to normalize.
+    for (const external of externals) adoptExternalStore(external.decoded, before, external.only);
+    let dirty = !!externals.length;
     const previousSpaces = new Map();
-    function merge(old, local, latest, key, owned = false) {
-      if (!changed(owned ? latest[key] : old[key], local[key])) return;
-      if (Object.hasOwn(local, key)) latest[key] = local[key];
-      else delete latest[key];
-      dirty = true;
-    }
-    for (const field of ['spaces', 'views', 'autoTidy', 'spaceThemes', 'spaceFolders', 'collapsedFolders']) {
-      for (const id of new Set([...Object.keys(before[field]), ...Object.keys(store[field])])) {
-        // Only the editor can change this record. If a concurrent save of
-        // another space observed an older storage snapshot, keep our edit.
-        const owned = !readOnly() && session?.release && id === space.id && remote.spaces[id];
-        if (field === 'spaces' && (owned || changed(before.spaces[id], store.spaces[id]))) {
-          const previous = remote.spaces[id];
-          if (previous && changed(previous, store.spaces[id])) {
-            previousSpaces.set(id, { ...previous, settings: shareSettings(previous, remote) });
-          }
-        }
-        merge(before[field], store[field], remote[field], id, owned);
-      }
-    }
-    // Folders merge per ID so concurrent folder edits in two tabs both survive.
-    {
-      const byId = list => new Map((list || []).map(f => [f.id, f]));
-      const oldF = byId(before.folders), localF = byId(store.folders), remoteF = byId(remote.folders);
-      for (const id of new Set([...oldF.keys(), ...localF.keys()])) {
-        if (!changed(oldF.get(id), localF.get(id))) continue;
-        if (localF.has(id)) remoteF.set(id, localF.get(id)); else remoteF.delete(id);
+    // Apply `local`'s differences since `before` onto `remote`. Run once
+    // for the merge, and again after the persist await for any edits
+    // made while it was in flight (board #624).
+    function applyLocal(before, local, previousSpaces) {
+      let dirty = false;
+      function merge(old, local, latest, key, owned = false) {
+        if (!changed(owned ? latest[key] : old[key], local[key])) return;
+        if (Object.hasOwn(local, key)) latest[key] = local[key];
+        else delete latest[key];
         dirty = true;
       }
-      // A local folder reorder (or a reorder adopted from Drive) wins over
-      // the stored order; folders only the other tab knows stay appended.
-      const localSeq = store.folders.map(f => f.id), beforeSeq = (before.folders || []).map(f => f.id);
-      if (JSON.stringify(localSeq) !== JSON.stringify(beforeSeq)) {
-        const ordered = localSeq.filter(id => remoteF.has(id)).map(id => remoteF.get(id));
-        for (const f of remoteF.values()) if (!localSeq.includes(f.id)) ordered.push(f);
-        if (JSON.stringify(ordered) !== JSON.stringify(remote.folders)) dirty = true;
-        remote.folders = ordered;
-      } else remote.folders = [...remoteF.values()];
+      for (const field of ['spaces', 'views', 'autoTidy', 'spaceThemes', 'spaceFolders', 'collapsedFolders']) {
+        for (const id of new Set([...Object.keys(before[field]), ...Object.keys(local[field])])) {
+          // Only the editor can change this record. If a concurrent save of
+          // another space observed an older storage snapshot, keep our edit.
+          const owned = !readOnly() && session?.release && id === space.id && remote.spaces[id];
+          if (field === 'spaces' && (owned || changed(before.spaces[id], local.spaces[id]))) {
+            const previous = remote.spaces[id];
+            if (previous && changed(previous, local.spaces[id])) {
+              previousSpaces.set(id, { ...previous, settings: shareSettings(previous, remote) });
+            }
+          }
+          merge(before[field], local[field], remote[field], id, owned);
+        }
+      }
+      // Folders merge per ID so concurrent folder edits in two tabs both survive.
+      {
+        const byId = list => new Map((list || []).map(f => [f.id, f]));
+        const oldF = byId(before.folders), localF = byId(local.folders), remoteF = byId(remote.folders);
+        for (const id of new Set([...oldF.keys(), ...localF.keys()])) {
+          if (!changed(oldF.get(id), localF.get(id))) continue;
+          if (localF.has(id)) remoteF.set(id, localF.get(id)); else remoteF.delete(id);
+          dirty = true;
+        }
+        // A local folder reorder (or a reorder adopted from Drive) wins over
+        // the stored order; folders only the other tab knows stay appended.
+        const localSeq = local.folders.map(f => f.id), beforeSeq = (before.folders || []).map(f => f.id);
+        if (JSON.stringify(localSeq) !== JSON.stringify(beforeSeq)) {
+          const ordered = localSeq.filter(id => remoteF.has(id)).map(id => remoteF.get(id));
+          for (const f of remoteF.values()) if (!localSeq.includes(f.id)) ordered.push(f);
+          if (JSON.stringify(ordered) !== JSON.stringify(remote.folders)) dirty = true;
+          remote.folders = ordered;
+        } else remote.folders = [...remoteF.values()];
+      }
+      for (const key of ['currentId', 'theme', 'helpHidden', 'panelPos', 'backup', 'advanced']) {
+        merge(before, local, remote, key);
+      }
+      for (const key of new Set([...Object.keys(before.panelSizes), ...Object.keys(local.panelSizes)])) {
+        merge(before.panelSizes, local.panelSizes, remote.panelSizes, key);
+      }
+      // Same for space order: apply this tab's reorder since the baseline
+      // (including one adopted from Drive), keep other tabs' new spaces after.
+      if (JSON.stringify(local.order) !== JSON.stringify(before.order)) {
+        const ordered = [...new Set([...local.order, ...remote.order])].filter(id => remote.spaces[id]);
+        if (JSON.stringify(ordered) !== JSON.stringify(remote.order)) dirty = true;
+        remote.order = ordered;
+      } else {
+        remote.order = [...new Set([...remote.order, ...local.order])].filter(id => remote.spaces[id]);
+      }
+      if (!remote.spaces[remote.currentId]) remote.currentId = remote.order[0];
+      return dirty;
     }
-    for (const key of ['currentId', 'theme', 'helpHidden', 'panelPos', 'backup', 'advanced']) {
-      merge(before, store, remote, key);
-    }
-    for (const key of new Set([...Object.keys(before.panelSizes), ...Object.keys(store.panelSizes)])) {
-      merge(before.panelSizes, store.panelSizes, remote.panelSizes, key);
-    }
-    // Same for space order: apply this tab's reorder since the baseline
-    // (including one adopted from Drive), keep other tabs' new spaces after.
-    if (JSON.stringify(store.order) !== JSON.stringify(before.order)) {
-      const ordered = [...new Set([...store.order, ...remote.order])].filter(id => remote.spaces[id]);
-      if (JSON.stringify(ordered) !== JSON.stringify(remote.order)) dirty = true;
-      remote.order = ordered;
-    } else {
-      remote.order = [...new Set([...remote.order, ...store.order])].filter(id => remote.spaces[id]);
-    }
-    if (!remote.spaces[remote.currentId]) remote.currentId = remote.order[0];
+    dirty = applyLocal(before, store, previousSpaces) || dirty;
+    let lateDirty = false, persistedText = null;
     if (dirty) {
-      persistStore(JSON.stringify(remote));
+      // Snapshot the live store before the await: `store = remote` below
+      // must not discard edits made while persistence was in flight
+      // (board #624). Re-apply exactly those onto the persisted remote,
+      // keep the baseline at the persisted text so the next save writes
+      // them, and journal + resave below.
+      const live = store, snapshot = JSON.stringify(live);
+      persistedText = JSON.stringify(remote);
+      await persistStore(persistedText);
+      for (const external of externals) {
+        // Remove only the journal revision that was adopted: another tab
+        // may have journaled newer records during the persist await,
+        // outside the store lock (board #624).
+        if (external.journalKey) try {
+          if (localStorage.getItem(external.journalKey) === external.journalValue) {
+            localStorage.removeItem(external.journalKey);
+          }
+        } catch (e) { /* adopted already */ }
+      }
       for (const [id, prior] of previousSpaces) {
         recordVersion(prior, remote.spaces[id]).catch(historyUnavailable);
+      }
+      if (store === live && JSON.stringify(live) !== snapshot) {
+        const latePrevious = new Map();
+        applyLocal(JSON.parse(snapshot), live, latePrevious);
+        // Any snapshot difference is unwritten, even when applyLocal
+        // sees no change because remote already aliases the live owned
+        // space object edited in place (board #624).
+        lateDirty = true;
+        for (const [id, prior] of latePrevious) {
+          recordVersion(prior, remote.spaces[id]).catch(historyUnavailable);
+        }
       }
     }
 
@@ -232,7 +300,7 @@ function syncStore() {
     const panelChanged = changed(store.panelPos, remote.panelPos) || changed(store.panelSizes, remote.panelSizes);
     const advancedBefore = store.advanced;
     store = remote;
-    baseline = JSON.stringify(store);
+    baseline = lateDirty ? persistedText : JSON.stringify(store);
     if (backupChanged && typeof updateBackupStatus === 'function') updateBackupStatus();
     if (store.advanced !== advancedBefore && typeof applyAdvanced === 'function') applyAdvanced();
     if (panelChanged && !preview) {
@@ -259,7 +327,9 @@ function syncStore() {
       applyTheme();
       updateAutoTidySwitch();
     }
-    return savedLocally();
+    const ok = savedLocally();
+    if (lateDirty) { journalStore(); save(true); }
+    return ok;
   } catch (e) {
     return saveFailed();
   }
@@ -285,33 +355,44 @@ const readOnly = () => preview || watching || !!recovery || starting;
    disables those entry points only; underlying data (collapsed flags,
    trash, protected files) is untouched and returns when turned back on. */
 const advancedOn = () => !!store.advanced;
-/* Browser-storage usage (board #569): the whole store is one localStorage
-   value and browsers cap localStorage around 5-10 MiB, so Advanced mode
-   shows a meter against a conservative 5 MiB typical limit, warns once
-   per session past 70%, and estimates imports before they land. Strings
-   count as UTF-16 (2 bytes per character), matching browser accounting. */
-const STORAGE_LIMIT = 5 * 1024 * 1024, STORAGE_WARN = 0.7;
-function storageUsage(extra = 0) {
+/* Browser-storage usage (boards #569, #612): spaces live in IndexedDB,
+   so Advanced mode meters the browser's own origin estimate
+   (navigator.storage.estimate: usage against the real quota, usually
+   far above the old 5 MiB localStorage ceiling), warns once per session
+   past 70% of quota, and estimates imports before they land. The
+   estimate is cached (refreshed at boot, on save, and when statistics
+   or a document import asks) because the synchronous dialogs that
+   project an import cannot await it. Without the estimate API the
+   meter reports usage only, never the old localStorage limit. */
+const STORAGE_WARN = 0.7;
+let storageCache = null;   // { usage, quota } from navigator.storage.estimate()
+async function refreshStorageEstimate() {
   try {
-    let bytes = extra;
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      bytes += (k.length + (localStorage.getItem(k) || '').length) * 2;
-    }
-    return { bytes, limit: STORAGE_LIMIT, fraction: bytes / STORAGE_LIMIT };
-  } catch (e) { return null; }
+    const e = await navigator.storage?.estimate();
+    if (e && Number.isFinite(e.usage)) storageCache = { usage: e.usage, quota: e.quota || 0 };
+  } catch (err) { /* keep the last known estimate */ }
+  return storageCache;
+}
+function storageUsage(extra = 0) {
+  if (!storageCache) return null;
+  const bytes = storageCache.usage + extra;
+  const limit = storageCache.quota || null;
+  return { bytes, limit, fraction: limit ? bytes / limit : null };
 }
 const formatBytes = b => b < 1024 ? b + ' B'
   : b < 1048576 ? (b / 1024).toFixed(1) + ' KiB' : (b / 1048576).toFixed(2) + ' MiB';
 function storageEstimateText(extra = 0) {
   const u = storageUsage(extra);
-  return u ? `${formatBytes(u.bytes)} of ~${formatBytes(u.limit)} (${Math.round(u.fraction * 100)}%)` : null;
+  if (!u) return null;
+  return u.limit ? `${formatBytes(u.bytes)} of ~${formatBytes(u.limit)} (${Math.round(u.fraction * 100)}%)`
+    : `${formatBytes(u.bytes)} used`;
 }
 let storageWarned = false;
-function warnStorageFull() {
+async function warnStorageFull() {
   if (!advancedOn()) return;
+  await refreshStorageEstimate();
   const u = storageUsage();
-  if (!u || u.fraction < STORAGE_WARN) { storageWarned = false; return; }
+  if (!u || !(u.fraction >= STORAGE_WARN)) { storageWarned = false; return; }
   if (storageWarned) return;
   storageWarned = true;
   toast(`Browser storage is about ${Math.round(u.fraction * 100)}% full (${storageEstimateText()}). `

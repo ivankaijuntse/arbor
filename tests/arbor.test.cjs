@@ -156,6 +156,39 @@ async function readDownloaded(page, buffer) {
     Arbor.SpaceCodec.readFile(new File([new Uint8Array(bytes)], 'download.arbor')), [...buffer]);
 }
 
+// The primary store is the IndexedDB `store` record (board #612);
+// localStorage `key` is only a small-store mirror.
+const idbGet = (page, k) => page.evaluate(k => new Promise((resolve, reject) => {
+  const open = indexedDB.open('arbor', 1);
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const read = open.result.transaction('kv').objectStore('kv').get(k);
+    read.onerror = () => reject(read.error);
+    read.onsuccess = () => { open.result.close(); resolve(read.result ?? null); };
+  };
+}), k);
+const idbPut = (page, k, value) => page.evaluate(({ k, value }) => new Promise((resolve, reject) => {
+  const open = indexedDB.open('arbor', 1);
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const tx = open.result.transaction('kv', 'readwrite');
+    tx.objectStore('kv').put(value, k);
+    tx.oncomplete = () => { open.result.close(); resolve(); };
+    tx.onerror = () => reject(tx.error);
+  };
+}), { k, value });
+
+// Same hash the app stamps on pagehide journals (js/backup.js mirrorHash).
+const journalHash = value => {
+  let a = 0x811c9dc5, b = 5381;
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    a = Math.imul(a ^ c, 16777619);
+    b = Math.imul(b, 33) ^ c;
+  }
+  return value.length + ':' + (a >>> 0).toString(36) + ':' + (b >>> 0).toString(36);
+};
+
 async function menu(page, name) {
   await page.click('#spacesBtn');
   await page.getByRole('menuitem', { name }).click();
@@ -203,14 +236,14 @@ test('native typing undo, grouped toolbar history and phone controls stay in syn
 test('a failed save warns, exports unsaved edits and persists them after Retry', async t => {
   const page = await example(t);
   await page.click(root);
-  await page.evaluate(k => {
-    const set = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (name, value) {
-      if (name === k) throw new DOMException('Test quota', 'QuotaExceededError');
-      return set.call(this, name, value);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, k) {
+      if (k === 'store') throw new DOMException('Test quota', 'QuotaExceededError');
+      return put.call(this, value, k);
     };
-    window.allowWrites = () => { Storage.prototype.setItem = set; };
-  }, key);
+    window.allowWrites = () => { IDBObjectStore.prototype.put = put; };
+  });
   await page.fill('#noteText', 'Unsaved draft');
   await page.waitForSelector('#saveWarning:visible');
   const download = page.waitForEvent('download');
@@ -244,13 +277,466 @@ test('a damaged save survives until the recovery copy is accepted', async t => {
   // Leave the app first so a pending pagehide save cannot replace the fixture.
   await page.goto(url + 'fixture');
   await page.evaluate(k => localStorage.setItem(k, '{damaged'), key);
+  await idbPut(page, 'store', { text: '{damaged', saved: 1 });
   await page.goto(url);
   await page.waitForSelector('#recoverCopy:visible');
-  assert.equal(await page.evaluate(k => localStorage.getItem(k), key), '{damaged');
+  assert.equal((await idbGet(page, 'store')).text, '{damaged');
   page.once('dialog', dialog => dialog.accept());
   await Promise.all([page.waitForEvent('load'), page.click('#recoverCopy')]);
   await editable(page);
   assert.deepEqual(await page.evaluate(() => Arbor.space.nodes), original);
+});
+
+test('a space over 5 MiB saves locally in IndexedDB and survives reload', async t => {
+  const page = await example(t);
+  await page.click(root);
+  await page.fill('#noteText', 'x'.repeat(7500000));
+  await page.waitForFunction(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('arbor', 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const read = open.result.transaction('kv').objectStore('kv').get('store');
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => { open.result.close(); resolve((read.result?.text || '').length > 7500000); };
+    };
+  }));
+  assert.equal(await page.locator('#saveWarning').isVisible(), false);
+  // Too large for the localStorage mirror, which must not keep a stale copy.
+  await page.waitForFunction(k => localStorage.getItem(k) === null, key);
+  await page.fill('#spaceName', 'Large_space');
+  await page.waitForFunction(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('arbor', 1);
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const read = open.result.transaction('kv').objectStore('kv').get('store');
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => { open.result.close(); resolve((read.result?.text || '').includes('Large_space')); };
+    };
+  }));
+  // Let the rename save fully settle (baseline/mirror) before reloading,
+  // as a user's reload would; the primary record already holds it above.
+  await page.waitForTimeout(700);
+  await page.reload();
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Large_space');
+  assert.equal(await page.locator('#saveWarning').isVisible(), false);
+  await page.click(root);
+  assert.equal((await page.inputValue('#noteText')).length, 7500000);
+});
+
+test('a pre-IndexedDB localStorage store migrates, and an older-version write merges', async t => {
+  const context = await profile(t);
+  const page = await context.newPage();
+  await page.goto(url + 'fixture');
+  await page.evaluate(k => {
+    const s = { id: 's', name: 'Migrated space', rootId: 'root', oppositions: [],
+      nodes: { root: { id: 'root', title: 'Root', text: 'keep me', parents: [], children: [], x: 0, y: 0, created: 1 } } };
+    localStorage.setItem(k, JSON.stringify({ spaces: { s }, currentId: 's', order: ['s'], views: {}, helpHidden: true }));
+  }, key);
+  await page.goto(url);
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Migrated space');
+  assert.ok((await idbGet(page, 'store')).text.includes('Migrated space'));
+  assert.ok(await page.evaluate(k => localStorage.getItem(k + '.mirror'), key));
+  await page.fill('#spaceName', 'Migrated renamed');
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces.s.name === 'Migrated renamed', key);
+  await page.reload();
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Migrated renamed');
+  // An older Arbor version writes only localStorage: that write merges
+  // into the IndexedDB primary instead of being overwritten.
+  await page.goto(url + 'fixture');
+  await page.evaluate(k => {
+    const store = JSON.parse(localStorage.getItem(k));
+    store.spaces.s.name = 'Old version edit';
+    localStorage.setItem(k, JSON.stringify(store));
+  }, key);
+  await page.goto(url);
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Old version edit');
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces.s.name === 'Old version edit', key);
+  assert.ok((await idbGet(page, 'store')).text.includes('Old version edit'));
+});
+
+test('without IndexedDB, Arbor falls back to localStorage and warns honestly', async t => {
+  const context = await profile(t);
+  const page = await context.newPage();
+  await page.goto(url + 'fixture');
+  await page.evaluate(k => {
+    const s = { id: 's', name: 'Fallback space', rootId: 'root', oppositions: [],
+      nodes: { root: { id: 'root', title: 'Root', text: 'before', parents: [], children: [], x: 0, y: 0, created: 1 } } };
+    localStorage.setItem(k, JSON.stringify({ spaces: { s }, currentId: 's', order: ['s'], views: {}, helpHidden: true }));
+  }, key);
+  await page.addInitScript(() => Object.defineProperty(window, 'indexedDB', {
+    configurable: true, value: { open() { throw new Error('blocked'); } },
+  }));
+  await page.goto(url);
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Fallback space');
+  await page.click(root);
+  await page.fill('#noteText', 'Fallback edit');
+  await page.waitForFunction(k => localStorage.getItem(k).includes('Fallback edit'), key);
+  await page.reload();
+  await editable(page);
+  assert.equal(await page.evaluate(() => Arbor.space.nodes.root.text), 'Fallback edit');
+  // A space past the localStorage ceiling still fails honestly here.
+  await page.click(root);
+  await page.fill('#noteText', 'x'.repeat(7500000));
+  await page.waitForSelector('#saveWarning:visible');
+});
+
+test('a space created while a save is in flight is not discarded (board #624)', { timeout: 90000 }, async t => {
+  const page = await example(t);
+  // Hold the IndexedDB persist open so the new space is inserted while
+  // syncStore is awaiting it; `store = remote` must not drop it.
+  await page.evaluate(() => {
+    const original = persistStore;
+    window.persistHeld = false;
+    persistStore = async text => {
+      if (!window.persistHeld) {
+        window.persistHeld = true;
+        await new Promise(resolve => { window.releasePersist = resolve; });
+      }
+      return original(text);
+    };
+  });
+  await page.fill('#spaceName', 'Renamed during save');
+  await page.waitForFunction(() => window.persistHeld);
+  await menu(page, '＋ New space');
+  await page.evaluate(() => window.releasePersist());
+  await editable(page);
+  await page.fill('#spaceName', 'Inserted during save');
+  await page.waitForFunction(k => {
+    const names = Object.values(JSON.parse(localStorage.getItem(k)).spaces).map(s => s.name);
+    return names.includes('Renamed during save') && names.includes('Inserted during save');
+  }, key);
+  await page.reload();
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Inserted during save');
+  await page.click('#spacesBtn');
+  await page.getByRole('menuitem', { name: /Renamed during save/ }).click();
+  assert.equal(await page.inputValue('#spaceName'), 'Renamed during save');
+});
+
+test('a blind localStorage fallback cannot delete IndexedDB-only spaces (board #624)', { timeout: 90000 }, async t => {
+  const context = await profile(t);
+  const page = await context.newPage();
+  // IndexedDB holds two spaces and there is no localStorage mirror, as
+  // with a store too large to mirror. Visit the app first so the
+  // database and its kv store exist before seeding the record.
+  await page.goto(url);
+  await editable(page);
+  await page.goto(url + 'fixture');
+  const space = (id, name) => ({ id, name, rootId: 'root', oppositions: [],
+    nodes: { root: { id: 'root', title: 'Root', text: name, parents: [], children: [], x: 0, y: 0, created: 1 } } });
+  await idbPut(page, 'store', { saved: 1, text: JSON.stringify({
+    spaces: { a: space('a', 'IndexedDB A'), b: space('b', 'IndexedDB B') },
+    currentId: 'a', order: ['a', 'b'], views: {}, helpHidden: true }) });
+  await page.evaluate(k => { localStorage.removeItem(k); localStorage.setItem('blockIdb', '1'); }, key);
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('blockIdb')) return;
+    Object.defineProperty(window, 'indexedDB', {
+      configurable: true, value: { open() { throw new Error('blocked'); } },
+    });
+  });
+  await page.goto(url);
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'First space');
+  await page.fill('#spaceName', 'Fallback space');
+  await page.waitForFunction(k => localStorage.getItem(k)?.includes('Fallback space'), key);
+  // IndexedDB returns: the fallback save is adopted additively, and the
+  // spaces it never saw survive.
+  await page.goto(url + 'fixture');
+  await page.evaluate(() => localStorage.removeItem('blockIdb'));
+  await page.goto(url);
+  await editable(page);
+  await page.waitForFunction(k => {
+    const names = Object.values(JSON.parse(localStorage.getItem(k) || '{"spaces":{}}').spaces).map(s => s.name);
+    return names.includes('IndexedDB A') && names.includes('IndexedDB B') && names.includes('Fallback space');
+  }, key);
+  const primary = JSON.parse((await idbGet(page, 'store')).text);
+  assert.deepEqual(Object.values(primary.spaces).map(s => s.name).sort(),
+    ['Fallback space', 'IndexedDB A', 'IndexedDB B']);
+});
+
+test('two tabs journaling on pagehide both survive (board #624)', { timeout: 90000 }, async t => {
+  const context = await profile(t);
+  const first = await context.newPage();
+  await first.goto(url + 'fixture');
+  const space = (id, name) => ({ id, name, rootId: 'root', oppositions: [],
+    nodes: { root: { id: 'root', title: 'Root', text: 'before ' + id, parents: [], children: [], x: 0, y: 0, created: 1 } } });
+  await first.evaluate(({ k, text }) => localStorage.setItem(k, text), { k: key, text: JSON.stringify({
+    spaces: { a: space('a', 'Space A'), b: space('b', 'Space B') },
+    currentId: 'a', order: ['a', 'b'], views: {}, helpHidden: true }) });
+  await first.goto(url);
+  await editable(first);
+  const second = await first.context().newPage();
+  await second.goto(url);
+  await second.click('#spacesBtn');
+  await second.getByRole('menuitem', { name: /Space B/ }).click();
+  await editable(second);
+  // Block the primary write in both tabs so only the pagehide journals
+  // can carry these edits, then journal from both tabs.
+  for (const page of [first, second]) {
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (value, k) {
+        if (k === 'store') throw new DOMException('Test quota', 'QuotaExceededError');
+        return put.call(this, value, k);
+      };
+    });
+    await page.click(root);
+  }
+  await first.fill('#noteText', 'journal from tab one');
+  await second.fill('#noteText', 'journal from tab two');
+  for (const page of [first, second]) {
+    await page.waitForSelector('#saveWarning:visible');
+    await page.evaluate(() => dispatchEvent(new Event('pagehide')));
+  }
+  const journals = await first.evaluate(k =>
+    Object.keys(localStorage).filter(name => name.startsWith(k + '.journal.')), key);
+  assert.equal(journals.length, 2, 'each tab journaled under its own key');
+  await first.close({ runBeforeUnload: false });
+  await second.close({ runBeforeUnload: false });
+  const page = await context.newPage();
+  await page.goto(url);
+  await editable(page);
+  await page.waitForFunction(k => {
+    const texts = Object.values(JSON.parse(localStorage.getItem(k)).spaces)
+      .map(s => s.nodes.root.text);
+    return texts.includes('journal from tab one') && texts.includes('journal from tab two');
+  }, key);
+  const primary = JSON.parse((await idbGet(page, 'store')).text);
+  assert.deepEqual(Object.values(primary.spaces).map(s => s.nodes.root.text).sort(),
+    ['journal from tab one', 'journal from tab two']);
+});
+
+test('an in-place edit during a held persist keeps its journal (board #624)', { timeout: 90000 }, async t => {
+  const page = await example(t);
+  await page.evaluate(() => {
+    const original = persistStore;
+    window.persistHeld = false;
+    persistStore = async text => {
+      if (!window.persistHeld) {
+        window.persistHeld = true;
+        await new Promise(resolve => { window.releasePersist = resolve; });
+      }
+      return original(text);
+    };
+  });
+  await page.fill('#spaceName', 'First rename');
+  await page.waitForFunction(() => window.persistHeld);
+  // Let the held persist land, block every later primary write: only
+  // the journal can carry the second rename from here.
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    let allowed = 1;
+    IDBObjectStore.prototype.put = function (value, k) {
+      if (k === 'store' && !allowed--) throw new DOMException('Test quota', 'QuotaExceededError');
+      return put.call(this, value, k);
+    };
+  });
+  await page.fill('#spaceName', 'Second rename');
+  await page.evaluate(() => window.releasePersist());
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces[Arbor.space.id].name === 'First rename', key);
+  await page.waitForFunction(k => Object.keys(localStorage)
+    .filter(name => name.startsWith(k + '.journal.'))
+    .some(name => localStorage.getItem(name).includes('Second rename')), key);
+  await page.close({ runBeforeUnload: false });
+  const reopened = await page.context().newPage();
+  await reopened.goto(url);
+  await editable(reopened);
+  assert.equal(await reopened.inputValue('#spaceName'), 'Second rename');
+});
+
+test('a journal updated during a held persist is not deleted (board #624)', { timeout: 90000 }, async t => {
+  const page = await example(t);
+  const writeJournal = name => page.evaluate(({ k, name }) => {
+    const store = JSON.parse(localStorage.getItem(k));
+    store.spaces[Arbor.space.id].name = name;
+    const text = JSON.stringify(store);
+    localStorage.setItem(k + '.journal.other', JSON.stringify(
+      { j: mirrorHash(text), s: [Arbor.space.id], f: {}, k: [], text }));
+  }, { k: key, name });
+  await writeJournal('Journal one');
+  await page.evaluate(() => {
+    const original = persistStore;
+    window.persistHeld = false;
+    persistStore = async text => {
+      if (!window.persistHeld) {
+        window.persistHeld = true;
+        await new Promise(resolve => { window.releasePersist = resolve; });
+      }
+      return original(text);
+    };
+  });
+  await page.fill('#spaceName', 'Trigger save');
+  await page.waitForFunction(() => window.persistHeld);
+  await writeJournal('Journal two');
+  await page.evaluate(() => window.releasePersist());
+  await page.waitForFunction(k => JSON.parse(localStorage.getItem(k)).spaces[Arbor.space.id].name === 'Trigger save', key);
+  await page.waitForTimeout(500);
+  assert.ok(await page.evaluate(k => localStorage.getItem(k + '.journal.other')?.includes('Journal two'), key),
+    'newer journal revision survives the save that adopted the older one');
+  await page.evaluate(() => saveNow());
+  assert.equal(await page.inputValue('#spaceName'), 'Journal two');
+  assert.equal(await page.evaluate(k => localStorage.getItem(k + '.journal.other'), key), null);
+});
+
+test('a journal-only first visit recovers at boot (board #624)', { timeout: 90000 }, async t => {
+  const context = await profile(t);
+  const page = await context.newPage();
+  await page.goto(url + 'fixture');
+  const space = { id: 's', name: 'Journal only space', rootId: 'root', oppositions: [],
+    nodes: { root: { id: 'root', title: 'Root', text: 'keep me', parents: [], children: [], x: 0, y: 0, created: 1 } } };
+  const text = JSON.stringify({ spaces: { s: space }, currentId: 's', order: ['s'], views: {}, helpHidden: true });
+  const mirrorHash = value => {
+    let a = 0x811c9dc5, b = 5381;
+    for (let i = 0; i < value.length; i++) {
+      const c = value.charCodeAt(i);
+      a = Math.imul(a ^ c, 16777619);
+      b = Math.imul(b, 33) ^ c;
+    }
+    return value.length + ':' + (a >>> 0).toString(36) + ':' + (b >>> 0).toString(36);
+  };
+  await page.evaluate(({ k, journal }) => localStorage.setItem(k + '.journal.other', journal),
+    { k: key, journal: JSON.stringify({ j: mirrorHash(text), s: ['s'], f: {}, k: [], text }) });
+  await page.goto(url);
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Journal only space');
+  await page.waitForFunction(k => localStorage.getItem(k + '.journal.other') === null, key);
+  assert.ok((await idbGet(page, 'store')).text.includes('Journal only space'));
+});
+
+test('initial migration waits for the store lock and reconciles a migrated primary (board #624)', { timeout: 90000 }, async t => {
+  const context = await profile(t);
+  const page = await context.newPage();
+  await page.goto(url + 'fixture');
+  const space = name => ({ id: 's', name, rootId: 'root', oppositions: [],
+    nodes: { root: { id: 'root', title: 'Root', text: 'keep me', parents: [], children: [], x: 0, y: 0, created: 1 } } });
+  const storeText = name => JSON.stringify(
+    { spaces: { s: space(name) }, currentId: 's', order: ['s'], views: {}, helpHidden: true });
+  await page.evaluate(() => new Promise((resolve, reject) => {
+    const open = indexedDB.open('arbor', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('kv');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => { open.result.close(); resolve(); };
+  }));
+  await page.evaluate(({ k, text }) => localStorage.setItem(k, text),
+    { k: key, text: storeText('Original space') });
+  // Hold the store lock as a tab mid-migration/save would: this tab's
+  // boot migration must wait instead of persisting its stale snapshot.
+  await page.evaluate(k => {
+    navigator.locks.request(k, async () => {
+      window.lockAcquired = true;
+      await new Promise(resolve => { window.releaseLock = resolve; });
+    });
+  }, key);
+  await page.waitForFunction(() => window.lockAcquired);
+  const tab = await context.newPage();
+  await tab.goto(url);
+  await tab.waitForTimeout(700);
+  assert.equal(await idbGet(page, 'store'), null, 'migration waits for the store lock');
+  assert.equal(await tab.evaluate(() => document.body.inert), true);
+  // Meanwhile the other tab migrated and edited: its primary (and no
+  // mirror, as after a large edit) is what this tab must reconcile with.
+  await idbPut(page, 'store', { text: storeText('Edited after migration'), saved: 1 });
+  await page.evaluate(k => { localStorage.removeItem(k); localStorage.removeItem(k + '.mirror'); }, key);
+  await page.evaluate(() => window.releaseLock());
+  await editable(tab);
+  assert.equal(await tab.inputValue('#spaceName'), 'Edited after migration');
+  assert.ok((await idbGet(page, 'store')).text.includes('Edited after migration'));
+});
+
+test('restoring a copy retires a superseded journal instead of re-adopting it (board #624)', { timeout: 90000 }, async t => {
+  const page = await example(t);
+  const id = await page.evaluate(() => Arbor.space.id);
+  const name = await page.inputValue('#spaceName');
+  await page.waitForFunction(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('arbor');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const read = db.transaction('kv').objectStore('kv').get('lastGood');
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => resolve(!!JSON.parse(read.result?.text || '{}').spaces?.[Arbor.space.id]?.rootId);
+      db.close();
+    };
+  }));
+  const mirror = JSON.parse(await page.evaluate(k => localStorage.getItem(k), key));
+  mirror.spaces[id].name = 'Superseded journal';
+  const text = JSON.stringify(mirror);
+  const journal = JSON.stringify({ j: journalHash(text), s: [id], f: {}, k: [], text });
+  await page.goto(url + 'fixture');
+  await page.evaluate(({ k, journal }) => {
+    localStorage.setItem(k, '{damaged');
+    localStorage.setItem(k + '.journal.other', journal);
+  }, { k: key, journal });
+  await idbPut(page, 'store', { text: '{damaged', saved: 1 });
+  await page.goto(url);
+  await page.waitForSelector('#recoverCopy:visible');
+  page.once('dialog', dialog => dialog.accept());
+  await Promise.all([page.waitForEvent('load'), page.click('#recoverCopy')]);
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), name, 'the chosen copy wins over the journal');
+  assert.equal(await page.evaluate(k => localStorage.getItem(k + '.journal.other'), key), null);
+  assert.ok(!(await idbGet(page, 'store')).text.includes('Superseded journal'));
+});
+
+test('a journal rewritten during a restore persist is preserved (board #624)', { timeout: 90000 }, async t => {
+  const page = await example(t);
+  const id = await page.evaluate(() => Arbor.space.id);
+  await page.waitForFunction(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('arbor');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const read = db.transaction('kv').objectStore('kv').get('lastGood');
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => resolve(!!JSON.parse(read.result?.text || '{}').spaces?.[Arbor.space.id]?.rootId);
+      db.close();
+    };
+  }));
+  const mirror = JSON.parse(await page.evaluate(k => localStorage.getItem(k), key));
+  const journalFor = name => {
+    const store = JSON.parse(JSON.stringify(mirror));
+    store.spaces[id].name = name;
+    const text = JSON.stringify(store);
+    return JSON.stringify({ j: journalHash(text), s: [id], f: {}, k: [], text });
+  };
+  await page.goto(url + 'fixture');
+  await page.evaluate(({ k, journal }) => {
+    localStorage.setItem(k, '{damaged');
+    localStorage.setItem(k + '.journal.other', journal);
+  }, { k: key, journal: journalFor('Superseded journal') });
+  await idbPut(page, 'store', { text: '{damaged', saved: 1 });
+  await page.goto(url);
+  await page.waitForSelector('#recoverCopy:visible');
+  await page.evaluate(() => {
+    const original = persistStore;
+    window.persistHeld = false;
+    persistStore = async text => {
+      if (!window.persistHeld) {
+        window.persistHeld = true;
+        await new Promise(resolve => { window.releasePersist = resolve; });
+      }
+      return original(text);
+    };
+  });
+  page.once('dialog', dialog => dialog.accept());
+  await page.click('#recoverCopy');
+  await page.waitForFunction(() => window.persistHeld);
+  // Another tab journals a genuinely newer edit while the restore is
+  // in flight: retiring the captured revision must not delete it.
+  await page.evaluate(({ k, journal }) => localStorage.setItem(k + '.journal.other', journal),
+    { k: key, journal: journalFor('Concurrent journal') });
+  const loaded = page.waitForEvent('load');
+  await page.evaluate(() => window.releasePersist());
+  await loaded;
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Concurrent journal');
+  await page.waitForFunction(k => localStorage.getItem(k + '.journal.other') === null, key);
+  assert.ok((await idbGet(page, 'store')).text.includes('Concurrent journal'));
 });
 
 test('a second tab follows edits and takes over without losing pending text', async t => {
@@ -2314,10 +2800,14 @@ test('tidiness score and space statistics describe the layout', async t => {
   await page.waitForSelector('#statsDialog[open]');
   assert.match(await page.locator('#statsList').textContent(), /Tidiness score/);
   assert.match(await page.locator('#statsList').textContent(), /Browser storage/);
-  assert.match(await page.locator('#storageNote').textContent(), /Browser storage: .* of the typical limit/);
+  assert.match(await page.locator('#storageNote').textContent(), /Browser storage: .* of the browser quota/);
+  assert.doesNotMatch(await page.locator('#storageNote').textContent(), /5\.00 MiB/);
   await page.click('#statsClose');
-  // Past 70% of the typical limit the meter warns (board #569).
-  await page.evaluate(() => localStorage.setItem('arbor.test.fill', 'x'.repeat(1900000)));
+  // Past 70% of the browser quota the meter warns (boards #569, #612:
+  // the quota comes from navigator.storage.estimate, not localStorage).
+  await page.evaluate(() => Object.defineProperty(navigator, 'storage', {
+    configurable: true, value: { estimate: async () => ({ usage: 80, quota: 100 }) },
+  }));
   await menu(page, 'Space statistics');
   await page.waitForSelector('#statsDialog[open]');
   assert.match(await page.locator('#storageNote').textContent(), /over 70% full/);
@@ -2333,9 +2823,8 @@ test('tidiness score and space statistics describe the layout', async t => {
     dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
   });
   await page.waitForTimeout(500);
-  assert.match(estimateMessage, /estimated .* more, bringing browser storage to about .* of the typical limit/);
+  assert.match(estimateMessage, /estimated .* more, bringing browser storage to about .* of the browser quota/);
   assert.equal(await page.evaluate(() => Arbor.space.name), beforeImport);
-  await page.evaluate(() => localStorage.removeItem('arbor.test.fill'));
   // A crossed, overlapping layout scores below the same space after Tidy.
   const scores = await page.evaluate(() => {
     const nodes = Object.values(Arbor.space.nodes);
@@ -2528,6 +3017,7 @@ test('importing a folder of documents makes an unconnected-notes space', async t
   }, key);
 
   // Dropping documents imports them too; a single one names the space.
+  await editable(page);
   await page.evaluate(() => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File(['Dropped body.'], 'Dropped.txt', { type: 'text/plain' }));
@@ -3181,13 +3671,13 @@ test('search respects editing locks and refreshes results after another tab edit
 test('a failed outgoing save keeps the draft open during cross-space search', async t => {
   const page = await searchExample(t);
   await page.click(root);
-  await page.evaluate(k => {
-    const set = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (name, value) {
-      if (name === k) throw new DOMException('Test quota', 'QuotaExceededError');
-      return set.call(this, name, value);
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, k) {
+      if (k === 'store') throw new DOMException('Test quota', 'QuotaExceededError');
+      return put.call(this, value, k);
     };
-  }, key);
+  });
   await page.fill('#noteText', 'Unsaved idea');
   await page.keyboard.press('Control+k');
   await page.fill('#searchInput', 'Proof');

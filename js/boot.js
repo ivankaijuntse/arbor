@@ -49,27 +49,18 @@ function toast(msg, action) {   // action: { label, run } adds a button and keep
 async function boot() {
   document.body.inert = true;
   applyTheme();
-  if (!recovery) {
-    let text;
-    try {
-      if (!hasSaved) {
-        const copy = await localCopy().catch(() => null);
-        text = localStorage.getItem(STORE_KEY);
-        if (copy && text === null) recovery = { text, copy };
-      } else text = localStorage.getItem(STORE_KEY);
-      if (text !== null) {
-        // Another tab may have initialized storage while we checked IndexedDB.
-        store = decodeStore(text);
-        baseline = JSON.stringify(store);
-        space = store.spaces[store.currentId];
-        hasSaved = true;
-        rememberStore(text);
-      }
-    } catch (e) { recovery = { text }; }
-  }
+  // The primary store is in IndexedDB (board #612): load or migrate it
+  // before anything becomes editable. The synchronous localStorage read
+  // in js/store.js was only a placeholder/mirror.
+  await loadPrimaryStore();
+  bootHadSaved = hasSaved;
+  if (bootHadSaved) markTutorialSeen();
+  refreshStorageEstimate();
+  applyTheme();
   starting = false;
   document.body.inert = false;
   if (recovery) return showRecovery();
+  if (pendingStorePersist) { pendingStorePersist = false; saveNow(); }
   pruneTrash().catch(() => {});
   setHelp(true);   // controls start closed on every load; the Controls button opens them
   applyAdvanced(false);

@@ -526,6 +526,14 @@ function confirmDelivery(ticket) {
   });
 }
 async function tabMessage(data) {
+  // Another tab saved to IndexedDB (board #612): merge/follow it. A
+  // save that changes nothing here persists nothing, so this cannot loop.
+  if (data.saved) {
+    if (!starting && !recovery) saveNow().then(() => {
+      if (!searchPanel.hidden && !preview) findNotes(matches[activeMatch]);
+    });
+    return;
+  }
   const current = session;
   if (!current) return;
   if (data.take === current.id && archiving) {
@@ -548,7 +556,8 @@ async function tabMessage(data) {
 }
 tabChannel?.addEventListener('message', e => tabMessage(e.data));
 addEventListener('storage', e => {
-  if (e.key === STORE_KEY || e.key === null) saveNow().then(() => {
+  // Another tab journaled on pagehide (board #624): adopt its records.
+  if (e.key === STORE_KEY || e.key === null || (e.newValue && e.key?.startsWith(STORE_KEY + '.journal.'))) saveNow().then(() => {
     if (!searchPanel.hidden && !preview) findNotes(matches[activeMatch]);
   });
   if (e.key === STORE_KEY + '.take' && e.newValue) tabMessage({ take: e.newValue });
@@ -561,10 +570,14 @@ addEventListener('storage', e => {
 addEventListener('focus', () => { if (watching) requestEditor(false); });
 addEventListener('pagehide', () => {
   // A closing page may disappear before another async lock callback runs.
+  // saveNow starts the IndexedDB transaction on the cached connection
+  // (board #612); the debounced save and visibilitychange handler have
+  // normally persisted already, so this is the last-chance flush.
   clearTimeout(saveTimer);
   if (!readOnly()) {
     store.views[space.id] = { ...view };
-    syncStore();
+    journalStore();
+    saveNow();
   }
   session?.release?.();
   session?.wait?.abort();
@@ -572,7 +585,11 @@ addEventListener('pagehide', () => {
 });
 addEventListener('pageshow', e => { if (e.persisted) enterSpace(); });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && !readOnly()) saveNow();
+  if (document.hidden && !readOnly()) {
+    store.views[space.id] = { ...view };
+    journalStore();
+    saveNow();
+  }
   if (!document.hidden && watching) requestEditor(false);
 });
 

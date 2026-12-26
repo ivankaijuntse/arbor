@@ -59,7 +59,8 @@ connection, unlink, delete, and more.
   link itself, stored on no server) or as a compact `.arbor` file,
   optionally password-protected; export as Markdown, SVG, or PNG.
 - **Your data stays yours** — notes are saved in your browser on your
-  device. Optional automatic backup to a folder on your computer or to
+  device (in IndexedDB, so large spaces are not capped by the much
+  smaller localStorage limit). Optional automatic backup to a folder on your computer or to
   your own Google Drive (which also syncs between your devices),
   version history, and a Recently Deleted bin that keeps deleted notes
   and spaces recoverable for 30 days.
@@ -68,7 +69,7 @@ connection, unlink, delete, and more.
 
 Some less everyday features (collapsing branches, Focus, Present,
 statistics — including a browser-storage usage meter that warns past
-70% of the typical limit — Recently Deleted, password protection) sit
+70% of the browser quota — Recently Deleted, password protection) sit
 behind **Advanced mode** in the spaces menu.
 
 See the [privacy policy](privacy.html) for exactly what Arbor accesses,

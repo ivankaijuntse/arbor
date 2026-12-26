@@ -99,7 +99,7 @@ function restoreBackup(obj) {
   }
   const estimate = advancedOn() ? storageUsage(JSON.stringify(prepared).length * 2) : null;
   const storageNote = estimate && estimate.fraction >= STORAGE_WARN
-    ? ` Restoring would bring browser storage to about ${storageEstimateText(JSON.stringify(prepared).length * 2)} of the typical limit.` : '';
+    ? ` Restoring would bring browser storage to about ${storageEstimateText(JSON.stringify(prepared).length * 2)} of the browser quota.` : '';
   if (!confirm(`Restore ${prepared.length === 1 ? '1 space' : prepared.length + ' spaces'} (${noteCount} notes) from this backup? Your current spaces stay; changed copies come back as “(from backup)”.${storageNote}`)) {
     toast('Restore cancelled.');
     return;
