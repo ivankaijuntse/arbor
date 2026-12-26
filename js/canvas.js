@@ -556,7 +556,8 @@ async function tabMessage(data) {
 }
 tabChannel?.addEventListener('message', e => tabMessage(e.data));
 addEventListener('storage', e => {
-  if (e.key === STORE_KEY || e.key === null) saveNow().then(() => {
+  // Another tab journaled on pagehide (board #624): adopt its records.
+  if (e.key === STORE_KEY || e.key === null || (e.newValue && e.key?.startsWith(STORE_KEY + '.journal.'))) saveNow().then(() => {
     if (!searchPanel.hidden && !preview) findNotes(matches[activeMatch]);
   });
   if (e.key === STORE_KEY + '.take' && e.newValue) tabMessage({ take: e.newValue });

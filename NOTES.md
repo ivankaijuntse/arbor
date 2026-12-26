@@ -23,6 +23,33 @@ commit message, PR description or one account's memory is unfinished work.
 Add the newest entry first. Record each action, its reason, affected files, checks
 and any remaining work. Keep the reference sections below current.
 
+- **2026-12-25** — IndexedDB store data-loss fixes (board #624, Codex
+  Tier B review of PR #124): (1) edits made while `syncStore` awaited
+  `persistStore` were discarded by `store = remote`; the merge is now
+  `applyLocal(before, local, previousSpaces)` in `js/store.js`, run
+  again after the persist for exactly the changes since the pre-await
+  snapshot, with the baseline held at the persisted text plus a journal
+  and resave so the next save writes them. (2) A blind localStorage
+  fallback (IndexedDB unavailable and no mirror, e.g. a large store)
+  started empty and its later save was adopted as an older-version
+  write, deleting IndexedDB-only spaces; such sessions now mark saves
+  with a `{b: hash}` mirror marker (`blindFallback`) and adoption
+  (`externalLocalStores`/`adoptExternalStore` in `js/backup.js`) adds
+  only the records the fallback held — absent records were never seen,
+  not deleted, and scalar settings/folder lists are not adopted
+  (folders merge by ID). Provenance carries across fallback sessions
+  until IndexedDB adoption normalizes the marker. (3) Pagehide
+  journals are per-tab keys (`arbor.store.v1.journal.<tab id>`, changed
+  records only) instead of one shared mirror slot two tabs overwrote;
+  other tabs adopt them via storage events/boot/save and the key is
+  removed once persisted, a landed save removes its own journal, and
+  the legacy shared-slot journal is still read. Store JSON, backup and
+  Drive formats unchanged. Tests: space inserted during a held persist
+  survives reload; blind fallback preserves IndexedDB-only spaces and
+  adds its own; two tabs journaling with primary writes blocked both
+  survive. Tier B. Checks: scripts parse; unit/policy tests pass
+  locally; CI Chrome regression tests on PR #124 are the check of
+  record (no Chrome in the builder workspace).
 - **2026-12-25** — IndexedDB is the primary local store (board #612,
   owner dispatch; parent #600): a space over the ~5-10 MiB
   localStorage ceiling now saves locally and survives reload instead
@@ -813,7 +840,10 @@ purpose (the owner asked for no arrows or curves).
   writes it; a failed IndexedDB write is a failed save (Retry /
   Download backup), never masked by Drive state. IndexedDB
   unavailable at boot falls back to localStorage as primary for the
-  session, with a warning. `rememberStore` updates a single
+  session, with a warning; with no mirror either it is a blind fallback
+  whose marked saves adopt additively (board #624). Pagehide journals
+  are per-tab `arbor.store.v1.journal.<tab id>` keys holding changed
+  records only, adopted and removed by the next boot/save. `rememberStore` updates a single
   `lastGood` entry in IndexedDB. Never save the empty placeholder
   or initialize folder backups while `recovery` is set. `replaceDamaged` checks
   that the primary record is unchanged under the store lock and asks for consent
@@ -1042,7 +1072,7 @@ of these shared-scope scripts. Section banners in the code (search for them):
 | View helpers | `visibleWidth`, `zoomAt`, `fit`, `nodeAt` |
 | Canvas gestures | `dragIds`, pointer handling, linking, pan and box selection |
 | Automatic backup / Drive sync | `chooseBackupFolder`, `runBackup`, `updateBackupStatus` in `js/folder-backup.js`; `connectDrive` in `js/drive.js`; `prepareDriveSync`, `pollDrive` in `js/drive-sync.js`; `desiredDriveState`, `uploadDriveState` in `js/drive-upload.js`; `driveSync` in `js/drive-apply.js`; `openBackupMenu`, `downloadAllSpaces`, `restoreBackup`, `initBackup` in `js/restore.js`; backup constants/state, trash, history, recovery in `js/backup.js` |
-| Recovery | `decodeStore`, `loadPrimaryStore`, `externalLocalStore`, `adoptExternalStore`, `rememberStore`, `localCopy`, `showRecovery`, `replaceDamaged` |
+| Recovery | `decodeStore`, `loadPrimaryStore`, `externalLocalStores`, `adoptExternalStore`, `journalStore`, `rememberStore`, `localCopy`, `showRecovery`, `replaceDamaged` |
 | Version history | `recordVersion`, `openHistory`, `historyDialog`, `historyPreview` |
 | Recently Deleted | `archiveDeletion`, `deletedGraph`, `restoreNotes`, `openTrash`, `restoreTrashItem`, `pruneTrash` |
 | Menus / Spaces / Sharing / Example / Keyboard / Theme / Boot | as named |
@@ -1376,7 +1406,7 @@ not a guarantee).
 coordinate updates to the shared store and writes to the backup folder. The local
 baseline lets a save distinguish this tab's changes from changes elsewhere. A
 BroadcastChannel `saved` message (plus storage events for the localStorage
-mirror and older-version writes) refreshes other tabs from the IndexedDB
+mirror, older-version writes and per-tab pagehide journals) refreshes other tabs from the IndexedDB
 primary. BroadcastChannel also requests handoffs, with storage messages
 as a fallback. The outgoing editor sends a temporary `.ready` marker after saving.
 It keeps the lock until the requesting tab acknowledges the same ticket via `.seen`.

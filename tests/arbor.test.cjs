@@ -374,6 +374,128 @@ test('without IndexedDB, Arbor falls back to localStorage and warns honestly', a
   await page.waitForSelector('#saveWarning:visible');
 });
 
+test('a space created while a save is in flight is not discarded (board #624)', async t => {
+  const page = await example(t);
+  // Hold the IndexedDB persist open so the new space is inserted while
+  // syncStore is awaiting it; `store = remote` must not drop it.
+  await page.evaluate(() => {
+    const original = persistStore;
+    window.persistHeld = false;
+    persistStore = async text => {
+      if (!window.persistHeld) {
+        window.persistHeld = true;
+        await new Promise(resolve => { window.releasePersist = resolve; });
+      }
+      return original(text);
+    };
+  });
+  await page.fill('#spaceName', 'Renamed during save');
+  await page.waitForFunction(() => window.persistHeld);
+  await menu(page, '＋ New space');
+  await page.fill('#spaceName', 'Inserted during save');
+  await page.evaluate(() => window.releasePersist());
+  await page.waitForFunction(k => {
+    const names = Object.values(JSON.parse(localStorage.getItem(k)).spaces).map(s => s.name);
+    return names.includes('Renamed during save') && names.includes('Inserted during save');
+  }, key);
+  await page.reload();
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'Inserted during save');
+  await page.click('#spacesBtn');
+  await page.getByRole('menuitem', { name: /Renamed during save/ }).click();
+  assert.equal(await page.inputValue('#spaceName'), 'Renamed during save');
+});
+
+test('a blind localStorage fallback cannot delete IndexedDB-only spaces (board #624)', async t => {
+  const context = await profile(t);
+  const page = await context.newPage();
+  // IndexedDB holds two spaces and there is no localStorage mirror, as
+  // with a store too large to mirror.
+  await page.goto(url + 'fixture');
+  const space = (id, name) => ({ id, name, rootId: 'root', oppositions: [],
+    nodes: { root: { id: 'root', title: 'Root', text: name, parents: [], children: [], x: 0, y: 0, created: 1 } } });
+  await idbPut(page, 'store', { saved: 1, text: JSON.stringify({
+    spaces: { a: space('a', 'IndexedDB A'), b: space('b', 'IndexedDB B') },
+    currentId: 'a', order: ['a', 'b'], views: {}, helpHidden: true }) });
+  await page.evaluate(k => { localStorage.removeItem(k); localStorage.setItem('blockIdb', '1'); }, key);
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('blockIdb')) return;
+    Object.defineProperty(window, 'indexedDB', {
+      configurable: true, value: { open() { throw new Error('blocked'); } },
+    });
+  });
+  await page.goto(url);
+  await editable(page);
+  assert.equal(await page.inputValue('#spaceName'), 'First space');
+  await page.fill('#spaceName', 'Fallback space');
+  await page.waitForFunction(k => localStorage.getItem(k)?.includes('Fallback space'), key);
+  // IndexedDB returns: the fallback save is adopted additively, and the
+  // spaces it never saw survive.
+  await page.goto(url + 'fixture');
+  await page.evaluate(() => localStorage.removeItem('blockIdb'));
+  await page.goto(url);
+  await editable(page);
+  await page.waitForFunction(k => {
+    const names = Object.values(JSON.parse(localStorage.getItem(k) || '{"spaces":{}}').spaces).map(s => s.name);
+    return names.includes('IndexedDB A') && names.includes('IndexedDB B') && names.includes('Fallback space');
+  }, key);
+  const primary = JSON.parse((await idbGet(page, 'store')).text);
+  assert.deepEqual(Object.values(primary.spaces).map(s => s.name).sort(),
+    ['Fallback space', 'IndexedDB A', 'IndexedDB B']);
+});
+
+test('two tabs journaling on pagehide both survive (board #624)', async t => {
+  const context = await profile(t);
+  const first = await context.newPage();
+  await first.goto(url + 'fixture');
+  const space = (id, name) => ({ id, name, rootId: 'root', oppositions: [],
+    nodes: { root: { id: 'root', title: 'Root', text: 'before ' + id, parents: [], children: [], x: 0, y: 0, created: 1 } } });
+  await first.evaluate(({ k, text }) => localStorage.setItem(k, text), { k: key, text: JSON.stringify({
+    spaces: { a: space('a', 'Space A'), b: space('b', 'Space B') },
+    currentId: 'a', order: ['a', 'b'], views: {}, helpHidden: true }) });
+  await first.goto(url);
+  await editable(first);
+  const second = await first.context().newPage();
+  await second.goto(url);
+  await second.click('#spacesBtn');
+  await second.getByRole('menuitem', { name: /Space B/ }).click();
+  await editable(second);
+  // Block the primary write in both tabs so only the pagehide journals
+  // can carry these edits, then journal from both tabs.
+  for (const page of [first, second]) {
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (value, k) {
+        if (k === 'store') throw new DOMException('Test quota', 'QuotaExceededError');
+        return put.call(this, value, k);
+      };
+    });
+    await page.click(root);
+  }
+  await first.fill('#noteText', 'journal from tab one');
+  await second.fill('#noteText', 'journal from tab two');
+  for (const page of [first, second]) {
+    await page.waitForSelector('#saveWarning:visible');
+    await page.evaluate(() => dispatchEvent(new Event('pagehide')));
+  }
+  const journals = await first.evaluate(k =>
+    Object.keys(localStorage).filter(name => name.startsWith(k + '.journal.')), key);
+  assert.equal(journals.length, 2, 'each tab journaled under its own key');
+  await first.close();
+  await second.close();
+  const page = await context.newPage();
+  await page.goto(url);
+  await editable(page);
+  await page.waitForFunction(k => {
+    const texts = Object.values(JSON.parse(localStorage.getItem(k)).spaces)
+      .map(s => s.nodes.root.text);
+    return texts.includes('journal from tab one') && texts.includes('journal from tab two');
+  }, key);
+  const primary = JSON.parse((await idbGet(page, 'store')).text);
+  assert.deepEqual(Object.values(primary.spaces).map(s => s.nodes.root.text).sort(),
+    ['journal from tab one', 'journal from tab two']);
+});
+
 test('a second tab follows edits and takes over without losing pending text', async t => {
   const first = await example(t);
   const second = await first.context().newPage();

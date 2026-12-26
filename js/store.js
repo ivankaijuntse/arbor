@@ -18,6 +18,7 @@
 const STORE_KEY = 'arbor.store.v1';
 let store, recovery = null, starting = true, hasSaved = false;
 let storeBackend = 'idb';   // 'local' only when IndexedDB is unavailable at boot
+let blindFallback = false;   // local fallback started with no mirror: it cannot see IndexedDB spaces (board #624)
 let pendingStorePersist = false;   // boot merged an external write; save once editable
 let bootHadSaved = false;   // a saved store existed at boot, before any save this visit
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -123,14 +124,12 @@ function saveNow() {
 // differences since our last sync, so closing an idle tab cannot revert edits.
 async function syncStore() {
   if (starting || recovery) return false;
-  let text, remote, external = null, externalOnly = null;
+  let text, remote, externals = [];
   try {
     text = await readPrimaryStoreText();
     if (text === null && hasSaved) throw new Error('Missing browser save');
     if (text !== null) remote = decodeStore(text);
-    const found = externalLocalStore(text);
-    external = found?.decoded || null;
-    externalOnly = found?.only || null;
+    externals = externalLocalStores(text);
   } catch (e) {
     if (text === undefined) return saveFailed();
     recovery = { text };
@@ -138,81 +137,112 @@ async function syncStore() {
     return false;
   }
   try {
-    if (!remote && !external) {
+    if (!remote && !externals.length) {
       const initial = JSON.stringify(store);
       await persistStore(initial);
       baseline = initial;
-      return savedLocally();
+      const ok = savedLocally();
+      // Edits made while the first save was in flight are not in it:
+      // journal them and save again instead of calling them saved.
+      if (JSON.stringify(store) !== initial) { journalStore(); save(true); }
+      return ok;
     }
-    if (!remote) remote = external;
+    if (!remote) remote = externals[0].decoded;
     hasSaved = true;
     const before = JSON.parse(baseline);
     const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
-    // A write by an older Arbor version (localStorage only) is adopted
-    // where this tab has not changed the same record, then persisted to
-    // IndexedDB below; dirty forces the mirror/marker to normalize.
-    if (external) adoptExternalStore(external, before, externalOnly);
-    let dirty = !!external;
+    // Writes by an older Arbor version (localStorage only), per-tab
+    // pagehide journals and blind-fallback saves are adopted where this
+    // tab has not changed the same record, then persisted to IndexedDB
+    // below; dirty forces the mirror/marker to normalize.
+    for (const external of externals) adoptExternalStore(external.decoded, before, external.only);
+    let dirty = !!externals.length;
     const previousSpaces = new Map();
-    function merge(old, local, latest, key, owned = false) {
-      if (!changed(owned ? latest[key] : old[key], local[key])) return;
-      if (Object.hasOwn(local, key)) latest[key] = local[key];
-      else delete latest[key];
-      dirty = true;
-    }
-    for (const field of ['spaces', 'views', 'autoTidy', 'spaceThemes', 'spaceFolders', 'collapsedFolders']) {
-      for (const id of new Set([...Object.keys(before[field]), ...Object.keys(store[field])])) {
-        // Only the editor can change this record. If a concurrent save of
-        // another space observed an older storage snapshot, keep our edit.
-        const owned = !readOnly() && session?.release && id === space.id && remote.spaces[id];
-        if (field === 'spaces' && (owned || changed(before.spaces[id], store.spaces[id]))) {
-          const previous = remote.spaces[id];
-          if (previous && changed(previous, store.spaces[id])) {
-            previousSpaces.set(id, { ...previous, settings: shareSettings(previous, remote) });
-          }
-        }
-        merge(before[field], store[field], remote[field], id, owned);
-      }
-    }
-    // Folders merge per ID so concurrent folder edits in two tabs both survive.
-    {
-      const byId = list => new Map((list || []).map(f => [f.id, f]));
-      const oldF = byId(before.folders), localF = byId(store.folders), remoteF = byId(remote.folders);
-      for (const id of new Set([...oldF.keys(), ...localF.keys()])) {
-        if (!changed(oldF.get(id), localF.get(id))) continue;
-        if (localF.has(id)) remoteF.set(id, localF.get(id)); else remoteF.delete(id);
+    // Apply `local`'s differences since `before` onto `remote`. Run once
+    // for the merge, and again after the persist await for any edits
+    // made while it was in flight (board #624).
+    function applyLocal(before, local, previousSpaces) {
+      let dirty = false;
+      function merge(old, local, latest, key, owned = false) {
+        if (!changed(owned ? latest[key] : old[key], local[key])) return;
+        if (Object.hasOwn(local, key)) latest[key] = local[key];
+        else delete latest[key];
         dirty = true;
       }
-      // A local folder reorder (or a reorder adopted from Drive) wins over
-      // the stored order; folders only the other tab knows stay appended.
-      const localSeq = store.folders.map(f => f.id), beforeSeq = (before.folders || []).map(f => f.id);
-      if (JSON.stringify(localSeq) !== JSON.stringify(beforeSeq)) {
-        const ordered = localSeq.filter(id => remoteF.has(id)).map(id => remoteF.get(id));
-        for (const f of remoteF.values()) if (!localSeq.includes(f.id)) ordered.push(f);
-        if (JSON.stringify(ordered) !== JSON.stringify(remote.folders)) dirty = true;
-        remote.folders = ordered;
-      } else remote.folders = [...remoteF.values()];
+      for (const field of ['spaces', 'views', 'autoTidy', 'spaceThemes', 'spaceFolders', 'collapsedFolders']) {
+        for (const id of new Set([...Object.keys(before[field]), ...Object.keys(local[field])])) {
+          // Only the editor can change this record. If a concurrent save of
+          // another space observed an older storage snapshot, keep our edit.
+          const owned = !readOnly() && session?.release && id === space.id && remote.spaces[id];
+          if (field === 'spaces' && (owned || changed(before.spaces[id], local.spaces[id]))) {
+            const previous = remote.spaces[id];
+            if (previous && changed(previous, local.spaces[id])) {
+              previousSpaces.set(id, { ...previous, settings: shareSettings(previous, remote) });
+            }
+          }
+          merge(before[field], local[field], remote[field], id, owned);
+        }
+      }
+      // Folders merge per ID so concurrent folder edits in two tabs both survive.
+      {
+        const byId = list => new Map((list || []).map(f => [f.id, f]));
+        const oldF = byId(before.folders), localF = byId(local.folders), remoteF = byId(remote.folders);
+        for (const id of new Set([...oldF.keys(), ...localF.keys()])) {
+          if (!changed(oldF.get(id), localF.get(id))) continue;
+          if (localF.has(id)) remoteF.set(id, localF.get(id)); else remoteF.delete(id);
+          dirty = true;
+        }
+        // A local folder reorder (or a reorder adopted from Drive) wins over
+        // the stored order; folders only the other tab knows stay appended.
+        const localSeq = local.folders.map(f => f.id), beforeSeq = (before.folders || []).map(f => f.id);
+        if (JSON.stringify(localSeq) !== JSON.stringify(beforeSeq)) {
+          const ordered = localSeq.filter(id => remoteF.has(id)).map(id => remoteF.get(id));
+          for (const f of remoteF.values()) if (!localSeq.includes(f.id)) ordered.push(f);
+          if (JSON.stringify(ordered) !== JSON.stringify(remote.folders)) dirty = true;
+          remote.folders = ordered;
+        } else remote.folders = [...remoteF.values()];
+      }
+      for (const key of ['currentId', 'theme', 'helpHidden', 'panelPos', 'backup', 'advanced']) {
+        merge(before, local, remote, key);
+      }
+      for (const key of new Set([...Object.keys(before.panelSizes), ...Object.keys(local.panelSizes)])) {
+        merge(before.panelSizes, local.panelSizes, remote.panelSizes, key);
+      }
+      // Same for space order: apply this tab's reorder since the baseline
+      // (including one adopted from Drive), keep other tabs' new spaces after.
+      if (JSON.stringify(local.order) !== JSON.stringify(before.order)) {
+        const ordered = [...new Set([...local.order, ...remote.order])].filter(id => remote.spaces[id]);
+        if (JSON.stringify(ordered) !== JSON.stringify(remote.order)) dirty = true;
+        remote.order = ordered;
+      } else {
+        remote.order = [...new Set([...remote.order, ...local.order])].filter(id => remote.spaces[id]);
+      }
+      if (!remote.spaces[remote.currentId]) remote.currentId = remote.order[0];
+      return dirty;
     }
-    for (const key of ['currentId', 'theme', 'helpHidden', 'panelPos', 'backup', 'advanced']) {
-      merge(before, store, remote, key);
-    }
-    for (const key of new Set([...Object.keys(before.panelSizes), ...Object.keys(store.panelSizes)])) {
-      merge(before.panelSizes, store.panelSizes, remote.panelSizes, key);
-    }
-    // Same for space order: apply this tab's reorder since the baseline
-    // (including one adopted from Drive), keep other tabs' new spaces after.
-    if (JSON.stringify(store.order) !== JSON.stringify(before.order)) {
-      const ordered = [...new Set([...store.order, ...remote.order])].filter(id => remote.spaces[id]);
-      if (JSON.stringify(ordered) !== JSON.stringify(remote.order)) dirty = true;
-      remote.order = ordered;
-    } else {
-      remote.order = [...new Set([...remote.order, ...store.order])].filter(id => remote.spaces[id]);
-    }
-    if (!remote.spaces[remote.currentId]) remote.currentId = remote.order[0];
+    dirty = applyLocal(before, store, previousSpaces) || dirty;
+    let lateDirty = false, persistedText = null;
     if (dirty) {
-      await persistStore(JSON.stringify(remote));
+      // Snapshot the live store before the await: `store = remote` below
+      // must not discard edits made while persistence was in flight
+      // (board #624). Re-apply exactly those onto the persisted remote,
+      // keep the baseline at the persisted text so the next save writes
+      // them, and journal + resave below.
+      const live = store, snapshot = JSON.stringify(live);
+      persistedText = JSON.stringify(remote);
+      await persistStore(persistedText);
+      for (const external of externals) {
+        if (external.journalKey) try { localStorage.removeItem(external.journalKey); } catch (e) { /* adopted already */ }
+      }
       for (const [id, prior] of previousSpaces) {
         recordVersion(prior, remote.spaces[id]).catch(historyUnavailable);
+      }
+      if (store === live && JSON.stringify(live) !== snapshot) {
+        const latePrevious = new Map();
+        lateDirty = applyLocal(JSON.parse(snapshot), live, latePrevious);
+        for (const [id, prior] of latePrevious) {
+          recordVersion(prior, remote.spaces[id]).catch(historyUnavailable);
+        }
       }
     }
 
@@ -259,7 +289,7 @@ async function syncStore() {
     const panelChanged = changed(store.panelPos, remote.panelPos) || changed(store.panelSizes, remote.panelSizes);
     const advancedBefore = store.advanced;
     store = remote;
-    baseline = JSON.stringify(store);
+    baseline = lateDirty ? persistedText : JSON.stringify(store);
     if (backupChanged && typeof updateBackupStatus === 'function') updateBackupStatus();
     if (store.advanced !== advancedBefore && typeof applyAdvanced === 'function') applyAdvanced();
     if (panelChanged && !preview) {
@@ -286,7 +316,9 @@ async function syncStore() {
       applyTheme();
       updateAutoTidySwitch();
     }
-    return savedLocally();
+    const ok = savedLocally();
+    if (lateDirty) { journalStore(); save(true); }
+    return ok;
   } catch (e) {
     return saveFailed();
   }

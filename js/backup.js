@@ -491,18 +491,28 @@ function mirrorStore(text, decoded) {
 /* Synchronous last-chance journal for small stores: IndexedDB writes
    are async, so an edit followed immediately by closing/reloading the
    tab could die before the transaction lands (the old localStorage
-   save was synchronous). On pagehide/visibility-hidden the current
-   store is written to the localStorage mirror slot with a journal
-   marker naming only the records changed since the baseline; the
-   next boot/save adopts exactly those (adoptExternalStore) and then
-   persists to IndexedDB. If the IndexedDB save does land, its mirror
-   write replaces the journal. Large stores cannot journal here and
-   rely on the debounced/visibility saves having landed. */
+   save was synchronous). On pagehide/visibility-hidden this tab writes
+   its current store to its own journal key (`arbor.store.v1.journal.
+   <tab id>`), naming only the records changed since the baseline; the
+   next boot/save adopts exactly those (adoptExternalStore), persists
+   to IndexedDB and removes the journal key. Per-tab keys (board #624):
+   two tabs journaling on pagehide used to overwrite one shared slot,
+   losing the first tab's changed records. A landed IndexedDB save
+   removes this tab's own journal; other tabs' journals stay until a
+   save adopts them. Large stores cannot journal here and rely on the
+   debounced/visibility saves having landed. */
+const JOURNAL_PREFIX = STORE_KEY + '.journal.';
+const journalTabId = uid();
 function journalStore() {
   if (storeBackend === 'local') return;
   try {
     const text = JSON.stringify(store);
-    if (text === baseline || text.length > MIRROR_MAX_CHARS) return;
+    if (text === baseline || text.length > MIRROR_MAX_CHARS) {
+      // Nothing to journal, and a stale journal from earlier this visit
+      // must not resurrect edits that were undone or outgrew the journal.
+      localStorage.removeItem(JOURNAL_PREFIX + journalTabId);
+      return;
+    }
     const before = JSON.parse(baseline);
     const changed = (a, b) => JSON.stringify(a) !== JSON.stringify(b);
     const ids = field => [...new Set([...Object.keys(before[field]), ...Object.keys(store[field])])]
@@ -512,18 +522,22 @@ function journalStore() {
       const list = ids(field);
       if (list.length) f[field] = list;
     }
-    const marker = { j: mirrorHash(text), p: localStorage.getItem(MIRROR_MARKER_KEY),
-      s: ids('spaces'), f,
+    const journal = { j: mirrorHash(text), s: ids('spaces'), f,
       k: ['theme', 'helpHidden', 'backup', 'advanced', 'folders', 'order', 'currentId']
-        .filter(key => changed(before[key], store[key])) };
-    localStorage.setItem(MIRROR_MARKER_KEY, JSON.stringify(marker));
-    localStorage.setItem(STORE_KEY, text);
+        .filter(key => changed(before[key], store[key])), text };
+    localStorage.setItem(JOURNAL_PREFIX + journalTabId, JSON.stringify(journal));
   } catch (e) { /* the async IndexedDB save is still attempted */ }
 }
 async function persistStore(text) {
   const decoded = decodeStore(text);
   if (storeBackend === 'local') {
     localStorage.setItem(STORE_KEY, text);
+    // A blind fallback (no mirror at boot, so IndexedDB spaces were
+    // invisible) marks its writes: adoption later must add its records
+    // without treating the spaces it never saw as deleted (board #624).
+    if (blindFallback) {
+      try { localStorage.setItem(MIRROR_MARKER_KEY, JSON.stringify({ b: mirrorHash(text) })); } catch (e) { /* adoption falls back to full merge */ }
+    }
     hasSaved = true;
     warnStorageFull();
     return;
@@ -531,6 +545,7 @@ async function persistStore(text) {
   await dbSet(STORE_IDB_KEY, { text, saved: Date.now() });
   hasSaved = true;
   mirrorStore(text, decoded);
+  try { localStorage.removeItem(JOURNAL_PREFIX + journalTabId); } catch (e) { /* journal adoption is idempotent */ }
   tabChannel?.postMessage({ saved: true });   // other tabs merge from IndexedDB
   warnStorageFull();
   rememberStore(text);
@@ -541,31 +556,66 @@ async function readPrimaryStoreText() {
   if (record == null) return null;
   return typeof record.text === 'string' ? record.text : '';
 }
-/* A localStorage store that is not our mirror: written by an older
-   Arbor version (or a pre-#612 store not yet migrated). Returns it
-   decoded, or null when there is nothing external to merge. */
-function externalLocalStore(primaryText) {
-  if (storeBackend === 'local') return null;
+/* LocalStorage stores that are not our mirror: a write by an older
+   Arbor version (or a pre-#612 store not yet migrated), a blind-
+   fallback save, the legacy shared journal slot, and other tabs'
+   per-tab pagehide journals. Returns them decoded (possibly empty);
+   `only` restricts adoption to named records, `journalKey` is removed
+   once a save has persisted the adoption. */
+function externalLocalStores(primaryText) {
+  if (storeBackend === 'local') return [];
+  const found = [];
   let local;
-  try { local = localStorage.getItem(STORE_KEY); } catch (e) { return null; }
-  if (!local || local === primaryText) return null;
-  let only = null;
-  try {
-    const marker = localStorage.getItem(MIRROR_MARKER_KEY);
-    if (marker === mirrorHash(local)) return null;
-    const journal = marker && marker.startsWith('{') ? JSON.parse(marker) : null;
-    if (journal) {
-      if (journal.j === mirrorHash(local)) only = journal;
-      else if (journal.p === mirrorHash(local)) return null;   // journal write never landed
+  try { local = localStorage.getItem(STORE_KEY); } catch (e) { return found; }
+  if (local && local !== primaryText) {
+    let only = null, blind = false, skip = false;
+    try {
+      const marker = localStorage.getItem(MIRROR_MARKER_KEY);
+      if (marker === mirrorHash(local)) skip = true;
+      const parsed = marker && marker.startsWith('{') ? JSON.parse(marker) : null;
+      if (parsed?.j === mirrorHash(local)) only = parsed;   // legacy shared journal
+      else if (parsed?.p === mirrorHash(local)) skip = true;   // legacy journal write never landed
+      else if (parsed?.b === mirrorHash(local)) blind = true;
+    } catch (e) { /* no usable marker: treat as external */ }
+    if (!skip) {
+      try {
+        const decoded = decodeStore(local);
+        if (blind) {
+          // Only records the fallback actually held may be adopted;
+          // everything absent was never seen, not deleted (board #624).
+          const f = {};
+          for (const field of ['views', 'autoTidy', 'spaceThemes', 'spaceFolders', 'collapsedFolders', 'panelSizes']) {
+            f[field] = Object.keys(decoded[field]);
+          }
+          only = { blind: true, s: Object.keys(decoded.spaces), f, k: [] };
+        }
+        found.push({ decoded, only });
+      } catch (e) {
+        // A corrupt mirror never shadows a readable primary.
+        if (primaryText !== null) {
+          try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(MIRROR_MARKER_KEY); } catch (err) { /* ignore */ }
+        }
+      }
     }
-  } catch (e) { /* no usable marker: treat as external */ }
-  try { return { decoded: decodeStore(local), only }; } catch (e) {
-    // A corrupt mirror never shadows a readable primary.
-    if (primaryText !== null) {
-      try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(MIRROR_MARKER_KEY); } catch (err) { /* ignore */ }
-    }
-    return null;
   }
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k?.startsWith(JOURNAL_PREFIX) && k !== JOURNAL_PREFIX + journalTabId) keys.push(k);
+    }
+    for (const journalKey of keys) {
+      try {
+        const journal = JSON.parse(localStorage.getItem(journalKey));
+        if (!journal || journal.j !== mirrorHash(journal.text)) throw new Error('incomplete journal');
+        found.push({ decoded: decodeStore(journal.text),
+          only: { s: journal.s || [], f: journal.f || {}, k: journal.k || [] }, journalKey });
+      } catch (e) {
+        try { localStorage.removeItem(journalKey); } catch (err) { /* ignore */ }
+      }
+    }
+  } catch (e) { /* journals are best-effort */ }
+  return found;
 }
 /* Adopt an external (older-version) store where this tab has not
    changed the same record since `before`; the normal merge in
@@ -587,6 +637,14 @@ function adoptExternalStore(external, before, only = null) {
   for (const key of ['theme', 'helpHidden', 'backup', 'advanced', 'folders', 'order']) {
     if (only && !only.k?.includes(key)) continue;
     if (!changed(before[key], store[key]) && changed(before[key], external[key])) store[key] = external[key];
+  }
+  if (only?.blind) {
+    // Folder assignments were adopted above; bring the folders they name
+    // without dropping folders the fallback never saw.
+    for (const folder of external.folders) {
+      const at = store.folders.findIndex(f => f.id === folder.id);
+      if (at >= 0) store.folders[at] = folder; else store.folders.push(folder);
+    }
   }
   store.order = [...new Set([...store.order, ...Object.keys(store.spaces)])].filter(id => store.spaces[id]);
   if (!store.spaces[store.currentId]) store.currentId = store.order[0];
@@ -621,9 +679,11 @@ async function loadPrimaryStore() {
       return;
     }
     adoptLoadedStore(decoded, JSON.stringify(decoded));
-    const external = externalLocalStore(idbText);
-    if (external) {
-      adoptExternalStore(external.decoded, JSON.parse(baseline), external.only);
+    const externals = externalLocalStores(idbText);
+    if (externals.length) {
+      for (const external of externals) {
+        adoptExternalStore(external.decoded, JSON.parse(baseline), external.only);
+      }
       space = store.spaces[store.currentId];
       pendingStorePersist = true;
     } else {
@@ -638,6 +698,13 @@ async function loadPrimaryStore() {
     storeBackend = 'local';
     if (localText !== null) {
       try {
+        // Provenance carries over: a store a blind fallback wrote stays
+        // blind until IndexedDB adoption normalizes it (board #624).
+        const marker = localStorage.getItem(MIRROR_MARKER_KEY);
+        const parsed = marker && marker.startsWith('{') ? JSON.parse(marker) : null;
+        if (parsed?.b === mirrorHash(localText)) blindFallback = true;
+      } catch (e) { /* no usable marker */ }
+      try {
         const decoded = decodeStore(localText);
         adoptLoadedStore(decoded, JSON.stringify(decoded));
         toast('IndexedDB is unavailable, so Arbor is saving in localStorage. Large spaces may not save in this browser.');
@@ -648,6 +715,10 @@ async function loadPrimaryStore() {
     } else if (localError) {
       recovery = { text: undefined, primaryText: undefined };
     } else {
+      // No mirror either: this session cannot see any IndexedDB spaces
+      // (e.g. a large store with no mirror), so its saves are marked
+      // blind and adoption later adds rather than deletes (board #624).
+      blindFallback = true;
       store = emptyStore();
       baseline = JSON.stringify(store);
       space = store.spaces[store.currentId];
